@@ -33,6 +33,7 @@ import { BarcodeScanner } from './barcode-scanner'
 import { RecordPicker } from './record-picker'
 import { OptionLead } from './record-picker-option'
 import { OptionDisplayRow, OptionDisplayValue, getOptionDisplay, hasOptionDisplays } from './option-display'
+import { useBranchCreateDestination } from './branch-create-gate'
 import { recordLabel, requestRecordCreate, requestRecordEdit, withSearchPrefill } from './record-picker-actions'
 import { useOptionsResolver, type ResolvedOption } from './use-options-resolver'
 import { useResolveOptionIds } from './use-option-ids'
@@ -163,6 +164,7 @@ export function DynamicSelectField({
     autoSelectSole,
     fitmentSubjectId,
 }: DynamicSelectFieldProps) {
+    const destination = useBranchCreateDestination()
     const { t } = useTranslation()
     const ph = (fallback: string) =>
         field.placeholder ? t(field.placeholder, { defaultValue: field.placeholder }) : fallback
@@ -344,6 +346,7 @@ export function DynamicSelectField({
         if (!fieldRef) return
         setOpen(false)
         requestRecordCreate({
+            ...(destination && { branchId: destination.branchId }),
             model: fieldRef,
             // The searched text seeds the new record's name; explicit
             // createDefaults win. Keys that aren't fields are ignored.

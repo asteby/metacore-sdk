@@ -27,7 +27,8 @@ export interface AttributeClass {
 /** How many parent hops the class lookup walks (a category tree is shallow). */
 const MAX_PARENT_HOPS = 5
 
-const cache = new Map<string, Promise<{ classes: string[]; parent: string | null }>>()
+type CachedNodes = Map<string, Promise<{ classes: string[]; parent: string | null }>>
+let nodesByClient = new WeakMap<ApiClient, CachedNodes>()
 
 function refModel(ref: string | undefined): string | null {
     if (!ref) return null
@@ -36,6 +37,11 @@ function refModel(ref: string | undefined): string | null {
 }
 
 function loadNode(api: ApiClient, model: string, id: string) {
+    let cache = nodesByClient.get(api)
+    if (!cache) {
+        cache = new Map()
+        nodesByClient.set(api, cache)
+    }
     const key = `${model}\n${id}`
     let hit = cache.get(key)
     if (!hit) {
@@ -71,7 +77,7 @@ export async function resolveAttributeClasses(api: ApiClient, model: string, id:
 
 /** Test hook: forget cached category lookups. */
 export function resetAttributeClassCache(): void {
-    cache.clear()
+    nodesByClient = new WeakMap()
 }
 
 function readPath(rec: Record<string, unknown>, key: string): unknown {

@@ -36,6 +36,7 @@ import {
     useSyncExternalStore,
     type ReactNode,
 } from 'react'
+import { useBranchCreateDestination } from './branch-create-gate'
 import { HostApiContext } from './host-api-context'
 import type {
     AddonHostContext,
@@ -162,7 +163,14 @@ export function useIsInAddonPage(): boolean {
 
 /** Org, user, branch, locale, installed addons and realtime of the host. */
 export function useHostContext(): AddonHostContext {
-    return usePageHost('useHostContext').host
+    const host = usePageHost('useHostContext').host
+    const destination = useBranchCreateDestination()
+    return useMemo(() => destination ? {
+        ...host,
+        branchId: destination.branchId,
+        branch: { id: destination.branchId },
+        currencyCode: destination.currency || host.currencyCode,
+    } : host, [host, destination])
 }
 
 /**
@@ -174,7 +182,8 @@ export function useHostContext(): AddonHostContext {
 export function useHostApi(): HostApi {
     const page = useContext(AddonPageHostContext)
     const provided = useContext(HostApiContext)
-    const api = page?.api ?? provided
+    const destination = useBranchCreateDestination()
+    const api = destination ? provided : page?.api ?? provided
     if (!api) {
         throw new Error(
             'useHostApi() must run inside <AddonPageHost> (pages) or <HostApiProvider api={createHostApi(client)}> (modals, pickers); ' +

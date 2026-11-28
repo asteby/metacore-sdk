@@ -135,6 +135,29 @@ const row = (r: FitmentRule) => ({ ...r, subject_attrs: JSON.stringify(r.subject
 describe('loadFitmentRules / useFitment', () => {
     beforeEach(() => vi.useRealTimers())
 
+    it('discards an old branch response and does not return it from the shared client cache', async () => {
+        expect(useFitment.supportsBranchScope).toBe(true)
+        let finish!: (response: unknown) => void
+        const client = { get: vi.fn()
+            .mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+            .mockResolvedValue({ data: { data: [row(rule({ id: 'branch-b-rule' }))] } }) }
+        const original = localStorage.getItem('active_branch_id')
+        try {
+            localStorage.setItem('active_branch_id', 'branch-a')
+            const pending = loadFitmentRules(client, 'Vehicle')
+            localStorage.setItem('active_branch_id', 'branch-b')
+            const current = await loadFitmentRules(client, 'Vehicle')
+            finish({ data: { data: [row(rule({ id: 'branch-a-rule' }))] } })
+            expect(await pending).toEqual([])
+            expect(current.map((r) => r.id)).toEqual(['branch-b-rule'])
+            expect(await loadFitmentRules(client, 'Vehicle')).toBe(current)
+            expect(client.get).toHaveBeenCalledTimes(2)
+        } finally {
+            if (original === null) localStorage.removeItem('active_branch_id')
+            else localStorage.setItem('active_branch_id', original)
+        }
+    })
+
     it('pages until a short page, dedupes concurrent calls and caches per client', async () => {
         const full = Array.from({ length: 200 }, (_, i) => row(rule({ id: String(i) })))
         const get = vi

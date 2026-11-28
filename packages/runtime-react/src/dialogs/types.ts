@@ -27,6 +27,10 @@ export type ModelKey = string
  * because metadata is owned by each backend addon.
  */
 export interface ModelSchema {
+    /** Fields accepting _translation_patches on create/update. */
+    translation_fields?: string[]
+    primary_locale?: string
+    locales?: string[]
     title?: string
     createTitle?: string
     editTitle?: string
@@ -96,7 +100,7 @@ export interface CreateRecordDialogProps extends RecordDialogProps {
      * closes and calls `onSaved` on success. Hosts that need to support both
      * create and edit through callbacks should also pass `onUpdate`.
      */
-    onCreate?: (data: Record<string, unknown>) => Promise<CreateResult>
+    onCreate?: (data: Record<string, unknown>, destination?: import('../branch-create-gate').BranchCreateDestination) => Promise<CreateResult>
     /**
      * Optional override invoked instead of the default PUT when `recordId`
      * is provided.

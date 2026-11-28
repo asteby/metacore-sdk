@@ -22,7 +22,7 @@ import { useContext, useMemo } from 'react'
 import { QueryClient, QueryClientContext, useQueries } from '@tanstack/react-query'
 import { useApi, type ApiClient } from './api-context'
 import { useActiveBranchSignature } from './branch-scope'
-import { onOptionsCacheInvalidated, optionsScope, projectOption, type ResolvedOption } from './use-options-resolver'
+import { onOptionsCacheInvalidated, optionsScope, projectOption, useOptionsClientId, type ResolvedOption } from './use-options-resolver'
 
 export type OptionIdResolution =
     | { status: 'found'; option: ResolvedOption }
@@ -55,8 +55,7 @@ const pendingBatches = new Map<string, Pending>()
 
 function enqueue(api: ApiClient, scope: string, url: string, field: string, id: string): Promise<OptionIdResolution> {
     const key = [scope, url, field].join('\n')
-    // Keyed without the client: useApi() hands each component its own wrapper
-    // of the same host client, and pickers of one ref must share the request.
+    // The scope includes the original provider client, shared by sibling pickers.
     let batch = pendingBatches.get(key)
     if (!batch) {
         batch = { api, url, field, waiters: new Map() }
@@ -132,6 +131,7 @@ export interface UseResolveOptionIdsResult {
 export function useResolveOptionIds(args: UseResolveOptionIdsArgs): UseResolveOptionIdsResult {
     const { ref, endpoint, field, ids, enabled = true } = args
     const api = useApi()
+    const clientId = useOptionsClientId()
     const contextClient = useContext(QueryClientContext)
     const client = contextClient ?? getFallbackClient()
     knownClients.add(client)
@@ -141,14 +141,15 @@ export function useResolveOptionIds(args: UseResolveOptionIdsArgs): UseResolveOp
     // Re-render on a branch switch so the key below (which carries the branch) is recomputed.
     useActiveBranchSignature()
     const scope = optionsScope()
+    const lookupScope = JSON.stringify([clientId, scope])
     const list = useMemo(() => [...new Set(ids.map(String).filter((id) => id !== ''))], [ids.map(String).join('\u0001')])
     const active = enabled && !!url && !!effectiveField && list.length > 0
 
     const results = useQueries(
         {
             queries: (active ? list : []).map((id) => ({
-                queryKey: [QUERY_ROOT, scope, url, effectiveField, id],
-                queryFn: () => enqueue(api, scope, url, effectiveField, id),
+                queryKey: [QUERY_ROOT, lookupScope, url, effectiveField, id],
+                queryFn: () => enqueue(api, lookupScope, url, effectiveField, id),
                 // Unknown identity: nothing may be reused from a previous account.
                 staleTime: scope ? OPTION_IDS_TTL_MS : 0,
                 ...(scope ? {} : { gcTime: 0 }),

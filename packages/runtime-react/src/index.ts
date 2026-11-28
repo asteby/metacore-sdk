@@ -796,6 +796,9 @@ export {
     BranchCreateGateProvider,
     useBranchCreateGate,
     type BranchCreateGateApi,
+    useBranchCreateDestination,
+    type BranchCreateDestination,
+    type BranchCreateDestinationProps,
 } from './branch-create-gate'
 export {
     ActivityValueRenderer,

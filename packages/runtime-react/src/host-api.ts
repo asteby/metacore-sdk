@@ -227,9 +227,10 @@ export function createHostApi(client: ApiClient, options: CreateHostApiOptions =
         q: async <T,>(path: string, opts?: Pick<HostApiRequestOptions, 'params'>): Promise<HostQueryPart<T>> => {
             try {
                 const url = path.startsWith('/') ? path : `/${path}`
-                const res = await (opts?.params
-                    ? batchGet(client, url, { params: opts.params as Record<string, unknown> })
-                    : batchGet(client, url))
+                const config = opts?.params ? { params: opts.params as Record<string, unknown> } : undefined
+                const res = await (options.batchGets === false
+                    ? client.get(url, config)
+                    : batchGet(client, url, config))
                 const body = res.data as { success?: boolean; data?: T; meta?: unknown; message?: string }
                 return {
                     success: body?.success !== false,

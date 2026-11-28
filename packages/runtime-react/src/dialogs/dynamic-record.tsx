@@ -52,7 +52,7 @@ import { ExternalLink, Loader2, CalendarIcon, Upload, X as XIcon, ScanLine } fro
 import { BarcodeScanner } from '../barcode-scanner'
 import { useApi } from '../api-context'
 import { modelCapability, useCan } from '../permissions-context'
-import { useBranchCreateGate } from '../branch-create-gate'
+import { BranchCreateDestinationSummary, CreateDestinationBoundary, useLegacyBranchCreateGate, useBranchCreateDestination, useBranchCreateGate, type BranchCreateDestination } from '../branch-create-gate'
 import { toastServerError, extractFieldErrors, localizeFieldIssue, localizeFieldErrorMap } from '../server-error'
 import { DynamicSelectField, OptionLead, OptionThumb } from '../dynamic-select-field'
 import { RecordPicker } from '../record-picker'
@@ -288,7 +288,25 @@ export function pickDeclaredFieldValues(
 // Permissive shape: the wire payload may omit some fields (e.g. `title` is
 // optional on legacy backends). Keep field types loose so a host-supplied
 // `ModelSchema` (see ./types.ts) is structurally assignable here.
+interface TranslationPatch {
+    locale: string
+    field: string
+    expected: string | null
+    value: string | null
+}
+
+function storedTranslation(data: unknown, locale: string, field: string): string | null {
+    if (typeof data === 'string') {
+        try { data = JSON.parse(data) } catch { return null }
+    }
+    const value = (data as Record<string, Record<string, unknown>> | null)?.[locale]?.[field]
+    return typeof value === 'string' ? value : null
+}
+
 interface ModalMetadata {
+    translation_fields?: string[]
+    primary_locale?: string
+    locales?: string[]
     title?: string
     /**
      * i18n key for the model name (e.g. "accounting.model.account"). The backend
@@ -364,6 +382,7 @@ function localizedModelName(meta: ModalMetadata, t: TFn, model = ''): string {
 }
 
 export interface DynamicRecordDialogProps {
+    createBranchId?: string
     open: boolean
     onOpenChange: (open: boolean) => void
     /**
@@ -393,7 +412,7 @@ export interface DynamicRecordDialogProps {
      * mutations (optimistic updates, audit hooks, etc.). The dialog still
      * closes and fires `onSaved` on success.
      */
-    onCreate?: (data: Record<string, any>) => Promise<{ id?: string | number } | void>
+    onCreate?: (data: Record<string, any>, destination?: BranchCreateDestination) => Promise<{ id?: string | number } | void>
     /**
      * Optional override invoked instead of the default `PUT` when the dialog
      * is in `edit` mode. Receives the record id and the form payload.
@@ -833,6 +852,22 @@ function applyEnsureFields(meta: ModalMetadata | null | undefined, ensureFields?
  * que no arrastra estado (valores ni propuestas) del alta.
  */
 export function DynamicRecordDialog(props: DynamicRecordDialogProps) {
+    const gate = useBranchCreateGate()
+    if (gate?.CreateDestination && props.mode === 'create') {
+        if (!props.open) return null
+        return (
+            <CreateDestinationBoundary model={props.model} branchId={props.createBranchId} onCancel={() => props.onOpenChange(false)}>
+                <DynamicRecordDialogContent {...props} />
+            </CreateDestinationBoundary>
+        )
+    }
+    return <DynamicRecordDialogContent {...props} />
+}
+
+// Hosts rolling out the runtime can detect the pre-form destination contract.
+DynamicRecordDialog.supportsCreateDestination = true
+
+function DynamicRecordDialogContent(props: DynamicRecordDialogProps) {
     const can = useCan()
     const [target, setTarget] = useState<{
         seq: number
@@ -900,20 +935,24 @@ function DynamicRecordDialogImpl({
     onUpdate,
     defaults,
     lockedFields,
-    schema,
+    schema: providedSchema,
     onDelete,
     onEdit,
     onOpenFullPage,
     initialRecord,
     getImageUrl = identityImageUrl,
     timeZone,
-    currency,
+    currency: providedCurrency,
     onChange,
     onIntent,
     initialProposal,
 }: DynamicRecordDialogProps) {
     const api = useApi()
-    const branchGate = useBranchCreateGate()
+    const branchGate = useLegacyBranchCreateGate()
+    const destination = useBranchCreateDestination()
+    const [translationPatches, setTranslationPatches] = useState<TranslationPatch[]>([])
+    const schema = destination ? undefined : providedSchema
+    const currency = destination?.currency || providedCurrency
     const { t, i18n } = useTranslation()
     const [modalMeta, setModalMeta] = useState<ModalMetadata | null>(
         schema ? (schema as ModalMetadata) : null,
@@ -1204,6 +1243,7 @@ function DynamicRecordDialogImpl({
             })
 
         const load = async () => {
+            setTranslationPatches([])
             // Always skeleton until modal metadata is ready to paint fields.
             // A list-row `initialRecord` seed is NOT enough on its own: without
             // meta we don't know which fields to render, which left the dialog
@@ -1223,6 +1263,10 @@ function DynamicRecordDialogImpl({
                 if (isCreate) {
                     const initial: Record<string, any> = {}
                     for (const field of meta?.fields ?? []) {
+                        if (destination && field.key === 'branch_id') {
+                            initial.branch_id = destination.branchId
+                            continue
+                        }
                         initial[field.key] =
                             (defaults && Object.prototype.hasOwnProperty.call(defaults, field.key)
                                 ? defaults[field.key]
@@ -1237,7 +1281,7 @@ function DynamicRecordDialogImpl({
 
                 // Only hit the record endpoint if the seed is absent or missing
                 // some declared field — keeps the modal instant for full rows.
-                if (!seed || (meta && !seedIsComplete(meta, seed))) {
+                if (!seed || (meta && (!seedIsComplete(meta, seed) || (meta.translation_fields?.length && !('translations' in seed))))) {
                     const recordEndpoint = endpoint
                         ? `${endpoint}/${recordId}`
                         : `/dynamic/${model}/${recordId}`
@@ -1477,6 +1521,12 @@ function DynamicRecordDialogImpl({
             if (branchId) payload = { ...payload, branch_id: branchId }
         }
 
+        // A regular edit of the source language must not write a stale copy of another locale.
+        if (modalMeta.translation_fields?.length) delete payload.translations
+        if (translationPatches.length > 0) payload._translation_patches = translationPatches
+        if (isCreate && destination && modalMeta.fields?.some(field => field.key === 'branch_id')) {
+            payload.branch_id = destination.branchId
+        }
         if (isCreate) {
             payload = withInlineChildren(
                 payload,
@@ -1507,7 +1557,7 @@ function DynamicRecordDialogImpl({
         setSaving(true)
         try {
             if (isCreate && onCreate) {
-                const created = await onCreate(payload)
+                const created = destination ? await onCreate(payload, destination) : await onCreate(payload)
                 toast.success(modalMeta?.messages?.created || t('dynamic.create_success', { defaultValue: 'Registro creado correctamente' }))
                 emitRecordMutation(model, 'create')
                 onSaved?.(created ?? undefined)
@@ -1607,6 +1657,8 @@ function DynamicRecordDialogImpl({
 
     // Renders a list of fields into the shared two-column grid (each FieldCell
     // gives min-w-0 so long values can't blow the columns past the dialog).
+    const primaryLocale = destination?.primaryLocale || modalMeta?.primary_locale
+    const locales = destination?.locales ?? modalMeta?.locales
     const renderFields = (groupFields: FieldDef[]) =>
         groupFields.map(field => {
             const isFullWidth =
@@ -1617,10 +1669,27 @@ function DynamicRecordDialogImpl({
                 <FieldCell key={field.key} fullWidth={isFullWidth}>
                     <FieldRow
                         field={field}
+                        currencyLabel={isEditable && currency && isMoneyField(field, formValues[field.key] || 0) ? field.styleConfig?.currency || currency : undefined}
+                        translation={primaryLocale && locales?.length && modalMeta?.translation_fields?.includes(field.key) ? {
+                            primary: primaryLocale,
+                            locales,
+                            read(locale) {
+                                const patch = translationPatches.find(p => p.locale === locale && p.field === field.key)
+                                return patch ? patch.value ?? '' : storedTranslation(record?.translations, locale, field.key) ?? ''
+                            },
+                            write(locale, text) {
+                                const expected = storedTranslation(record?.translations, locale, field.key)
+                                const value = text || null
+                                setTranslationPatches(previous => {
+                                    const rest = previous.filter(p => p.locale !== locale || p.field !== field.key)
+                                    return expected === value ? rest : [...rest, { locale, field: field.key, expected, value }]
+                                })
+                            },
+                        } : undefined}
                         record={record}
                         value={formValues[field.key] ?? ''}
                         mode={mode}
-                        locked={isCreate && !!lockedFields?.includes(field.key)}
+                        locked={isCreate && (!!lockedFields?.includes(field.key) || (!!destination && field.key === 'branch_id'))}
                         error={fieldErrors[field.key]}
                         setValues={patch => setFormValues((prev: Record<string, any>) => ({ ...prev, ...patch }))}
                         onChange={val => {
@@ -1678,6 +1747,7 @@ function DynamicRecordDialogImpl({
                 <DialogHeader className="p-6 pb-4 border-b shrink-0">
                     <DialogTitle>{title}</DialogTitle>
                     <DialogDescription>{texts.description}</DialogDescription>
+                    <BranchCreateDestinationSummary />
                 </DialogHeader>
 
                 <div className="flex-1 overflow-y-auto p-6">
@@ -1966,6 +2036,8 @@ function LoadingSkeleton() {
 }
 
 interface FieldRowProps {
+    currencyLabel?: string
+    translation?: { primary: string; locales: string[]; read(locale: string): string; write(locale: string, text: string): void }
     field: FieldDef
     record: any
     value: any
@@ -1984,7 +2056,7 @@ interface FieldRowProps {
     locked?: boolean
 }
 
-function FieldRow({ field, record, value, mode, onChange, setValues, error, locked }: FieldRowProps) {
+function FieldRow({ field, record, value, mode, onChange, setValues, error, locked, translation, currencyLabel }: FieldRowProps) {
     // A `readonly` field is server/system-generated (e.g. the GitHub addon's
     // `number`/`github_url`, filled by the API after the outbound create). On
     // CREATE it is excluded from the form entirely (see `visibleFields`); on EDIT
@@ -1994,20 +2066,50 @@ function FieldRow({ field, record, value, mode, onChange, setValues, error, lock
     // CREATE for a caller-specified field (see `lockedFields`).
     const isEditReadonly = (mode === 'edit' && !!field.readonly) || !!locked
     const { t } = useTranslation()
+    const [selectedLocale, setSelectedLocale] = useState<string>()
+    useEffect(() => {
+        if (error) setSelectedLocale(undefined)
+    }, [error])
+    const canTranslate = !!translation && !isEditReadonly && mode !== 'view'
+    const locale = selectedLocale && translation?.locales.includes(selectedLocale) ? selectedLocale : translation?.primary
+    const translating = canTranslate && locale && locale !== translation.primary
     // Único por instancia (dos diálogos abiertos con el mismo campo no chocan).
     const labelId = `${useId()}-label`
 
     return (
         <div className="flex flex-col gap-1.5" data-aby-field={field.key}>
-            <Label id={labelId} className="text-sm font-medium text-foreground/80">
-                {localizeFieldLabel(field.label, t)}
-                {field.required && mode !== 'view' && !isEditReadonly && (
-                    <span className="text-destructive ml-0.5">*</span>
+            <div className="flex items-center justify-between gap-2">
+                <Label id={labelId} className="text-sm font-medium text-foreground/80">
+                    {localizeFieldLabel(field.label, t)}
+                    {currencyLabel && <span className="ml-1 text-muted-foreground">({currencyLabel})</span>}
+                    {field.required && mode !== 'view' && !isEditReadonly && !translating && (
+                        <span className="text-destructive ml-0.5">*</span>
+                    )}
+                </Label>
+                {canTranslate && translation.locales.length > 1 && (
+                    <div role="group" aria-labelledby={labelId} className="flex gap-1">
+                        {translation.locales.map(code => (
+                            <button key={code} type="button" aria-pressed={locale === code}
+                                className="rounded px-1.5 py-0.5 text-xs aria-pressed:bg-muted aria-pressed:font-semibold"
+                                onClick={() => setSelectedLocale(code)}
+                                onKeyDown={event => {
+                                    const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+                                    if (!direction) return
+                                    event.preventDefault()
+                                    const index = (translation.locales.indexOf(code) + direction + translation.locales.length) % translation.locales.length
+                                    setSelectedLocale(translation.locales[index])
+                                    event.currentTarget.parentElement?.querySelectorAll('button')[index]?.focus()
+                                }}>{code.toUpperCase()}</button>
+                        ))}
+                    </div>
                 )}
-            </Label>
+            </div>
 
             {mode === 'view' ? (
                 <ViewValue field={field} value={value} record={record} />
+            ) : translating ? (
+                <EditField key={locale} field={field} value={translation.read(locale)}
+                    onChange={text => translation.write(locale, String(text ?? ''))} record={record} labelId={labelId} />
             ) : isEditReadonly ? (
                 <ReadonlyEditField field={field} value={value} />
             ) : (
