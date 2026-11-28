@@ -5,6 +5,7 @@ import {
     applyOptionFitment,
     getOptionFitment,
     loadTargetRows,
+    loadSubjectRow,
     modelOfRef,
     resetOptionFitmentCache,
     resolveFitmentSubjectId,
@@ -13,6 +14,17 @@ import {
     type OptionFitmentSpec,
 } from '../fitment'
 import type { ResolvedOption } from '../use-options-resolver'
+
+it('loads subject and target records for the current owner even when an identifier matches', async () => {
+    const get = vi.fn()
+    const client = { get }
+    for (const scope of ['branch-a', 'branch-b']) {
+        get.mockResolvedValue({ data: { data: [{id: 'same-id', scope}] } })
+        expect(await loadSubjectRow(client, 'Vehicle', 'same-id', scope)).toMatchObject({scope})
+        expect((await loadTargetRows(client, 'Product', ['same-id'], scope)).get('same-id')).toMatchObject({scope})
+    }
+    expect(get).toHaveBeenCalledTimes(4)
+})
 
 const opt = (id: string, extra: Partial<ResolvedOption> = {}): ResolvedOption => ({ id, value: id, label: `P-${id}`, name: `P-${id}`, ...extra })
 const TEXT = { fits: 'Compatible', no: 'No compatible' }

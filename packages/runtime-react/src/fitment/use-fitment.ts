@@ -10,6 +10,8 @@
 // the ApiProvider context.
 import { useEffect, useMemo, useState } from 'react'
 import { useOptionalApi, type ApiClient } from '../api-context'
+import { readActiveBranchId, useActiveBranchSignature } from '../branch-scope'
+import { peekCacheScope } from '../cache-scope'
 import {
     fitFor,
     rulesForSubject,
@@ -54,6 +56,11 @@ type Cached = { rules: FitmentRule[]; at: number }
 const TTL_MS = 60_000
 const cache = new WeakMap<object, Map<string, Cached>>()
 const inflight = new WeakMap<object, Map<string, Promise<FitmentRule[]>>>()
+const noRules: FitmentRule[] = []
+
+export function fitmentScope(branch = readActiveBranchId()) {
+    return JSON.stringify([peekCacheScope(), branch])
+}
 
 /** Drops the cached rules (tests, or after editing rules). */
 export function resetFitmentCache(client?: object) {
@@ -75,18 +82,23 @@ export async function loadFitmentRules(
     client: Pick<ApiClient, 'get'>,
     subjectModel: string,
     ruleModel = 'FitmentRule',
+    scope = fitmentScope(),
 ): Promise<FitmentRule[]> {
-    const key = `${ruleModel}:${subjectModel}`
+    const key = JSON.stringify([scope, ruleModel, subjectModel])
     const hit = cache.get(client)?.get(key)
     if (hit && Date.now() - hit.at < TTL_MS) return hit.rules
     const pending = inflight.get(client)?.get(key)
     if (pending) return pending
+    const initialSession = fitmentScope()
     const run = (async () => {
         const out: FitmentRule[] = []
         for (let page = 1; page <= 50; page++) {
             const res = await client.get(`/data/${ruleModel}`, {
                 params: { f_subject_model: `eq:${subjectModel}`, f_is_active: 'eq:true', per_page: PAGE, page },
             })
+            // A shared transport reads the active session for every page.
+            // Discard a response if the session changed while it was in flight.
+            if (fitmentScope() !== initialSession) return []
             const rows = rowsOf(res.data)
             out.push(...rows.map(toFitmentRule))
             if (rows.length < PAGE) break
@@ -110,7 +122,12 @@ export function useFitment(opts: UseFitmentOptions = {}): FitmentResult {
     const { subjectModel = 'Vehicle', subject = null, targetModel, enabled = true, ruleModel } = opts
     const ctxClient = useOptionalApi()
     const client = opts.client ?? ctxClient
-    const [rules, setRules] = useState<FitmentRule[]>([])
+    const scope = fitmentScope(useActiveBranchSignature())
+    const [resolved, setResolved] = useState<{
+        client: typeof client; scope: string; model?: string; subjectModel: string; rows: FitmentRule[]
+    }>()
+    const rules = resolved && resolved.scope === scope && resolved.client === client &&
+        resolved.subjectModel === subjectModel && resolved.model === ruleModel ? resolved.rows : noRules
     const [isLoading, setIsLoading] = useState(false)
     const [error, setError] = useState<Error | null>(null)
     const wants = enabled && !!client && !!subject
@@ -119,10 +136,10 @@ export function useFitment(opts: UseFitmentOptions = {}): FitmentResult {
         if (!wants || !client) return
         let cancelled = false
         setIsLoading(true)
-        loadFitmentRules(client, subjectModel, ruleModel)
+        loadFitmentRules(client, subjectModel, ruleModel, scope)
             .then((r) => {
                 if (cancelled) return
-                setRules(r)
+                setResolved({ client, scope, model: ruleModel, subjectModel, rows: r })
                 setError(null)
             })
             .catch((e: unknown) => {
@@ -134,7 +151,7 @@ export function useFitment(opts: UseFitmentOptions = {}): FitmentResult {
         return () => {
             cancelled = true
         }
-    }, [wants, client, subjectModel, ruleModel])
+    }, [wants, client, subjectModel, ruleModel, scope])
 
     return useMemo<FitmentResult>(() => {
         const subj = subject ?? {}
@@ -152,3 +169,6 @@ export function useFitment(opts: UseFitmentOptions = {}): FitmentResult {
         }
     }, [rules, subject, subjectModel, targetModel, wants, isLoading, error])
 }
+
+/** A federated panel may receive the host's older singleton at runtime. */
+useFitment.supportsBranchScope = true

@@ -10,7 +10,8 @@ import { useOptionalApi, type ApiClient } from '../api-context'
 import type { ResolvedOption } from '../use-options-resolver'
 import type { OptionBadgeItem } from '../option-display'
 import type { FitmentAttrs, FitState } from './match'
-import { useFitment } from './use-fitment'
+import { fitmentScope, useFitment } from './use-fitment'
+import { useActiveBranchSignature } from '../branch-scope'
 
 export interface OptionFitmentSpec {
     subject_field: string
@@ -146,8 +147,8 @@ export function resetOptionFitmentCache(client: object) {
 }
 
 /** Subject row (a Vehicle, a device…) by id, cached per client. */
-export function loadSubjectRow(client: Pick<ApiClient, 'get'>, model: string, id: string): Promise<FitmentAttrs | null> {
-    return cached(subjectCache, client, `${model}:${id}`, async () => (await fetchRowsById(client, model, [id]))[0] ?? null)
+export function loadSubjectRow(client: Pick<ApiClient, 'get'>, model: string, id: string, scope = fitmentScope()): Promise<FitmentAttrs | null> {
+    return cached(subjectCache, client, JSON.stringify([scope, model, id]), async () => (await fetchRowsById(client, model, [id]))[0] ?? null)
 }
 
 /**
@@ -155,13 +156,14 @@ export function loadSubjectRow(client: Pick<ApiClient, 'get'>, model: string, id
  * `"<TargetModel>.<col>"` carry the attributes the rules compare), cached per id.
  * One request for the ids not cached yet.
  */
-export async function loadTargetRows(client: Pick<ApiClient, 'get'>, model: string, ids: string[]): Promise<Map<string, FitmentAttrs>> {
+export async function loadTargetRows(client: Pick<ApiClient, 'get'>, model: string, ids: string[], scope = fitmentScope()): Promise<Map<string, FitmentAttrs>> {
     const out = new Map<string, FitmentAttrs>()
-    const missing = ids.filter((id) => !targetCache.get(client)?.has(`${model}:${id}`))
+    const key = (id: string) => JSON.stringify([scope, model, id])
+    const missing = ids.filter((id) => !targetCache.get(client)?.has(key(id)))
     if (missing.length > 0) {
         const batch = fetchRowsById(client, model, missing)
         for (const id of missing) {
-            cached(targetCache, client, `${model}:${id}`, async () => {
+            cached(targetCache, client, key(id), async () => {
                 const rows = await batch
                 return rows.find((r) => String(r.id) === id) ?? null
             }).catch(() => undefined)
@@ -169,7 +171,7 @@ export async function loadTargetRows(client: Pick<ApiClient, 'get'>, model: stri
     }
     await Promise.all(
         ids.map(async (id) => {
-            const row = await cached(targetCache, client, `${model}:${id}`, async () => null).catch(() => null)
+            const row = await cached(targetCache, client, key(id), async () => null).catch(() => null)
             if (row) out.set(id, row)
         }),
     )
@@ -197,27 +199,28 @@ export function useOptionFitment({ spec, subjectId, sourceModel, options, keepVa
     const ctx = useOptionalApi()
     const api = client ?? ctx
     const active = !!spec && !!subjectId && !!api && !!sourceModel
-    const [subject, setSubject] = useState<FitmentAttrs | null>(null)
-    const [targets, setTargets] = useState<Map<string, FitmentAttrs>>(new Map())
+    const scope = fitmentScope(useActiveBranchSignature())
+    const [subject, setSubject] = useState<{ scope: string; id: string; row: FitmentAttrs | null }>()
+    const [targets, setTargets] = useState<{ scope: string; rows: Map<string, FitmentAttrs> }>()
 
     useEffect(() => {
         if (!active || !api || !spec) {
-            setSubject(null)
+            setSubject(undefined)
             return
         }
         let cancelled = false
-        loadSubjectRow(api, spec.subject_model, subjectId)
-            .then((row) => !cancelled && setSubject(row))
-            .catch(() => !cancelled && setSubject(null))
+        loadSubjectRow(api, spec.subject_model, subjectId, scope)
+            .then((row) => !cancelled && setSubject({ scope, id: subjectId, row }))
+            .catch(() => !cancelled && setSubject(undefined))
         return () => {
             cancelled = true
         }
-    }, [active, api, spec?.subject_model, subjectId])
+    }, [active, api, spec?.subject_model, subjectId, scope])
 
     const fitment = useFitment({
         client: api ?? undefined,
         subjectModel: spec?.subject_model,
-        subject: active ? subject : null,
+        subject: active && subject?.scope === scope && subject?.id === subjectId ? subject.row : null,
         targetModel: spec?.target_model,
         enabled: active,
     })
@@ -225,27 +228,27 @@ export function useOptionFitment({ spec, subjectId, sourceModel, options, keepVa
     const idsKey = options.map((o) => String(o.id)).join(',')
     useEffect(() => {
         if (!active || !api || !fitment.hasRules || idsKey === '') {
-            setTargets(new Map())
+            setTargets(undefined)
             return
         }
         let cancelled = false
-        loadTargetRows(api, sourceModel, idsKey.split(','))
-            .then((m) => !cancelled && setTargets(m))
-            .catch(() => !cancelled && setTargets(new Map()))
+        loadTargetRows(api, sourceModel, idsKey.split(','), scope)
+            .then((rows) => !cancelled && setTargets({ scope, rows }))
+            .catch(() => !cancelled && setTargets(undefined))
         return () => {
             cancelled = true
         }
-    }, [active, api, sourceModel, fitment.hasRules, idsKey])
+    }, [active, api, sourceModel, fitment.hasRules, idsKey, scope])
 
     const fitsText = t('fitment.fits', { defaultValue: 'Compatible' })
     const noText = t('fitment.no', { defaultValue: 'No compatible' })
     return useMemo(() => {
-        if (!spec || !active || !fitment.hasRules || targets.size === 0) return options
+        if (!spec || !active || !fitment.hasRules || targets?.scope !== scope || targets.rows.size === 0) return options
         const states = new Map<string, FitState>()
         for (const o of options) {
-            const row = targets.get(String(o.id))
+            const row = targets.rows.get(String(o.id))
             if (row) states.set(String(o.id), fitment.fit(row))
         }
         return applyOptionFitment(options, states, spec.mode ?? 'flag', { fits: fitsText, no: noText }, keepValue)
-    }, [options, spec, active, fitment, targets, keepValue, fitsText, noText])
+    }, [options, spec, active, fitment, targets, scope, keepValue, fitsText, noText])
 }
