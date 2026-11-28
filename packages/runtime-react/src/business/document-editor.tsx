@@ -32,6 +32,7 @@ import { roundMoney, toAmount, useFormatter } from './format'
 import { catalogRecordToProduct, createCatalogProductSearch } from './catalog-product-search'
 import { withOptionDisplays } from './product-display'
 import type { ProductResult } from './product-search'
+import { useBranchCreateDestination } from '../branch-create-gate'
 import { requestRecordCreate, requestRecordEdit, withSearchPrefill } from '../record-picker-actions'
 import {
     allocationAmountField,
@@ -137,6 +138,7 @@ export function DocumentEditor({
     const { t, i18n } = useTranslation()
     const lang = i18n?.language
     const api = useApi()
+    const destination = useBranchCreateDestination()
     const fmt = useFormatter({ currency })
     const installed = useInstalledAddons()
     const orgTaxRate = useOrgTaxRate()
@@ -326,6 +328,7 @@ export function DocumentEditor({
         (query: string) =>
             new Promise<ProductResult | null>((resolve) => {
                 requestRecordCreate({
+                    ...(destination && { branchId: destination.branchId }),
                     model: catalogModel,
                     defaults: withSearchPrefill(query, productLabelField),
                     onCreated: (rec: any) => {
@@ -334,7 +337,7 @@ export function DocumentEditor({
                     },
                 })
             }),
-        [catalogModel, productLabelField, loadCatalogProduct],
+        [destination, catalogModel, productLabelField, loadCatalogProduct],
     )
     const editProduct = useCallback(
         (line: LineItem) =>

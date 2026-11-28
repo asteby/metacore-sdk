@@ -48,7 +48,7 @@ import { toast } from 'sonner'
 import { toastServerError, toastServerSuccess, extractFieldErrors, extractServerError, localizeFieldErrorMap } from './server-error'
 import { FormErrorBanner } from './business/feedback'
 import { CfdiStampResultDialog, extractStampResult, type CfdiStampResult } from './cfdi-stamp-panel'
-import { useBranchCreateGate } from './branch-create-gate'
+import { BranchCreateDestinationSummary, CreateDestinationBoundary, useLegacyBranchCreateGate, useBranchCreateDestination, useBranchCreateGate } from './branch-create-gate'
 import type { Translate, FieldIssue } from './server-error'
 import { validateValues, bagHasErrors } from './validator'
 import {
@@ -409,7 +409,22 @@ export function scalarDefaultFromRecord(field: ActionFieldDef, record: any, mode
     return undefined
 }
 
-export function ActionModalDispatcher({
+export function ActionModalDispatcher(props: ActionModalProps) {
+    const gate = useBranchCreateGate()
+    const isCreate = props.action.placement === 'create' || props.record?.id == null ||
+        props.record.id === '' || props.record.id === 'undefined'
+    if (gate?.CreateDestination && isCreate) {
+        if (!props.open) return null
+        return (
+            <CreateDestinationBoundary model={props.model} onCancel={() => props.onOpenChange(false)}>
+                <ActionModalContent {...props} />
+            </CreateDestinationBoundary>
+        )
+    }
+    return <ActionModalContent {...props} />
+}
+
+function ActionModalContent({
     open,
     onOpenChange,
     action,
@@ -1033,6 +1048,7 @@ function ConfirmActionDialog({ open, onOpenChange, action, model, record, endpoi
                     <AlertDialogDescription>
                         {action.confirmMessage || `${label}?`}
                     </AlertDialogDescription>
+                    <BranchCreateDestinationSummary />
                 </AlertDialogHeader>
                 {record ? <RecordPreview model={model} record={record} /> : null}
                 <FormErrorBanner message={formError} />
@@ -1101,8 +1117,9 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
     const api = useApi()
     const reasonPrompt = useReasonPrompt()
     const supervisor = useSupervisor()
-    const branchGate = useBranchCreateGate()
+    const branchGate = useLegacyBranchCreateGate()
     const orgTimeZone = useTimeZone()
+    const destination = useBranchCreateDestination()
     const [formData, setFormData] = useState<Record<string, any>>({})
     const [executing, setExecuting] = useState(false)
     // Per-field validation errors (localized), shown inline under each input.
@@ -1151,7 +1168,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
     useEffect(() => {
         const cur = seedRef.current
         if (seedKey && cur.fields) {
-            setFormData(buildFieldDefaults(cur.fields, cur.record, cur.model, { timeZone: cur.orgTimeZone }))
+            setFormData(buildFieldDefaults(cur.fields, cur.record, cur.model, { timeZone: cur.orgTimeZone, branchId: destination?.branchId }))
             setFieldErrors({})
             setFormError(undefined)
         }
@@ -1397,6 +1414,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
                         <DynamicIcon name={action.icon} className="h-5 w-5" />
                         {tl(action.label)}
                     </DialogTitle>
+                    <BranchCreateDestinationSummary />
                     {action.confirmMessage && <DialogDescription>{tl(action.confirmMessage)}</DialogDescription>}
                 </DialogHeader>
                 {/* Scrollable body. The shared FieldGrid lays scalar fields out
@@ -1408,6 +1426,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
                     <FormErrorBanner message={formError} className="mb-3" />
                     <FieldGrid>
                         {action.fields?.map((field) => {
+                            if (destination && field.key === 'branch_id') return null
                             const fullWidth =
                                 isLineItemsField(field) ||
                                 resolveWidget(field) === 'textarea' ||
@@ -1466,6 +1485,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
 export interface FieldDefaultContext {
     /** Org IANA timezone: `$today` is the org's day, not the browser's or UTC's. */
     timeZone?: string
+    branchId?: string
     /** Clock (tests). */
     now?: Date
 }
@@ -1502,6 +1522,10 @@ export function buildFieldDefaults(
 ): Record<string, any> {
     const defaults: Record<string, any> = {}
     for (const field of fields) {
+        if (ctx.branchId && field.key === 'branch_id') {
+            defaults.branch_id = ctx.branchId
+            continue
+        }
         if (isLineItemsField(field)) {
             const dv = lineItemsDefault(field)
             defaults[field.key] = isPrefillSpec(dv)
@@ -1549,6 +1573,7 @@ function wizardStepErrors(
 // so line-items, dynamic_select, uploads and dates behave identically to a
 // single-page action form — no widget is duplicated.
 function WizardActionModal({ open, onOpenChange, action, model, record, endpoint, onSuccess }: ActionModalProps) {
+    const destination = useBranchCreateDestination()
     const { t, i18n } = useTranslation()
     const formUid = useId()
     const tl = (s: string) => t(s, { defaultValue: s })
@@ -1574,7 +1599,7 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
         if (!seedKey) return
         const cur = seedRef.current
         const allFields = cur.steps.flatMap((s) => s.fields ?? [])
-        setFormData(buildFieldDefaults(allFields, cur.record, cur.model, { timeZone: cur.orgTimeZone }))
+        setFormData(buildFieldDefaults(allFields, cur.record, cur.model, { timeZone: cur.orgTimeZone, branchId: destination?.branchId }))
         setStepIndex(0)
         setFormError(undefined)
     }, [seedKey])
@@ -1688,6 +1713,7 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
                         <DynamicIcon name={action.icon} className="h-5 w-5" />
                         {tl(action.label)}
                     </DialogTitle>
+                    <BranchCreateDestinationSummary />
                     {/* Step indicator: the platform ProcessStepper (same as the
                         declarative form_layout wizards and the process modals) +
                         "Paso i/n · título" and the step's description. */}
@@ -1714,6 +1740,7 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
                     <FormErrorBanner message={formError} className="mb-3" />
                     <FieldGrid>
                         {stepFields.map((field) => {
+                            if (destination && field.key === 'branch_id') return null
                             const fullWidth =
                                 isLineItemsField(field) ||
                                 resolveWidget(field) === 'textarea' ||

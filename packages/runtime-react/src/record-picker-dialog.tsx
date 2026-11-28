@@ -101,8 +101,8 @@ export function useRecordPickerDialog({
             ensureFields={ensureFields}
             onIntent={onIntent}
             initialProposal={state.proposal}
-            onCreate={async (data) => {
-                const rec = unwrapRecord(await api.post(base, data))
+            onCreate={async (data, destination) => {
+                const rec = unwrapRecord(await (destination?.client ?? api).post(base, data))
                 onSaved(rec, 'create')
                 return rec.id != null ? { id: String(rec.id) } : undefined
             }}

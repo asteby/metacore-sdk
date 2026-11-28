@@ -122,6 +122,8 @@ export function PickerCreateItem({ label, onSelect, children }: { label: string;
 
 /** Detail of the `metacore:create-record` event (contract with the host). */
 export interface RecordCreateRequest {
+    /** Host verifies this parent destination against the child model's create permissions. */
+    branchId?: string
     model: string
     /** Seed values for the new record. Keys that aren't fields of the model are ignored by the dialog. */
     defaults?: Record<string, unknown>

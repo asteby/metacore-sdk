@@ -5,6 +5,7 @@
 // se está trabajando, sin que cada host lo reimplemente.
 import { unwrapResponse } from '@asteby/metacore-lib/envelope'
 import { useEffect, useState } from 'react'
+import { useBranchCreateDestination } from './branch-create-gate'
 import { useApi, useCurrentBranch } from './api-context'
 
 export interface ActiveMarket {
@@ -37,7 +38,9 @@ export function normalizeMarketCode(v: unknown): string | null {
 export function useActiveMarket(opts: { enabled?: boolean } = {}): ActiveMarket {
     const api = useApi()
     const { id } = useCurrentBranch()
-    const enabled = opts.enabled !== false
+    const destination = useBranchCreateDestination()
+    const explicit = destination?.market
+    const enabled = opts.enabled !== false && explicit === undefined
     const key = !enabled || id == null || id === '' ? null : String(id)
     const [market, setMarket] = useState<string | null>(() => (key ? (marketByBranch.get(key) ?? null) : null))
     const [loading, setLoading] = useState<boolean>(() => key != null && !marketByBranch.has(key))
@@ -83,5 +86,7 @@ export function useActiveMarket(opts: { enabled?: boolean } = {}): ActiveMarket 
         }
     }, [api, key])
 
-    return { branchId: id, market, loading }
+    return explicit !== undefined && opts.enabled !== false
+        ? { branchId: id, market: normalizeMarketCode(explicit), loading: false }
+        : { branchId: id, market, loading }
 }

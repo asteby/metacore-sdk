@@ -24,6 +24,7 @@ export interface ApiClient {
 
 const ApiContext = createContext<ApiClient | null>(null)
 const BatchContext = createContext<boolean>(true)
+export const useQueryBatchEnabled = () => useContext(BatchContext)
 
 export interface ApiProviderProps {
     client: ApiClient
