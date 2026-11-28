@@ -250,6 +250,33 @@ describe('useOptionsResolver across identities (H4)', () => {
     const wrap = (api: ReturnType<typeof client>) => ({ children }: { children: ReactNode }) =>
         createElement(ApiProvider, { client: api as never, batch: false, children })
 
+    it('keeps direct options requests apart for two destination clients under All', async () => {
+        const a = client()
+        const b = client()
+        const answer = (label: string) => ({
+            data: { success: true, data: [{ value: 'same', label }], meta: { type: 'dynamic', count: 1 } },
+        })
+        let release!: () => void
+        const slow = new Promise<void>((resolve) => { release = resolve })
+        a.get.mockImplementation(async () => { await slow; return answer('Branch A') })
+        b.get.mockResolvedValue(answer('Branch B'))
+        const args = { modelKey: 'Brand', fieldKey: 'id', query: 'same' }
+        const first = renderHook(() => useOptionsResolver(args), { wrapper: wrap(a) })
+        const second = renderHook(() => useOptionsResolver(args), { wrapper: wrap(b) })
+        try {
+            await waitFor(() => expect(second.result.current.options[0]?.label).toBe('Branch B'))
+            release()
+            await waitFor(() => expect(first.result.current.options[0]?.label).toBe('Branch A'))
+            expect(second.result.current.options[0]?.label).toBe('Branch B')
+            expect(a.get).toHaveBeenCalledTimes(1)
+            expect(b.get).toHaveBeenCalledTimes(1)
+        } finally {
+            release()
+            first.unmount()
+            second.unmount()
+        }
+    })
+
     it('does not reuse one account options for the next one', async () => {
         const api = client()
         const args = { modelKey: 'Customer', fieldKey: 'id', query: 'zz-scope' }

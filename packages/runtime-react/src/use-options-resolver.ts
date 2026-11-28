@@ -11,7 +11,7 @@
 // adopt Ref via the kernel auto-derivation get the right behaviour for
 // free; legacy callers that still ship `searchEndpoint` keep working.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useApi, useQueryBatchEnabled } from './api-context'
+import { useApi, useOptionalApi, useQueryBatchEnabled, type ApiClient } from './api-context'
 import { cacheScope, onCacheScopeChange } from './cache-scope'
 import { useActiveBranchSignature } from './branch-scope'
 import { applyOptionFilter, type OptionFilterRule } from './option-filter'
@@ -152,6 +152,20 @@ type OptionsPayload = { options: ResolvedOption[]; meta: OptionsMeta }
 const optionsCache = new Map<string, { payload: OptionsPayload; at: number }>()
 const optionsInflight = new Map<string, Promise<OptionsPayload>>()
 const optionsEpoch = new Map<string, number>()
+const optionsClientIds = new WeakMap<ApiClient, number>()
+let nextClientId = 0
+
+// Two destination clients can be active while the host's global branch is All.
+// useApi() wraps each hook separately, so identify the original provider client.
+export function useOptionsClientId(): number {
+    const client = useOptionalApi()
+    if (!client) return 0
+    const known = optionsClientIds.get(client)
+    if (known !== undefined) return known
+    const id = ++nextClientId
+    optionsClientIds.set(client, id)
+    return id
+}
 // Bumped by invalidateOptionsCache: a lookup that started before a write must
 // not store what it read.
 let optionsGeneration = 0
@@ -265,6 +279,7 @@ export function useOptionsResolver(args: UseOptionsResolverArgs): UseOptionsReso
 
     const api = useApi()
     const batch = useQueryBatchEnabled()
+    const clientId = useOptionsClientId()
     // Active branch: a picker that stays mounted across a branch switch must
     // refetch (the kernel narrows the options to the active branch). The cache
     // key already carries the branch; the effect needs it as a dependency too.
@@ -310,11 +325,9 @@ export function useOptionsResolver(args: UseOptionsResolverArgs): UseOptionsReso
 
         const askedScope = optionsScope()
         // Unknown identity: no cache, no shared in-flight request.
-        // A modal can use a destination client while the sidebar remains on All. Its
-        // direct reads must never enter the sidebar's shared batch or option cache.
-        const scoped = batch && askedScope !== ''
+        const scoped = askedScope !== ''
         const key = optionsRequestKey(
-            askedScope,
+            JSON.stringify([clientId, askedScope]),
             url,
             effectiveField,
             query ?? '',
@@ -416,7 +429,7 @@ export function useOptionsResolver(args: UseOptionsResolverArgs): UseOptionsReso
             cancelled = true
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps -- context is keyed by ctxSig
-    }, [api, batch, url, effectiveField, query, limit, enabled, filterValue, refreshKey, ctxSig, branchSig])
+    }, [api, batch, clientId, url, effectiveField, query, limit, enabled, filterValue, refreshKey, ctxSig, branchSig])
 
     // Rules arrive as a fresh array each render; key on their content.
     const filterKey = optionFilter && optionFilter.length > 0 ? JSON.stringify(optionFilter) : ''

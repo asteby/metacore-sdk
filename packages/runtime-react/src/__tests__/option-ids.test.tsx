@@ -48,6 +48,24 @@ function idsHost(rows: Row[], page: Row[] = rows) {
 const brand: ActionFieldDef = { key: 'brand_id', label: 'Marca', type: 'dynamic_select', ref: 'Brand' }
 
 describe('RecordPicker: etiqueta de un valor guardado por ?ids=', () => {
+    it('resuelve el mismo ID por separado para dos sucursales con el selector global en Todas', async () => {
+        const id = uid('branch-duplicate')
+        const a = idsHost([{ id, label: 'Sucursal A' }])
+        const b = idsHost([{ id, label: 'Sucursal B' }])
+        render(<>
+            <ApiProvider client={a.api} batch={false}>
+                <DynamicSelectField field={brand} value={id} onChange={vi.fn()} />
+            </ApiProvider>
+            <ApiProvider client={b.api} batch={false}>
+                <DynamicSelectField field={brand} value={id} onChange={vi.fn()} />
+            </ApiProvider>
+        </>)
+        expect(await screen.findByText('Sucursal A')).toBeTruthy()
+        expect(await screen.findByText('Sucursal B')).toBeTruthy()
+        expect(a.idsCalls()).toHaveLength(1)
+        expect(b.idsCalls()).toHaveLength(1)
+    })
+
     it('sin semilla → una sola petición ids y muestra el nombre sin abrir el popover', async () => {
         const id = uid('b')
         const host = idsHost([{ id, label: 'Michelin' }])
