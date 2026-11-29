@@ -80,6 +80,10 @@ const MCUI = '@asteby/metacore-ui'
 // metacore-ui, tailwind-merge, clsx and lucide's icon INLINED (a consumer's bundler dedupes them); the margin covers noise, not a new dependency.
 const SELECT_BUDGET_GZ = 14 * 1024
 
+// Destination pieces (switcher = DropdownMenu + Sheet, toggle = SegmentedControl, banner = Alert + Button). Measured with metacore-ui and
+// its Radix packages INLINED; a consumer's bundler dedupes them against the rest of the store.
+const DESTINATION_BUDGET_GZ = 60 * 1024
+
 describe('metacore-ui is consumed per file only', () => {
   it('declares @asteby/metacore-ui as a peer dependency', () => {
     const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'))
@@ -109,6 +113,14 @@ describe('metacore-ui is consumed per file only', () => {
     expect(gz, `select: ${gz} B gzip (budget ${SELECT_BUDGET_GZ})`).toBeLessThanOrEqual(SELECT_BUDGET_GZ)
   }, 120_000)
 })
+
+it('the destination entry stays under its gzip budget with metacore-ui inlined and pulls neither i18n nor forms', async () => {
+  const { found, gz, code } = await bundleReport({ destination: join(here, 'destination', 'index.ts') })
+  expect(found).toEqual([])
+  expect(code).toContain('segmented-control')
+  console.info(`destination: ${gz} B gzip`)
+  expect(gz, `destination: ${gz} B gzip (budget ${DESTINATION_BUDGET_GZ})`).toBeLessThanOrEqual(DESTINATION_BUDGET_GZ)
+}, 240_000)
 
 // Negative controls: the guard must FAIL when it should (otherwise a green run proves nothing).
 describe('the guard detects what it forbids', () => {
