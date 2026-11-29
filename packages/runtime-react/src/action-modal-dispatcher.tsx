@@ -1132,7 +1132,8 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
                 if (cancelled) return
                 const rels = res?.data?.relations ?? res?.data?.data?.relations ?? []
                 setRelations(Array.isArray(rels) ? rels : [])
-                const cf = res?.data?.currency_field ?? res?.data?.data?.currency_field
+                const body = res?.data
+                const cf = body?.currency_field ?? body?.data?.currency_field
                 setCurrencyField(typeof cf === 'string' && cf ? cf : undefined)
             })
             .catch(() => {
