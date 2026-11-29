@@ -1658,7 +1658,7 @@ function DynamicRecordDialogImpl({
 
     // Renders a list of fields into the shared two-column grid (each FieldCell
     // gives min-w-0 so long values can't blow the columns past the dialog).
-    const { primary: primaryLocale, locales } = resolveTranslationLocales(modalMeta, destination)
+    const { primary: primaryLocale, locales } = resolveTranslationLocales(modalMeta)
     const renderFields = (groupFields: FieldDef[]) =>
         groupFields.map(field => {
             const isFullWidth =
