@@ -598,6 +598,8 @@ export {
     type Translate as CollectionCellTranslate,
 } from './collection-cell'
 export { NIL_UUID, isNilUuid, normalizeNilUuid } from './nil-uuid'
+export { TranslatableField, useTranslationDrafts, parseTranslationConflict } from './translatable'
+export type { TranslatableFieldProps, TranslationConflict, TranslationDrafts, TranslationPatch, TranslationTarget, UseTranslationDraftsOptions } from './translatable'
 export { DynamicRecordDialog, ViewValue } from './dialogs/dynamic-record'
 export { normalizeRefFieldsForSubmit } from './dialogs/normalize-submit'
 export type { DynamicRecordDialogProps, FieldDef, FieldOption, GetImageUrl } from './dialogs/dynamic-record'

@@ -59,11 +59,11 @@ it('waits for explicit choice and uses only the destination for metadata and cre
     expect(screen.getByRole('status').textContent).toContain('Centro')
     expect(document.querySelector('[data-aby-field="price"] label')?.textContent).toContain('MXN')
     changeName('Café')
-    fireEvent.keyDown(screen.getByRole('button', { name: 'ES' }), { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'EN' }))
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'ES' }), { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'EN' }))
     expect(input().value).toBe('')
     changeName('Coffee')
-    fireEvent.click(screen.getByRole('button', { name: 'ES' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'ES' }))
     expect(input().value).toBe('Café')
     submit()
     await waitFor(() => expect(scoped.post).toHaveBeenCalledWith('/dynamic/Product', {
@@ -83,8 +83,8 @@ it('sends a compare-and-delete patch for an existing translation without resubmi
             </ApiProvider>
         </I18nextProvider>,
     )
-    await screen.findByRole('button', { name: 'EN' })
-    fireEvent.click(screen.getByRole('button', { name: 'EN' }))
+    await screen.findByRole('radio', { name: 'EN' })
+    fireEvent.click(screen.getByRole('radio', { name: 'EN' }))
     expect(input().value).toBe('Coffee')
     changeName('')
     submit()
