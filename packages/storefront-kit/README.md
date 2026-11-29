@@ -19,7 +19,7 @@ the Node HTTP runtime therefore live here, as peers, so a store that does not us
 pnpm add @asteby/storefront @asteby/storefront-react @asteby/storefront-kit react-router
 ```
 
-Peers: `react-router` `^7`, `@asteby/storefront` `>=0.55 <1`.
+Peers: `react-router` `^7`, `@asteby/storefront` `>=0.55 <1` (a fixed range on purpose: `^0.x` would freeze the minor; widen it when the SDK goes 1.0). `@asteby/storefront-react` and `react` become peers in the change that adds the first subpath importing them; until then nothing in the kit imports them.
 
 ## Subpaths
 
@@ -99,4 +99,4 @@ pnpm --filter @asteby/storefront-kit test
 ```
 
 `src/size-budget.test.ts` bundles each subpath with the peers external and fails if a subpath grows past its budget or
-inlines the router or the SDK.
+inlines the router, React or the SDK (checked on the resolved import graph, with a negative control that inlines a peer on purpose). The shared external list is `src/peer-externals.ts`.

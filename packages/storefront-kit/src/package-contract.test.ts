@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -14,6 +14,7 @@ const reactPkg = JSON.parse(readFileSync(new URL('../../storefront-react/package
   dependencies?: Record<string, string>
 }
 
+const srcUrl = new URL('../src/', import.meta.url)
 const SUBPATHS = ['./session', './cache', './server', './routes', './css'] as const
 
 describe('@asteby/storefront-kit package contract', () => {
@@ -45,9 +46,16 @@ describe('@asteby/storefront-kit package contract', () => {
     expect(readme).toContain('store.extensions.json')
   })
 
-  it('only the server subpath may use Node built-ins', () => {
+  it('only the server subpath may use Node built-ins or Node globals (every file, not just index.ts)', () => {
+    const files = (dir: string): string[] =>
+      readdirSync(new URL(dir, srcUrl), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? files(`${dir}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${dir}/${e.name}`] : [],
+      )
     for (const sub of ['session', 'cache', 'routes']) {
-      expect(read(`src/${sub}/index.ts`), sub).not.toMatch(/from ['"]node:/)
+      for (const f of files(sub)) {
+        const text = read(`src/${f}`)
+        expect(text, f).not.toMatch(/from ['"]node:|\brequire\(|\bBuffer\b|\bprocess\.|__dirname|__filename/)
+      }
     }
   })
 

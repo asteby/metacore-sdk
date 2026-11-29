@@ -3,12 +3,15 @@
   "compilerOptions": {
     "outDir": "./dist",
     "rootDir": "./src",
-    "types": ["node"]
+    "types": []
   },
   "include": [
     "src/**/*"
   ],
   "exclude": [
-    "src/**/*.test.ts"
+    "src/server/**/*",
+    "src/**/*.test.ts",
+    "src/bundle-guard.ts",
+    "src/__fixtures__/**/*"
   ]
 }

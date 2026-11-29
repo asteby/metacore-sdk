@@ -1,8 +1,9 @@
 import { defineConfig } from 'tsup'
+import { PEER_EXTERNALS } from './src/peer-externals'
 
 // tsup's dts worker sets `baseUrl`, deprecated in TypeScript 6.
 const dts = { compilerOptions: { ignoreDeprecations: '6.0' } }
-const external = ['@asteby/storefront', 'react-router']
+const external = [...PEER_EXTERNALS]
 
 export default defineConfig([
   // Runtime-neutral subpaths: they run in Node, edge workers and (types only) the build.
@@ -21,7 +22,7 @@ export default defineConfig([
   {
     entry: { server: 'src/server/index.ts' },
     format: ['esm', 'cjs'],
-    dts,
+    dts: { compilerOptions: { ...dts.compilerOptions, types: ['node'] } },
     sourcemap: true,
     clean: false,
     target: 'node20',
