@@ -797,9 +797,14 @@ export {
     useBranchCreateGate,
     type BranchCreateGateApi,
     useBranchCreateDestination,
+    useCreateDestination,
+    CreateDestinationBoundary,
+    BranchCreateDestinationSummary,
+    type CreateDestinationState,
     type BranchCreateDestination,
     type BranchCreateDestinationProps,
 } from './branch-create-gate'
+export { BranchPicker, type BranchPickerProps, type BranchPickerOption } from './branch-picker'
 export {
     ActivityValueRenderer,
     type ActivityValueRendererProps,

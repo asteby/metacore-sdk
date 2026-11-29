@@ -511,6 +511,8 @@ federated action modals.
 
 A toolbar action whose `placement` stays `"table"` can still replace the generic button by setting `replaces_create: true`. The host may also set `create_mode: "hidden" | "action"` on the table metadata, or `ModelExtension.createMode` / `primaryActionKey` without a kernel change. `resolveListPrimaryAction` (exported from the runtime) is the one decision: at most one control carries `data-primary="true"`. If two actions claim the primary slot, the first one — or `primaryActionKey` — wins and the rest render as secondary. The ops shell (`/m/$model`) must call the same function; otherwise it paints its own Crear next to the SDK's.
 
+**Branch destination gate.** An action opens the branch/destination chooser only when it is an *alta*: `placement: "create"` or `replaces_create: true` (the same marker as above, read by `actionReplacesCreate`). A toolbar or row action without them never does, even with no record id, so a user without create permission on the model is not blocked by the destinations endpoint. Custom forms of an addon reuse the gate with `CreateDestinationBoundary`, `BranchCreateDestinationSummary` and `useCreateDestination()` (`destination`, `client`, `canChange`, `change()`, `markDirty()`). «Cambiar sucursal» asks for confirmation when the draft was edited, aborts pending reads and drops late answers of the previous destination. The host chooser should render the `BranchPicker` primitive (Select-based, with loading/error/empty states); Ops adopts it in a follow-up PR in place of its native select.
+
 An action's UI comes from **one of two mutually-reinforcing surfaces**:
 
 - **Declarative form** — `fields[]` (flat) or `steps[]` (a validated
