@@ -76,9 +76,12 @@ function fixture(body: string): { entry: Record<string, string>; cleanup: () => 
 }
 
 const MCUI = '@asteby/metacore-ui'
-// Select (the only metacore-ui consumer today) = NativeSelect + the progressive-enhancement listbox. Measured at ~12.3 KB gzip with
-// metacore-ui, tailwind-merge, clsx and lucide's icon INLINED (a consumer's bundler dedupes them); the margin covers noise, not a new dependency.
-const SELECT_BUDGET_GZ = 14 * 1024
+// Design criterion: Select may grow at most 2 KB gzip over its size BEFORE it used metacore-ui (a plain <select>).
+// SELECT_BASE_GZ is that base, measured with this same bundler/settings on the pre-migration select.tsx (1250 B gzip). The budget is
+// growth over the base, not an absolute ceiling around the new size: with NativeSelect (which merges classes through tailwind-merge +
+// clsx) it was 12389 B (+11 KB), which is why Select uses the unstyled NativeSelectBase instead.
+const SELECT_BASE_GZ = 1250
+const SELECT_MAX_GROWTH_GZ = 2 * 1024
 
 describe('metacore-ui is consumed per file only', () => {
   it('declares @asteby/metacore-ui as a peer dependency', () => {
@@ -101,12 +104,14 @@ describe('metacore-ui is consumed per file only', () => {
     expect(found).toEqual([])
   }, 240_000)
 
-  it('the Select entry stays under its gzip budget with metacore-ui inlined', async () => {
+  it('the Select entry grows at most 2 KB gzip over its pre-metacore-ui size, without tailwind-merge', async () => {
     const { found, gz, code } = await bundleReport({ select: join(here, 'ui', 'select.tsx') })
     expect(found).toEqual([])
     // metacore-ui really resolved and was inlined (otherwise the checks above would be vacuous).
     expect(code).toContain('native-select-wrapper')
-    expect(gz, `select: ${gz} B gzip (budget ${SELECT_BUDGET_GZ})`).toBeLessThanOrEqual(SELECT_BUDGET_GZ)
+    // tailwind-merge has no import specifier once inlined: its class-group tables are the fingerprint.
+    expect(code, 'tailwind-merge entered the Select entry').not.toMatch(/conflictingClassGroups|classGroups|"?twMerge"?/)
+    expect(gz - SELECT_BASE_GZ, `select: ${gz} B gzip, base ${SELECT_BASE_GZ} B`).toBeLessThanOrEqual(SELECT_MAX_GROWTH_GZ)
   }, 120_000)
 })
 
@@ -128,6 +133,17 @@ describe('the guard detects what it forbids', () => {
       ok.cleanup()
     }
   })
+
+  it('the growth budget fails for the styled NativeSelect (tailwind-merge), so it is not a ceiling around the new size', async () => {
+    const fx = fixture(`export { NativeSelect } from '${MCUI}/primitives/native-select'
+`)
+    try {
+      const { gz } = await bundleReport(fx.entry)
+      expect(gz - SELECT_BASE_GZ).toBeGreaterThan(SELECT_MAX_GROWTH_GZ)
+    } finally {
+      fx.cleanup()
+    }
+  }, 120_000)
 
   it('flags react-hook-form when a heavy primitive (form) enters the bundle', async () => {
     const fx = fixture(`export * from '${MCUI}/primitives/form'\n`)

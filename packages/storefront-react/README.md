@@ -1348,17 +1348,28 @@ El botón consulta `eligibility`: sin sesión pide iniciar sesión, sin compra d
 
 ## Dependencia de `@asteby/metacore-ui` (por archivo)
 
-`@asteby/metacore-ui` (`>=2.41.0`) es peerDependency. El paquete solo la importa **por archivo**
-(`@asteby/metacore-ui/primitives/native-select`), nunca el barril `@asteby/metacore-ui` ni `.../primitives`, que arrastran
-`react-i18next` y `react-hook-form`. La prueba `src/metacore-ui-budget.test.ts` falla si eso cambia (y trae controles negativos).
-Hoy `Select` usa `NativeSelect` para su `<select>` sin JS (formularios SSR de pago/dirección).
+`@asteby/metacore-ui` (`>=2.41.0`) es peerDependency **obligatoria de toda la entrada `@asteby/storefront-react/ui`**
+(`ThemeToggle`, `Swatch`, `PendingButton`, `AnnouncementBar`, `Select`...): `dist/ui.js` la importa de forma estática, así que
+quien importe `./ui` debe tener metacore-ui instalado aunque no use `Select` (pnpm y npm 7+ la instalan solas como peer;
+con `legacy-peer-deps` o yarn clásico hay que añadirla a mano). Las demás entradas del paquete no la necesitan.
+metacore-ui declara a su vez `react-i18next` (`>=13`) y `tailwindcss` (`>=4`) como peers: el gestor puede pedirlos, pero **no entran
+al bundle** porque solo se importa por archivo.
 
-CSS de la tienda: Tailwind debe escanear las clases de metacore-ui. Añade esta línea exacta a tu CSS de entrada
-(la ruta es relativa a ese archivo; ajusta los `../` según dónde esté):
+El paquete solo importa **por archivo** (`@asteby/metacore-ui/primitives/native-select-base`), nunca el barril
+`@asteby/metacore-ui` ni `.../primitives`, que arrastran `react-i18next` y `react-hook-form`. `Select` usa `NativeSelectBase`
+(el marcado de `NativeSelect` sin utilidades ni `tailwind-merge`) para su `<select>` sin JS; con él `Select` crece ~1,8 KB gzip sobre
+su tamaño anterior (con el `NativeSelect` con estilos crecía ~11 KB). `src/metacore-ui-budget.test.ts` lo vigila: falla si entra
+`react-i18next`, `react-hook-form`, `tailwind-merge`, el barril, o si el crecimiento pasa de 2 KB (y trae controles negativos).
+
+### CSS de la tienda
+
+`Select` **no necesita** que Tailwind escanee metacore-ui: su aspecto sale de `ui.css`. Si usas otras primitivas con estilos de
+metacore-ui, el camino principal es el que ya trae el repo, no escribir la ruta a mano:
 
 ```css
-@source "../node_modules/@asteby/metacore-ui/dist";
+@import '@asteby/metacore-theme/sources.css'; /* @source de todos los paquetes del SDK, metacore-ui incluido */
 ```
 
-Sin ella, `Select` se ve bien igualmente (`ui.css` pinta el contenedor y la flecha con CSS plano), pero otras primitivas de metacore-ui
-que se agreguen después perderían sus utilidades de Tailwind.
+o, con pnpm, generarlo con `metacore-tailwind-sources write` (de `@asteby/metacore-starter-config`). Solo si no puedes usar
+ninguno de los dos, la línea manual (ruta relativa a tu CSS de entrada):
+`@source "../node_modules/@asteby/metacore-ui/dist";`.

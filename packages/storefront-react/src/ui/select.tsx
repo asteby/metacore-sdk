@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-// Per-file import (never the barrel): keeps react-i18next and react-hook-form out of the bundle (see metacore-ui-budget.test.ts).
-import { NativeSelect, NativeSelectOption } from '@asteby/metacore-ui/primitives/native-select'
+// Per-file import (never the barrel). `native-select-base` is the unstyled markup: no tailwind-merge / clsx, no Tailwind utilities
+// (see metacore-ui-budget.test.ts). The look comes from ui.css.
+import { NativeSelectBase, NativeSelectOption } from '@asteby/metacore-ui/primitives/native-select-base'
 
 export type SelectOption = { value: string; label: string }
 
@@ -102,24 +103,25 @@ export function Select({ id, name, options, defaultValue, label, className = '' 
 
   return (
     <div ref={root} data-select="" className={className || undefined}>
-      <div data-select-native={enhanced ? 'hidden' : ''}>
-        <NativeSelect
-          ref={native}
-          id={enhanced ? undefined : id}
-          name={name}
-          defaultValue={defaultValue}
-          tabIndex={enhanced ? -1 : undefined}
-          aria-hidden={enhanced || undefined}
-          aria-label={enhanced ? label : undefined}
-          className="select"
-        >
-          {options.map((o) => (
-            <NativeSelectOption key={o.value} value={o.value}>
-              {o.label}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-      </div>
+      <NativeSelectBase
+        ref={native}
+        id={enhanced ? undefined : id}
+        name={name}
+        defaultValue={defaultValue}
+        tabIndex={enhanced ? -1 : undefined}
+        aria-hidden={enhanced || undefined}
+        aria-label={enhanced ? label : undefined}
+        className="select"
+        // Same hooks as before the migration: [data-select-native] wraps the <select>, [data-select-chevron="floating"] is the arrow.
+        wrapperProps={{ 'data-select-native': enhanced ? 'hidden' : '' } as object}
+        iconProps={{ 'data-select-chevron': 'floating' } as object}
+      >
+        {options.map((o) => (
+          <NativeSelectOption key={o.value} value={o.value}>
+            {o.label}
+          </NativeSelectOption>
+        ))}
+      </NativeSelectBase>
 
       {enhanced ? (
         <>
