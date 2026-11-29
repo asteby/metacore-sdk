@@ -115,7 +115,7 @@ describe('PendingPaymentView: expired wait (stuck)', () => {
     const stuck = container.querySelector('[data-sf-pending-stuck]')!
     expect(stuck).not.toBeNull()
     expect(container.querySelector('[data-phase=stuck]')).not.toBeNull()
-    expect(document.activeElement?.id).toBe('sf-pending-stuck-title')
+    expect(document.activeElement?.id).toBe(stuck.getAttribute('aria-labelledby'))
     expect(stuck.textContent).toContain('you cannot pay again')
     expect(container.querySelector('[data-sf-pay-blocked-until]')?.textContent).toMatch(/not be able to pay again before/)
     expect(container.querySelector('[data-sf-pending-change]')).not.toBeNull()
@@ -235,5 +235,68 @@ describe('PendingPaymentView: texts and slots', () => {
     vi.useRealTimers()
     const r = await axe.run(container, AXE)
     expect(r.violations).toEqual([])
+  })
+})
+
+describe('PendingPaymentView: titles, amounts and ids', () => {
+  const h1 = (c: HTMLElement) => c.querySelector('h1')?.textContent
+  const cost = (total: string) => ({ subtotal: base.total, discount: { amount: '0.00', currency_code: 'USD' }, shipping: null, tax: null, total: { amount: total, currency_code: 'USD' }, tax_included: true })
+
+  it('the title follows the status: approved and expired do not say «confirming»', () => {
+    expect(h1(render(view()).container)).toBe('We are confirming your payment')
+    cleanup()
+    expect(h1(render(view({ payment: { ...base, attempt: 'succeeded' } })).container)).toBe('Your payment was approved')
+    cleanup()
+    expect(h1(render(view({ payment: { ...base, attempt: 'expired' } })).container)).toBe('Your payment was not completed')
+    cleanup()
+    expect(h1(render(view({ locale: 'es-MX', payment: { ...base, attempt: 'succeeded' } })).container)).toBe('Tu pago fue aprobado')
+  })
+
+  it('titles can be replaced through messages', () => {
+    expect(h1(render(view({ payment: { ...base, attempt: 'succeeded' }, messages: { titleApproved: 'Thanks!' } })).container)).toBe('Thanks!')
+  })
+
+  it('the total uses renderAmount when given, and the default Money options otherwise', () => {
+    const mx = { amount: '1399.00', currency_code: 'MXN' }
+    const a = render(view({ locale: 'es-MX', payment: { ...base, total: mx } }))
+    expect(a.container.querySelector('[data-sf-pending-total]')?.textContent).toBe('$1,399.00')
+    cleanup()
+    const b = render(view({ locale: 'es-MX', payment: { ...base, total: mx }, moneyFormat: { currencyDisplay: 'international' } }))
+    expect(b.container.querySelector('[data-sf-pending-total]')?.textContent).toBe('MX$1,399.00')
+    cleanup()
+    const c = render(view({ payment: { ...base, total: mx }, renderAmount: (money) => <b>{`${money.currency_code} ${money.amount}`}</b> }))
+    expect(c.container.querySelector('[data-sf-pending-total] b')?.textContent).toBe('MXN 1399.00')
+  })
+
+  it('states the charge apart when it differs from the order cost, with the same formatting', () => {
+    const { container } = render(view({ payment: { ...base, total: { amount: '90.00', currency_code: 'USD' }, cost: cost('100.00') }, renderAmount: (money) => <i>{money.amount}</i>, summary: <span>sum</span> }))
+    const note = container.querySelector('[data-sf-pending-charge]')!
+    expect(note.textContent).toBe('Amount charged: 90.00')
+    expect(note.querySelector('i')).not.toBeNull()
+    expect(container.querySelector('aside')?.textContent).toContain('sum')
+  })
+
+  it('no charge note when the cost total equals the charge, or there is no cost; the aside only exists with something in it', () => {
+    expect(render(view({ payment: { ...base, cost: cost('100.00') }, summary: <span>s</span> })).container.querySelector('[data-sf-pending-charge]')).toBeNull()
+    cleanup()
+    const { container } = render(view())
+    expect(container.querySelector('aside')).toBeNull()
+    cleanup()
+    const alone = render(view({ payment: { ...base, cost: cost('120.00') } }))
+    expect(alone.container.querySelector('aside [data-sf-pending-charge]')).not.toBeNull()
+  })
+
+  it('two instances on a page do not share aria-labelledby ids', () => {
+    const stuck = { graceMs: 0, now, storage: memory() }
+    const { container } = render(
+      <>
+        <PendingPaymentView payment={base} onCheck={() => {}} locale="en-US" changeActions={<i />} cancelError="x" watchOptions={stuck} />
+        <PendingPaymentView payment={{ ...base, checkoutId: 'chk_2' }} onCheck={() => {}} locale="en-US" changeActions={<i />} cancelError="x" watchOptions={{ ...stuck, storage: memory() }} />
+      </>,
+    )
+    const ids = [...container.querySelectorAll('[aria-labelledby]')].map((e) => e.getAttribute('aria-labelledby'))
+    expect(ids.length).toBe(4)
+    expect(new Set(ids).size).toBe(4)
+    for (const id of ids) expect(container.querySelectorAll(`[id="${id}"]`).length).toBe(1)
   })
 })

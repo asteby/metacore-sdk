@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { CartCost, CartDelivery, CartLine, Money as MoneyValue, PaymentOutcome } from '@asteby/storefront'
-import { Money } from '../components.js'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { CartCost, CartDelivery, Money as MoneyValue, PaymentOutcome } from '@asteby/storefront'
+import { Money, type MoneyProps } from '../components.js'
 import { useHydrated } from '../use-hydrated.js'
 import { PendingButton } from '../ui/pending-button'
 import { PaymentChallenge } from './payment-brick.js'
@@ -19,7 +19,7 @@ export type PendingCheckoutPayment = {
   checkoutStatus?: string | null
   /** What is charged: the checkout total (OPS), never recomputed here. */
   total: MoneyValue
-  lines?: CartLine[]
+  /** Frozen cost of the order. When its `total` differs from `total` (what is charged) the charge is stated apart. */
   cost?: CartCost
   delivery?: CartDelivery | null
   /** Live cash voucher (`https` only). */
@@ -57,7 +57,7 @@ const STATUS_MESSAGE: Record<PendingPaymentStatus, 'approved' | 'expired' | 'rev
 }
 
 export type PendingPaymentViewClassNames = Partial<
-  Record<'root' | 'main' | 'title' | 'status' | 'watch' | 'stuck' | 'stuckTitle' | 'change' | 'details' | 'actions' | 'primary' | 'secondary' | 'link' | 'aside', string>
+  Record<'root' | 'main' | 'title' | 'status' | 'watch' | 'stuck' | 'stuckTitle' | 'change' | 'details' | 'actions' | 'primary' | 'secondary' | 'link' | 'aside' | 'charge', string>
 >
 
 export type PendingPaymentViewProps = {
@@ -92,6 +92,10 @@ export type PendingPaymentViewProps = {
   /** Renders a link with the app router (default `<a href>`). */
   renderLink?: (props: { href: string; className?: string; children: ReactNode }) => ReactNode
   locale?: string
+  /** Formats every amount of the screen (total, charge). Default: `<Money>` with `moneyFormat`. */
+  renderAmount?: (money: MoneyValue) => ReactNode
+  /** Options of the default `<Money>` (e.g. `{ currencyDisplay: 'international' }` for `MX$`). Ignored with `renderAmount`. */
+  moneyFormat?: Pick<MoneyProps, 'currencyDisplay' | 'homeCurrency' | 'withoutTrailingZeros'>
   messages?: Partial<PendingPaymentViewMessages>
   /** `HH:mm` of the shopper's clock for `payBlockedUntil` (default `Intl`, browser zone, only after hydrating). */
   formatTime?: (iso: string) => string
@@ -99,6 +103,8 @@ export type PendingPaymentViewProps = {
   /** Test hooks for the watch. */
   watchOptions?: Pick<Parameters<typeof usePendingPaymentWatch>[0], 'graceMs' | 'slowMs' | 'delaysMs' | 'now' | 'storage'>
 }
+
+const sameMoney = (a: MoneyValue, b: MoneyValue) => a.currency_code === b.currency_code && Number(a.amount) === Number(b.amount)
 
 const join = (...c: Array<string | undefined>) => c.filter(Boolean).join(' ') || undefined
 
@@ -130,12 +136,17 @@ export function PendingPaymentView({
   retryHref,
   renderLink,
   locale,
+  renderAmount,
+  moneyFormat,
   messages,
   formatTime,
   classNames = {},
   watchOptions,
 }: PendingPaymentViewProps) {
   const m = pendingPaymentViewMessages(locale, messages)
+  const ids = useId()
+  const stuckId = `${ids}-stuck`
+  const changeId = `${ids}-change`
   const status = pendingPaymentStatus(payment)
   const settled = status === 'approved' || status === 'expired'
   const watched = !settled && watchesAttempt({ attempt: payment.attempt, checkoutStatus: payment.checkoutStatus, voucherUrl: payment.voucherUrl })
@@ -156,9 +167,10 @@ export function PendingPaymentView({
   const blockedText = payment.payBlockedUntil && hydrated && Date.parse(payment.payBlockedUntil) > Date.now() ? (blockedAt ? m.blockedUntil(blockedAt) : m.blockedNoTime) : null
 
   const canReopen = Boolean(challenge) && !resume
-  const challengeOutcome = challenge
-    ? ({ kind: 'challenge', message: '', decline_code: null, retryable: false, redirect_url: null, challenge: { url: challenge.url, creq: null }, voucher: null, attempts_left: null, next_step: null } as unknown as PaymentOutcome)
+  const challengeOutcome: PaymentOutcome | null = challenge
+    ? ({ kind: 'challenge', message: '', decline_code: null, retryable: false, redirect_url: null, challenge: { url: challenge.url, creq: null }, voucher: null, attempts_left: null, next_step: null } satisfies PaymentOutcome)
     : null
+  const amount = (money: MoneyValue) => (renderAmount ? renderAmount(money) : <Money data={money} locale={locale} {...moneyFormat} />)
   const link = (href: string, label: string, className?: string) => (renderLink ? renderLink({ href, className: join(classNames.link, className), children: label }) : <a href={href} className={join(classNames.link, className)}>{label}</a>)
   const onVerify = (e: FormEvent) => {
     e.preventDefault()
@@ -170,11 +182,13 @@ export function PendingPaymentView({
   }
   const delivery = payment.delivery?.title ?? payment.delivery?.carrier ?? null
   const statusText = m[STATUS_MESSAGE[status]]
+  const title = status === 'approved' ? m.titleApproved : status === 'expired' ? m.titleExpired : m.title
+  const chargeNote = payment.cost && !sameMoney(payment.total, payment.cost.total)
 
   return (
     <div className={classNames.root} data-sf-pending-payment="" data-status={status} data-phase={stuck ? 'stuck' : 'confirming'}>
       <div className={classNames.main}>
-        <h1 className={classNames.title}>{m.title}</h1>
+        <h1 className={classNames.title}>{title}</h1>
         <p role="status" className={classNames.status} data-sf-pending-status="">
           {statusText}
         </p>
@@ -193,8 +207,8 @@ export function PendingPaymentView({
           </p>
         ) : null}
         {stuck ? (
-          <section className={classNames.stuck} aria-labelledby="sf-pending-stuck-title" data-sf-pending-stuck="">
-            <h2 id="sf-pending-stuck-title" ref={stuckRef} tabIndex={-1} className={classNames.stuckTitle}>
+          <section className={classNames.stuck} aria-labelledby={stuckId} data-sf-pending-stuck="">
+            <h2 id={stuckId} ref={stuckRef} tabIndex={-1} className={classNames.stuckTitle}>
               {status === 'requires_action' ? m.stuckTitle : m.optionsTitle}
             </h2>
             <p>{status === 'requires_action' ? m.stuckBody : m.stuckLost}</p>
@@ -216,8 +230,8 @@ export function PendingPaymentView({
           </section>
         ) : null}
         {(stuck || cancelError) && changeActions ? (
-          <section className={classNames.change} aria-labelledby="sf-pending-change-title" data-sf-pending-change="">
-            <h2 id="sf-pending-change-title">{m.changeTitle}</h2>
+          <section className={classNames.change} aria-labelledby={changeId} data-sf-pending-change="">
+            <h2 id={changeId}>{m.changeTitle}</h2>
             <p>{m.changeBody}</p>
             {cancelError ? (
               <p role="alert" data-sf-cancel-error="">
@@ -246,7 +260,7 @@ export function PendingPaymentView({
           <div>
             <dt>{m.orderTotal}</dt>
             <dd data-sf-pending-total="">
-              <Money data={payment.total} locale={locale} />
+              {amount(payment.total)}
             </dd>
           </div>
         </dl>
@@ -270,9 +284,14 @@ export function PendingPaymentView({
           {contact}
         </div>
       </div>
-      {summary ? (
+      {summary || chargeNote ? (
         <aside className={classNames.aside} aria-label={m.yourOrder}>
           {summary}
+          {chargeNote ? (
+            <p className={classNames.charge} data-sf-pending-charge="">
+              {m.chargeAmount} {amount(payment.total)}
+            </p>
+          ) : null}
         </aside>
       ) : null}
     </div>

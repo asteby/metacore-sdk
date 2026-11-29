@@ -43,13 +43,17 @@ describe("Money currencyDisplay 'auto'", () => {
   it('without homeCurrency it is the default (symbol)', () => {
     expect(renderToString(<Money data={mxn} locale="en-US" currencyDisplay="auto" />)).toBe(renderToString(<Money data={mxn} locale="en-US" />))
   })
-  it('home currency gets the narrow symbol, others the unambiguous one', () => {
+  it('home currency gets the narrow symbol, others the international one', () => {
     expect(renderToString(<Money data={mxn} locale="en-US" currencyDisplay="auto" homeCurrency="MXN" />)).toBe('<span>$1,899.00</span>')
-    expect(renderToString(<Money data={usd} locale="en-US" currencyDisplay="auto" homeCurrency="MXN" />)).toBe('<span>$5.00</span>')
+    expect(renderToString(<Money data={usd} locale="en-US" currencyDisplay="auto" homeCurrency="MXN" />)).toBe('<span>US$5.00</span>')
     expect(renderToString(<Money data={mxn} locale="en-US" currencyDisplay="auto" homeCurrency="USD" />)).toBe('<span>MX$1,899.00</span>')
   })
   it('compares currencies case-insensitively', () => {
     expect(renderToString(<Money data={mxn} locale="en-US" currencyDisplay="auto" homeCurrency="mxn" />)).toBe('<span>$1,899.00</span>')
+  })
+  it("'international' renders through the component like the Gods format", () => {
+    expect(renderToString(<Money data={mxn} locale="es-MX" currencyDisplay="international" />)).toBe('<span>MX$1,899.00</span>')
+    expect(renderToString(<Money data={usd} locale="es-MX" currencyDisplay="international" />)).toBe('<span>$5.00</span>')
   })
   it('does not leak the new props to the DOM', () => {
     const html = renderToString(<Money data={mxn} homeCurrency="MXN" currencyDisplay="auto" freeLabel="x" />)

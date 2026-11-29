@@ -1,6 +1,7 @@
 import { createElement, type ComponentPropsWithoutRef, type ElementType, type ReactNode } from 'react'
-import { formatMoney, parseMoney, type FormatMoneyOptions, type Image as ImageData, type Money as MoneyData, type Product, type ProductVariant } from '@asteby/storefront'
+import { parseMoney, type FormatMoneyOptions, type Image as ImageData, type Money as MoneyData, type Product, type ProductVariant } from '@asteby/storefront'
 import { useOptionalStorefront } from './context.js'
+import { formatMoneyDisplay, type MoneyCurrencyDisplay } from './money-format.js'
 
 // ---------------------------------------------------------------------------
 // Money
@@ -13,10 +14,12 @@ export type MoneyProps<As extends ElementType = 'span'> = Omit<FormatMoneyOption
   /** Overrides the provider locale. */
   locale?: string
   /**
-   * `symbol` (default), `narrowSymbol`, `code`, `name`, or `auto`: the narrow symbol (`$`) for `homeCurrency` and the
-   * unambiguous one (`MX$`, `US$`) for any other currency. `auto` without `homeCurrency` is `symbol`.
+   * `symbol` (default), `narrowSymbol`, `code`, `name`; `international` (the same symbol in every locale, glued to the
+   * figure: `$` USD, `MX$` MXN); or `auto`: the narrow symbol (`$`) for `homeCurrency` and the international one for the
+   * rest, which never equals the home one (`US$` when both would be `$`). `auto` without `homeCurrency` is `symbol`.
+   * See `formatMoneyDisplay`.
    */
-  currencyDisplay?: FormatMoneyOptions['currencyDisplay'] | 'auto'
+  currencyDisplay?: MoneyCurrencyDisplay
   /** Currency (ISO 4217) the shopper thinks in (the destination's); only read by `currencyDisplay="auto"`. */
   homeCurrency?: string
   /** Shown instead of the amount when it is zero (e.g. «Free» for shipping). The text comes from the caller. */
@@ -37,18 +40,11 @@ export function Money<As extends ElementType = 'span'>({
 }: MoneyProps<As>) {
   const sf = useOptionalStorefront()
   if (freeLabel != null && freeLabel !== false && parseMoney(data) === 0) return createElement(as ?? 'span', rest, freeLabel)
-  const display =
-    currencyDisplay === 'auto'
-      ? homeCurrency
-        ? data.currency_code.toUpperCase() === homeCurrency.toUpperCase()
-          ? 'narrowSymbol'
-          : 'symbol'
-        : undefined
-      : currencyDisplay
-  const text = formatMoney(data, locale ?? sf?.locale, {
+  const text = formatMoneyDisplay(data, locale ?? sf?.locale, {
     ...(withoutTrailingZeros !== undefined ? { withoutTrailingZeros } : {}),
     ...(withoutCurrency !== undefined ? { withoutCurrency } : {}),
-    ...(display !== undefined ? { currencyDisplay: display } : {}),
+    ...(currencyDisplay !== undefined ? { currencyDisplay } : {}),
+    ...(homeCurrency !== undefined ? { homeCurrency } : {}),
   })
   return createElement(as ?? 'span', rest, text)
 }

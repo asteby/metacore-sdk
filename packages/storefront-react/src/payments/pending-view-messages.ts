@@ -4,6 +4,8 @@
  */
 const ES = {
   title: 'Estamos confirmando tu pago',
+  titleApproved: 'Tu pago fue aprobado',
+  titleExpired: 'Tu pago no se completó',
   approved: 'Tu pago fue aprobado.',
   expired: 'El intento de pago venció o no se completó. No se hizo ningún cobro pendiente.',
   review: 'La tienda está revisando tu pago. No necesitas hacer nada más por ahora.',
@@ -49,6 +51,8 @@ export type PendingPaymentViewMessageKey = keyof PendingPaymentViewMessages
 
 const EN: PendingPaymentViewMessages = {
   title: 'We are confirming your payment',
+  titleApproved: 'Your payment was approved',
+  titleExpired: 'Your payment was not completed',
   approved: 'Your payment was approved.',
   expired: 'The payment attempt expired or was not completed. No charge is pending.',
   review: 'The store is reviewing your payment. You do not need to do anything for now.',

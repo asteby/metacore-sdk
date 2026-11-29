@@ -29,4 +29,3 @@ export { PendingButton, type PendingButtonProps, type PendingLinkButtonProps } f
 export { useActionLock, useSubmitOnce, type ActionLock, type ActionResult, type UseActionLockOptions } from './use-action-lock'
 export { pendingMessages, type PendingKind, type PendingMessages, type PendingMessageKey } from './pending-messages'
 export { AnnouncementBar, type AnnouncementBarClassNames, type AnnouncementBarProps } from './announcement-bar'
-export { useHydrated } from '../use-hydrated'
