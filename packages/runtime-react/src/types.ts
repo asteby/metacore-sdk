@@ -1103,6 +1103,13 @@ export interface ActionMetadata {
     /** Federated modal slug "<addon_key>.<action_key>"; see ActionModalDispatcher. */
     modal?: string
     placement?: 'row' | 'table' | 'create'
+    /**
+     * Declares the action an «alta» without `placement: "create"` (it keeps its
+     * toolbar slot). With the placement, the one marker the branch destination
+     * gate reads: see `actionReplacesCreate`.
+     */
+    replaces_create?: boolean
+    replacesCreate?: boolean
     /** Manifest v3 `priority`; ver ActionDefinition.priority. */
     priority?: 'primary' | 'secondary'
     /**

@@ -48,6 +48,7 @@ import { toast } from 'sonner'
 import { toastServerError, toastServerSuccess, extractFieldErrors, extractServerError, localizeFieldErrorMap } from './server-error'
 import { FormErrorBanner } from './business/feedback'
 import { CfdiStampResultDialog, extractStampResult, type CfdiStampResult } from './cfdi-stamp-panel'
+import { actionReplacesCreate } from './list-primary-action'
 import { BranchCreateDestinationSummary, CreateDestinationBoundary, useLegacyBranchCreateGate, useBranchCreateDestination, useBranchCreateGate } from './branch-create-gate'
 import type { Translate, FieldIssue } from './server-error'
 import { validateValues, bagHasErrors } from './validator'
@@ -411,8 +412,9 @@ export function scalarDefaultFromRecord(field: ActionFieldDef, record: any, mode
 
 export function ActionModalDispatcher(props: ActionModalProps) {
     const gate = useBranchCreateGate()
-    const isCreate = props.action.placement === 'create' || props.record?.id == null ||
-        props.record.id === '' || props.record.id === 'undefined'
+    // Only an «alta» opens the destination chooser. A toolbar action on a model
+    // the user cannot create (no record id, no create permission) must not.
+    const isCreate = actionReplacesCreate(props.action)
     if (gate?.CreateDestination && isCreate) {
         if (!props.open) return null
         return (
@@ -1315,11 +1317,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
             // Create-placement actions (and any create with no record) may need a
             // host branch stamp when the sidebar is on "Todas". Skip when the
             // form already collected branch_id, or the host has no gate.
-            const isCreatePlacement =
-                action.placement === 'create' ||
-                record?.id == null ||
-                record?.id === '' ||
-                record?.id === 'undefined'
+            const isCreatePlacement = actionReplacesCreate(action)
             if (
                 branchGate &&
                 isCreatePlacement &&
