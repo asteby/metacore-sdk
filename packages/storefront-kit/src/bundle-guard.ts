@@ -1,17 +1,48 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { build } from 'tsup'
 import { PEER_EXTERNALS } from './peer-externals'
 
-// Source locations that must never be part of a subpath bundle: the peers' own code (installed or workspace-linked)
-// and the router / React runtimes. If one of them shows up among the bundle's inputs it was inlined, not imported.
-const FORBIDDEN_INPUT = [
-  /(^|[\\/])node_modules[\\/](react-router|react-dom|react|scheduler)[\\/]/,
-  /(^|[\\/])node_modules[\\/]@asteby[\\/]storefront(-react)?[\\/]/,
-  /(^|[\\/])packages[\\/]storefront(-react)?[\\/]/,
-]
+// Packages that must never be part of a subpath bundle: the declared peers and the runtime `react-dom` brings. A
+// package is identified by the `name` of the nearest package.json above the input file, not by its path: esbuild
+// reports inputs of workspace-linked packages under their real location (`../storefront/dist/...`, symlinks resolved),
+// so a `node_modules/@asteby/...` path pattern would never match inside this monorepo.
+const FORBIDDEN_PACKAGES: ReadonlySet<string> = new Set([...PEER_EXTERNALS, 'scheduler'])
+
+const packageNameCache = new Map<string, string | null>()
+
+/** Name of the package that owns `dir` (nearest package.json with a name above it), or null. Cached per directory. */
+const owningPackage = (dir: string): string | null => {
+  const cached = packageNameCache.get(dir)
+  if (cached !== undefined) return cached
+  let name: string | null = null
+  const pkgPath = join(dir, 'package.json')
+  if (existsSync(pkgPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: unknown }
+      if (typeof parsed.name === 'string') name = parsed.name
+    } catch {
+      // A package.json that does not parse is not an owner: keep climbing.
+    }
+  }
+  if (name === null && dirname(dir) !== dir) name = owningPackage(dirname(dir))
+  packageNameCache.set(dir, name)
+  return name
+}
+
+// Path-only fallback for inputs whose package.json cannot be read (separators normalised: Windows and POSIX agree).
+const NODE_MODULES_PACKAGE = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\//g
+
+/** Inputs of the metafile (relative to `cwd`, as esbuild reports them) that belong to a forbidden package. */
+export const inlinedForbidden = (inputs: string[], cwd: string = process.cwd()): string[] =>
+  inputs.filter((input) => {
+    const owner = owningPackage(dirname(resolve(cwd, input)))
+    if (owner !== null && FORBIDDEN_PACKAGES.has(owner)) return true
+    const normalized = input.split('\\').join('/')
+    return [...normalized.matchAll(NODE_MODULES_PACKAGE)].some((m) => FORBIDDEN_PACKAGES.has(m[1]))
+  })
 
 export interface BundledEntry {
   file: string
@@ -19,9 +50,6 @@ export interface BundledEntry {
   /** Resolved source files that went into the bundle (esbuild metafile inputs). */
   inputs: string[]
 }
-
-export const inlinedForbidden = (inputs: string[]): string[] =>
-  inputs.filter((i) => FORBIDDEN_INPUT.some((re) => re.test(i)))
 
 /** Bundles the entries minified (ESM) and reports size and the real import graph of each output. */
 export async function bundleEntries(

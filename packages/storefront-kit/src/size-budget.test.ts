@@ -35,4 +35,32 @@ describe('storefront-kit bundle size and graph', () => {
     expect(hits.join('\n')).toMatch(/react-router/)
     expect(inlined.gzipBytes).toBeGreaterThan(BUDGET_GZ)
   }, 60_000)
+
+  // Same control for the workspace-linked SDK package: esbuild reports it as ../storefront/dist/..., not as a
+  // node_modules path, which is exactly what a path-pattern guard would miss.
+  it('guard: the sibling SDK package inlined through the workspace link is caught, external it passes', async () => {
+    const entry = { fixture: p('__fixtures__/imports-sibling.ts') }
+    const [external] = await bundleEntries(entry)
+    expect(inlinedForbidden(external.inputs)).toEqual([])
+    const [inlined] = await bundleEntries(entry, { inlinePeers: true })
+    expect(
+      inlined.inputs.some((i) => /(^|[\\/])storefront[\\/]/.test(i) && !/storefront-kit/.test(i)),
+      'the fixture did not reach the sibling package (is @asteby/storefront built?)',
+    ).toBe(true)
+    expect(inlinedForbidden(inlined.inputs).length, 'the guard did not notice the inlined @asteby/storefront').toBeGreaterThan(0)
+  }, 60_000)
+
+  it('guard: classifies by owning package and by node_modules path, with either separator', () => {
+    const cwd = fileURLToPath(new URL('..', import.meta.url))
+    expect(inlinedForbidden(['../storefront/src/index.ts', '../storefront-react/src/index.ts'], cwd)).toHaveLength(2)
+    expect(inlinedForbidden(['..\\storefront\\src\\index.ts'], cwd)).toHaveLength(1)
+    expect(
+      inlinedForbidden(
+        ['..\\..\\node_modules\\@asteby\\storefront-react\\dist\\x.js', '../../node_modules/.pnpm/a/node_modules/react-dom/index.js'],
+        cwd,
+      ),
+    ).toHaveLength(2)
+    // The kit's own sources and unrelated packages are not flagged.
+    expect(inlinedForbidden(['src/session/index.ts', 'src/__fixtures__/imports-peer.ts', '../../node_modules/zod/index.js'], cwd)).toEqual([])
+  })
 })
