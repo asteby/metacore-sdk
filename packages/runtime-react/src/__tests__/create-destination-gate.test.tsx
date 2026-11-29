@@ -43,7 +43,7 @@ function Chooser({ branches, onChoose }: { branches: Record<string, ApiClient>; 
     return function Choose({ children }: BranchCreateDestinationProps) {
         const [picked, setPicked] = useState<string | null>(null)
         if (picked) {
-            const d: BranchCreateDestination = { branchId: picked, branchName: picked, client: branches[picked] }
+            const d: BranchCreateDestination = { branchId: picked, branchName: picked, client: branches[picked], changeable: true }
             return <>{children(d)}</>
         }
         return (
@@ -53,6 +53,16 @@ function Chooser({ branches, onChoose }: { branches: Record<string, ApiClient>; 
                 ))}
             </div>
         )
+    } as any
+}
+
+/** Mimics Ops: confirms the active branch by itself unless the user asked to reselect. */
+function AutoChooser({ branches, active, seen }: { branches: Record<string, ApiClient>; active: string; seen?: BranchCreateDestinationProps[] }) {
+    return function Choose(props: BranchCreateDestinationProps) {
+        seen?.push(props)
+        const [picked, setPicked] = useState<string | null>(props.reselect ? null : active)
+        if (picked) return <>{props.children({ branchId: picked, branchName: picked, client: branches[picked], changeable: true })}</>
+        return <div>{Object.keys(branches).map((id) => <button key={id} onClick={() => setPicked(id)}>{`pick-${id}`}</button>)}</div>
     } as any
 }
 
@@ -145,42 +155,63 @@ describe('custom form with the exported boundary', () => {
         expect(dialog).toBeTruthy()
     })
 
-    it('aborts the pending call and never paints a late answer of the previous destination', async () => {
-        let resolveNorth!: (v: any) => void
-        let northSignal: AbortSignal | undefined
+    it('aborts the previous destination and rejects its late reads and writes', async () => {
+        let resolveRead!: (v: any) => void
+        let resolveWrite!: (v: any) => void
+        let readSignal: AbortSignal | undefined
         const north = stub(((_u: string, cfg: any) => {
-            northSignal = cfg?.signal
-            return new Promise((r) => { resolveNorth = r })
+            readSignal = cfg?.signal
+            return new Promise((r) => { resolveRead = r })
         }) as ApiClient['get'])
-        const south = stub(vi.fn().mockResolvedValue({ data: { value: 'sur' } }))
+        north.post = (() => new Promise((r) => { resolveWrite = r })) as ApiClient['post']
+        const south = stub()
         const Choose = Chooser({ branches: { north, south } })
-        render(custom(Choose))
+        const grabbed: { client: ApiClient | null } = { client: null }
+        function Grab() {
+            grabbed.client = useCreateDestination().client
+            return <BranchCreateDestinationSummary />
+        }
+        render(withGate(Choose, <CreateDestinationBoundary model="product" onCancel={() => {}}><Grab /></CreateDestinationBoundary>))
         fireEvent.click(screen.getByText('pick-north'))
-        await waitFor(() => expect(northSignal).toBeTruthy())
+        const oldClient = grabbed.client!
+        const read = oldClient.get('/x').then(() => 'resolved', (e) => e.name)
+        const write = oldClient.post('/x', {}).then(() => 'resolved', (e) => e.name)
+        await waitFor(() => expect(readSignal).toBeTruthy())
         fireEvent.click(screen.getByRole('button', { name: 'Cambiar sucursal' }))
-        expect(northSignal!.aborted).toBe(true)
+        expect(readSignal!.aborted).toBe(true)
         fireEvent.click(await screen.findByText('pick-south'))
-        await waitFor(() => expect(screen.getByTestId('loaded').textContent).toBe('south:sur'))
-        await act(async () => { resolveNorth({ data: { value: 'NORTE-TARDIO' } }) })
-        expect(screen.getByTestId('loaded').textContent).toBe('south:sur')
-        expect(document.body.textContent).not.toContain('NORTE-TARDIO')
+        await act(async () => { resolveRead({ data: 1 }); resolveWrite({ data: 1 }) })
+        expect(await read).toBe('AbortError')
+        expect(await write).toBe('AbortError')
+        expect(grabbed.client).not.toBe(oldClient)
     })
 
-    it('announces only a switch with aria-live polite, not the first paint', () => {
-        function Swap({ Choose }: { Choose: any }) {
-            return custom(Choose)
-        }
-        const Choose = Chooser({ branches: { north: stub() } })
-        render(<Swap Choose={Choose} />)
-        fireEvent.click(screen.getByText('pick-north'))
-        const live = document.querySelector('[aria-live="polite"]')!
-        expect(live.textContent).toBe('')
+    it('tells the host to reselect and announces the switch, with a host that auto-confirms the active branch', async () => {
+        const seen: BranchCreateDestinationProps[] = []
+        const Choose = AutoChooser({ branches: { north: stub(), south: stub() }, active: 'north', seen })
+        render(custom(Choose))
+        const live = () => document.querySelector('[aria-live="polite"]')!.textContent
+        expect(screen.getByTestId('loaded').textContent).toContain('north')
+        expect(live()).toBe('')
+        expect(seen[0].reselect).toBeFalsy()
+        fireEvent.click(screen.getByRole('button', { name: 'Cambiar sucursal' }))
+        // not auto-confirmed: the picker is shown again
+        expect(screen.getByText('pick-south')).toBeTruthy()
+        expect(seen.at(-1)).toMatchObject({ reselect: true, previousBranchId: 'north' })
+        expect(live()).toBe('')
+        fireEvent.click(screen.getByText('pick-south'))
+        await waitFor(() => expect(live()).toBe('Sucursal: south'))
+        // picking the same branch again is not a switch
+        fireEvent.click(screen.getByRole('button', { name: 'Cambiar sucursal' }))
+        fireEvent.click(screen.getByText('pick-south'))
+        await act(async () => {})
+        expect(live()).toBe('Sucursal: south')
         expect(document.querySelector('[role="status"]')).toBeNull()
     })
 
-    it('hides the change action when the host marks the destination unchangeable', () => {
+    it('hides the change action unless the host opts in with changeable', () => {
         const Choose = function Only({ children }: BranchCreateDestinationProps) {
-            return <>{children({ branchId: 'solo', client: stub(), changeable: false })}</>
+            return <>{children({ branchId: 'solo', client: stub() })}</>
         }
         render(custom(Choose))
         expect(screen.queryByRole('button', { name: 'Cambiar sucursal' })).toBeNull()
@@ -193,6 +224,13 @@ describe('BranchPicker', () => {
     it('shows an empty state with 0 branches', () => {
         render(<BranchPicker branches={[]} onChange={() => {}} />)
         expect(screen.getByRole('status').textContent).toContain('No tienes sucursales')
+    })
+
+    it('shows a busy disabled trigger while loading', () => {
+        render(<BranchPicker branches={[]} loading onChange={() => {}} />)
+        const trigger = screen.getByRole('combobox')
+        expect(trigger.getAttribute('aria-busy')).toBe('true')
+        expect((trigger as HTMLButtonElement).disabled).toBe(true)
     })
 
     it('shows an error with retry', () => {

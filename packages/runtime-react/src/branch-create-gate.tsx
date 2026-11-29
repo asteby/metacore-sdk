@@ -41,8 +41,13 @@ export interface BranchCreateDestination {
   branchName?: string
   /** Other authorized branch names that share this dataset, when known. */
   sharedWith?: readonly string[]
+  /** Must keep the same identity while this destination lasts: a new one restarts the abort/late-answer guard (and aborts pending reads). */
   client: ApiClient
-  /** `false` when the host has no other branch to offer: hides «Cambiar sucursal». */
+  /**
+   * Opt-in: `true` when the host can offer another authorized branch and
+   * honours `reselect`. Absent/false hides «Cambiar sucursal», so a host that
+   * has not adopted the contract never shows a button that does nothing.
+   */
   changeable?: boolean
   currency?: string
   market?: string
@@ -55,6 +60,14 @@ export interface BranchCreateDestinationProps {
   branchId?: string
   model: string
   onCancel: () => void
+  /**
+   * `true` when the user pressed «Cambiar sucursal»: the chooser is mounted
+   * again for a destination they already had. The host MUST show its picker
+   * and MUST NOT auto-confirm the active/sidebar branch. False on first open.
+   */
+  reselect?: boolean
+  /** Branch being replaced when `reselect` is true (to preselect or exclude it). */
+  previousBranchId?: string
   /** Render only after confirmation. A null destination denotes a group-level model. */
   children: (destination: BranchCreateDestination | null, options?: { legacy: true }) => ReactNode
 }
@@ -71,6 +84,8 @@ export const useBranchCreateDestination = () => useContext(DestinationContext)
 interface CreateControl {
   change: () => void
   markDirty: () => void
+  /** Record the branch now in use; announces only when it differs from the previous one. */
+  report: (branchId: string, text: string) => void
 }
 const ControlContext = createContext<CreateControl | null>(null)
 function noop() {}
@@ -98,7 +113,7 @@ export function useCreateDestination(): CreateDestinationState {
   return {
     destination,
     client: destination?.client ?? null,
-    canChange: !!destination && !!control && destination.changeable !== false,
+    canChange: !!destination && !!control && destination.changeable === true,
     change: control?.change ?? noop,
     markDirty: control?.markDirty ?? noop,
   }
@@ -136,15 +151,6 @@ export function BranchCreateDestinationSummary() {
   const { t } = useTranslation()
   const label = destination ? destination.branchName || destination.branchId : ''
   const text = t('branch.create_destination_summary', { defaultValue: 'Sucursal: {{branch}}', branch: label })
-  // Announce only a switch, never the first paint nor re-renders of the same branch.
-  const [announced, setAnnounced] = useState('')
-  const seen = useRef(destination?.branchId)
-  const branchId = destination?.branchId
-  useEffect(() => {
-    if (!branchId || seen.current === branchId) return
-    seen.current = branchId
-    setAnnounced(text)
-  }, [branchId, text])
   if (!destination) return null
   return (
     <div className="text-sm text-muted-foreground">
@@ -159,14 +165,18 @@ export function BranchCreateDestinationSummary() {
       {!!destination.sharedWith?.length && (
         <p>{t('branch.shared_dataset', { defaultValue: 'Se comparte con {{branches}}.', branches: destination.sharedWith.join(', ') })}</p>
       )}
-      <span className="sr-only" aria-live="polite" aria-atomic="true">{announced}</span>
     </div>
   )
 }
 
 function ScopedCreate({ destination, children }: { destination: BranchCreateDestination; children: ReactNode }) {
   const branch = useMemo(() => ({ id: destination.branchId }), [destination.branchId])
-  const guard = useMemo(() => guardClient(destination.client), [destination.client])
+  const control = useContext(ControlContext)
+  const { t } = useTranslation()
+  const { branchId, branchName, client } = destination
+  const text = t('branch.create_destination_summary', { defaultValue: 'Sucursal: {{branch}}', branch: branchName || branchId })
+  useEffect(() => { control?.report(branchId, text) }, [control, branchId, text])
+  const guard = useMemo(() => guardClient(client), [client])
   useEffect(() => {
     guard.open()
     return guard.close
@@ -199,7 +209,13 @@ export function CreateDestinationBoundary({ model, branchId, onCancel, children 
   const [epoch, setEpoch] = useState(0)
   const [confirming, setConfirming] = useState(false)
   const dirty = useRef(false)
+  // These live in the boundary, not in the remounted form, so a switch is announced.
+  const lastBranch = useRef<string | null>(null)
+  const [announced, setAnnounced] = useState('')
+  // undefined until the user asks to change; then the branch being replaced ('' if unknown).
+  const [reselect, setReselect] = useState<string | undefined>()
   const reset = useCallback(() => {
+    setReselect(lastBranch.current ?? '')
     dirty.current = false
     setConfirming(false)
     setEpoch((n) => n + 1)
@@ -207,13 +223,24 @@ export function CreateDestinationBoundary({ model, branchId, onCancel, children 
   const control = useMemo<CreateControl>(() => ({
     markDirty: () => { dirty.current = true },
     change: () => (dirty.current ? setConfirming(true) : reset()),
+    report: (id, text) => {
+      if (lastBranch.current && lastBranch.current !== id) setAnnounced(text)
+      lastBranch.current = id
+    },
   }), [reset])
   if (!Choose) return <>{children}</>
   // A nested create inherits its parent's destination and cannot change it.
   if (inherited) return <ControlContext.Provider value={null}>{children}</ControlContext.Provider>
   return (
     <>
-      <Choose key={`${model}:${epoch}`} model={model} branchId={branchId} onCancel={onCancel}>
+      <Choose
+        key={`${model}:${epoch}`}
+        model={model}
+        branchId={branchId}
+        onCancel={onCancel}
+        reselect={reselect !== undefined}
+        previousBranchId={reselect || undefined}
+      >
         {(destination, options) => (
           <LegacyStampContext.Provider value={!destination && options?.legacy === true}>
             {destination
@@ -228,6 +255,7 @@ export function CreateDestinationBoundary({ model, branchId, onCancel, children 
           </LegacyStampContext.Provider>
         )}
       </Choose>
+      <span className="sr-only" aria-live="polite" aria-atomic="true">{announced}</span>
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
           <AlertDialogHeader>
