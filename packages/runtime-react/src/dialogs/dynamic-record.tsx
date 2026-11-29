@@ -113,6 +113,7 @@ import { useProposalQueue } from '../loom/queue'
 import { RECORD_FORM_SECTION, recordDialogHeaderContract } from '../loom/seams'
 import { effectiveApply } from '../loom/apply'
 import { unwrapListResponse } from '@asteby/metacore-lib/envelope'
+import { resolveTranslationLocales } from '../locale-code'
 import { TimeZoneContext, CurrencyContext, useNumberLocale, useSystemActor } from '../org-runtime-context'
 import { AuthorshipCell, hasSpecialAuthorship, readProvenance } from '../provenance'
 
@@ -1657,8 +1658,7 @@ function DynamicRecordDialogImpl({
 
     // Renders a list of fields into the shared two-column grid (each FieldCell
     // gives min-w-0 so long values can't blow the columns past the dialog).
-    const primaryLocale = destination?.primaryLocale || modalMeta?.primary_locale
-    const locales = destination?.locales ?? modalMeta?.locales
+    const { primary: primaryLocale, locales } = resolveTranslationLocales(modalMeta, destination)
     const renderFields = (groupFields: FieldDef[]) =>
         groupFields.map(field => {
             const isFullWidth =

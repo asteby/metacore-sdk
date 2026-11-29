@@ -74,6 +74,30 @@ it('waits for explicit choice and uses only the destination for metadata and cre
     expect(global.post).not.toHaveBeenCalled()
 })
 
+it('sends bare locale codes even when the destination advertises regional ones', async () => {
+    const scoped = client()
+    render(
+        <I18nextProvider i18n={language()}>
+            <ApiProvider client={client()} batch={false}>
+                <BranchCreateGateProvider value={{ ensureBranchForCreate: vi.fn(), CreateDestination: ({ children }: BranchCreateDestinationProps) => children({
+                    branchId: 'north', client: scoped, primaryLocale: 'es-MX', locales: ['es-MX', 'en-US'],
+                }) }}>
+                    <DynamicRecordDialog open mode="create" model="Product" onOpenChange={() => {}} />
+                </BranchCreateGateProvider>
+            </ApiProvider>
+        </I18nextProvider>,
+    )
+    await waitFor(() => expect(input()).toBeTruthy())
+    changeName('Café')
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }))
+    changeName('Coffee')
+    fireEvent.click(screen.getByRole('button', { name: 'ES' }))
+    submit()
+    await waitFor(() => expect(scoped.post).toHaveBeenCalledWith('/dynamic/Product', {
+        name: 'Café', price: 10, _translation_patches: [{ field: 'name', locale: 'en', expected: null, value: 'Coffee' }],
+    }))
+})
+
 it('sends a compare-and-delete patch for an existing translation without resubmitting the full map', async () => {
     const api = client({ id: '1', name: 'Café', translations: { en: { name: 'Coffee' } } })
     render(
