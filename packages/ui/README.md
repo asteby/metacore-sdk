@@ -40,6 +40,33 @@ import { cn } from '@asteby/metacore-ui/lib'
 
 `Button` sizes: `default | sm | lg | icon` plus the opt-in roomier `comfortable` (h-11), `comfortable-lg` (h-12) and `icon-comfortable` (size-11). All buttons get a pressed state (`scale .98`, disabled under `prefers-reduced-motion`). `Sidebar` honours the optional host variables `--app-topbar-h`, `--app-notice-h` (fixed top chrome) and `--app-bottombar-h` (mobile sheet bottom offset); all default to 0.
 
+## Per-file primitives and optional peers
+
+`@asteby/metacore-ui/primitives` is the barrel and stays as is. Each primitive is also importable on its own through `@asteby/metacore-ui/primitives/<file>` (with types), so a consumer only loads what it uses:
+
+```tsx
+import { Button } from '@asteby/metacore-ui/primitives/button'
+import { Sheet, SheetContent } from '@asteby/metacore-ui/primitives/sheet'
+import { SegmentedControl } from '@asteby/metacore-ui/primitives/segmented-control'
+```
+
+`button`, `sheet`, `dialog`, `segmented-control` and `native-select` import neither `react-i18next` nor `react-hook-form` (checked by `src/primitives/per-file-exports.test.ts`). Only `load-state`, `sonner` (`react-i18next`) and `form` (`react-hook-form`) need them.
+
+`react-i18next` stays a **required** peer: the barrel re-exports `load-state` and `sonner`, which call `useTranslation` and import it at module load, as do `data-table`, `layout`, `shared` and others. It can only become optional once those modules stop importing it. A project that imports solely per-file leaf primitives does not need it installed at runtime (bundlers will not resolve it); `react-hook-form` is already an optional peer.
+
+`NativeSelect` (`@asteby/metacore-ui/primitives/native-select`) is a native `<select>` with the shadcn field styling (same tokens as `SelectTrigger`: `border-input`, `ring-ring`, `aria-invalid`, dark mode, `size="sm" | "default"`). It is not in the barrel. It renders real `<select>`/`<option>` on the server and submits with a plain `<form>`, so SSR checkout/address forms work without JavaScript; the Radix `Select` does not.
+
+```tsx
+import {
+  NativeSelect, NativeSelectOption, NativeSelectOptGroup,
+} from '@asteby/metacore-ui/primitives/native-select'
+
+<NativeSelect name="state" defaultValue="" required aria-label={label}>
+  <NativeSelectOption value="" disabled>{placeholder}</NativeSelectOption>
+  {options.map((o) => <NativeSelectOption key={o.value} value={o.value}>{o.label}</NativeSelectOption>)}
+</NativeSelect>
+```
+
 ## Decoupling from app internals
 
 Several components that in the source app depended on a zustand `auth-store`, a Vite-specific `api` client, or a tanstack-router `<Link>` have been refactored to receive their data via props:
