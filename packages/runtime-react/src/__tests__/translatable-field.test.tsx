@@ -154,6 +154,25 @@ it('on a 409 translation_conflict focuses the field and language and keeps the o
     }))
 })
 
+it('keeps the rebased expected when the operator edits again after a 409', async () => {
+    const failure = { response: { status: 409, data: { code: 'translation_conflict', field: 'note', locale: 'en', current: 'Someone else' } } }
+    const api = client(stored, failure)
+    open(api)
+    await waitFor(() => expect(input()).toBeTruthy())
+    fireEvent.click(radio('note', 'EN'))
+    change('My note', 'note')
+    submit()
+    await waitFor(() => expect(document.querySelector('[data-aby-field="note"] p.text-destructive')).toBeTruthy())
+    // The competing value is shown to the operator.
+    expect(document.querySelector('[data-aby-field="note"] p.text-destructive')?.textContent).toContain('Someone else')
+    change('My note, edited', 'note')
+    submit()
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    expect((api.put.mock.calls[1] as unknown[])[1]).toEqual(expect.objectContaining({
+        _translation_patches: [{ field: 'note', locale: 'en', expected: 'Someone else', value: 'My note, edited' }],
+    }))
+})
+
 it('creates with drafts per language and no stored translations', async () => {
     const api = client()
     open(api, 'create')

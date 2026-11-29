@@ -89,9 +89,9 @@ it('sends bare locale codes even when the destination advertises regional ones',
     )
     await waitFor(() => expect(input()).toBeTruthy())
     changeName('Café')
-    fireEvent.click(screen.getByRole('button', { name: 'EN' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'EN' }))
     changeName('Coffee')
-    fireEvent.click(screen.getByRole('button', { name: 'ES' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'ES' }))
     submit()
     await waitFor(() => expect(scoped.post).toHaveBeenCalledWith('/dynamic/Product', {
         name: 'Café', price: 10, _translation_patches: [{ field: 'name', locale: 'en', expected: null, value: 'Coffee' }],

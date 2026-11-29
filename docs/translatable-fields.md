@@ -31,7 +31,7 @@ El idioma fuente sigue en los valores normales del formulario. Los demás viven 
 - `write(field, code, text)` crea el parche: sin cambios se omite, vaciar una traducción guardada produce `value: null` (borrar) y cambiarla produce `expected` + `value` (compare-and-set).
 - `patches` va en `payload._translation_patches`; `reset()` limpia al abrir.
 - `routeErrors(errors)` reubica errores de validación y salta al idioma al que pertenecen: `campo` es el idioma fuente; `translations.<idioma>.<campo>` y `_translation_patches.<i>.*` son del idioma secundario.
-- `handleConflict(err)` reconoce un `translation_conflict` (cuerpo con `code`/`error`, `field`, `locale` y opcionalmente `current`, también bajo `error`, `details`, `data` o `meta`). Salta al campo e idioma, conserva el texto del operador y, si el servidor informa `current`, ajusta `expected` para que el siguiente guardado sea una sobrescritura explícita. Devuelve el conflicto o `null`.
+- `handleConflict(err)` reconoce un `translation_conflict` (cuerpo con `code`/`error`, `field`, `locale` y opcionalmente `current`, también bajo `error`, `details`, `data` o `meta`). Salta al campo e idioma, conserva el texto del operador y, si el servidor informa `current`, conserva ese valor como base de `expected` por campo e idioma (también si el operador vuelve a editar) y lo muestra en el mensaje, de modo que el siguiente guardado sea una sobrescritura explícita. Devuelve el conflicto o `null`.
 
 ## Dónde está cableado
 

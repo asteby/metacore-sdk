@@ -956,9 +956,12 @@ function DynamicRecordDialogImpl({
     // inline under each input; populated from a 422 `errors` map or the client
     // required-field check, cleared per-field on change and wholesale on reopen.
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+    // Modal metadata is the single source of locales; the destination only
+    // fills in while it loads, both as bare codes (es-MX -> es).
+    const { primary: primaryLocale, locales: translationLocales } = resolveTranslationLocales(modalMeta, destination)
     const drafts = useTranslationDrafts({
-        primaryLocale: destination?.primaryLocale || modalMeta?.primary_locale,
-        locales: destination?.locales ?? modalMeta?.locales,
+        primaryLocale,
+        locales: translationLocales,
         fields: modalMeta?.translation_fields,
         translations: record?.translations,
     })
@@ -1398,9 +1401,16 @@ function DynamicRecordDialogImpl({
     const handleSubmitError = (err: unknown) => {
         const conflict = drafts.handleConflict(err)
         if (conflict) {
-            const message = t('dynamic.translation_conflict', {
+            const base = t('dynamic.translation_conflict', {
                 defaultValue: 'La traducción cambió mientras la editabas. Tu texto se conserva; revisa y guarda de nuevo.',
             })
+            // Show what the server holds now: saving again overwrites it knowingly.
+            const message = typeof conflict.current === 'string' && conflict.current
+                ? `${base} ${t('dynamic.translation_conflict_current', {
+                    defaultValue: 'Valor actual en el servidor: «{{value}}».',
+                    value: conflict.current,
+                })}`
+                : base
             setFieldErrors({ [conflict.field]: message })
             toast.error(
                 t('dynamic.translation_conflict_title', { defaultValue: 'Conflicto de traducción' }),
