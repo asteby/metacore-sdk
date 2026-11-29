@@ -5,6 +5,7 @@ import {
   NativeSelectOption,
   NativeSelectOptGroup,
 } from './native-select'
+import { NativeSelectBase } from './native-select-base'
 
 describe('NativeSelect (SSR, no JS)', () => {
   it('renders a real <select> with its options so a plain form works', () => {
@@ -42,5 +43,28 @@ describe('NativeSelect (SSR, no JS)', () => {
     expect(html).toContain('data-size="sm"')
     expect(html).toContain('extra')
     expect(html).toMatch(/<svg[^>]*aria-hidden="true"/)
+  })
+})
+
+describe('NativeSelectBase (unstyled, no class merging)', () => {
+  it('renders the same markup hooks as NativeSelect but only the classes it is given', () => {
+    const html = renderToString(
+      <NativeSelectBase size='sm' className='mine' wrapperClassName='wrap' iconClassName='ico' name='r'>
+        <NativeSelectOption value='a'>A</NativeSelectOption>
+      </NativeSelectBase>
+    )
+    expect(html).toContain('data-slot="native-select-wrapper"')
+    expect(html).toContain('data-slot="native-select-icon"')
+    expect(html).toContain('data-size="sm"')
+    expect(html).toContain('class="mine"')
+    expect(html).toContain('class="wrap"')
+    expect(html).not.toContain('border-input')
+  })
+
+  it('is exactly what NativeSelect renders minus the default utilities', () => {
+    const strip = (s: string) => s.replace(/ class="[^"]*"/g, '')
+    const a = renderToString(<NativeSelect name='r'><NativeSelectOption value='a'>A</NativeSelectOption></NativeSelect>)
+    const b = renderToString(<NativeSelectBase name='r'><NativeSelectOption value='a'>A</NativeSelectOption></NativeSelectBase>)
+    expect(strip(b)).toBe(strip(a))
   })
 })
