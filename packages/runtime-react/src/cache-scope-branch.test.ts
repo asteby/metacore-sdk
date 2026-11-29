@@ -97,6 +97,28 @@ describe('branch as part of the cache scope', () => {
         branch = 'B'
         syncCacheScope()
         expect(useMetadataCache.getState().getMetadata('Product')).toBeUndefined()
+        useMetadataCache.getState().setMetadata('Product', meta('B'))
+        branch = 'A'
+        syncCacheScope()
+        expect(useMetadataCache.getState().getMetadata('Product')).toBeUndefined()
+    })
+
+    it('accepts only strings and finite numbers; other types fail closed', () => {
+        setCacheScopeBranchProvider(() => branch)
+        const bad = [{ id: 'x' }, { id: 'y' }, false, true, NaN, Infinity, [], ['a'], () => 'a', Symbol('s'), BigInt(1)]
+        for (const v of bad) {
+            branch = v as never
+            expect(peekCacheScope()).toBeNull()
+        }
+        branch = 0
+        expect(peekCacheScope()).toBe('o1:u1:es:branch=id=0:market=legacy')
+        branch = 7
+        expect(peekCacheScope()).toBe('o1:u1:es:branch=id=7:market=legacy')
+        branch = ' b1 '
+        expect(peekCacheScope()).toBe('o1:u1:es:branch=id=b1:market=legacy')
+        setCacheScopeProvider(() => ({ org: 'o1', user: 'u1', lang: 'es' }))
+        branch = { id: 'x' } as never
+        expect(peekCacheScope()).toBeNull()
     })
 
     it('mm: batch part loaded as branch A is requested again as branch B', async () => {
