@@ -956,9 +956,8 @@ function DynamicRecordDialogImpl({
     // inline under each input; populated from a 422 `errors` map or the client
     // required-field check, cleared per-field on change and wholesale on reopen.
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-    // Modal metadata is the single source of locales; the destination only
-    // fills in while it loads, both as bare codes (es-MX -> es).
-    const { primary: primaryLocale, locales: translationLocales } = resolveTranslationLocales(modalMeta, destination)
+    // Modal metadata is the only source of locales, as bare codes (es-MX -> es).
+    const { primary: primaryLocale, locales: translationLocales } = resolveTranslationLocales(modalMeta)
     const drafts = useTranslationDrafts({
         primaryLocale,
         locales: translationLocales,
