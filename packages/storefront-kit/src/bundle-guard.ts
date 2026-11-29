@@ -38,10 +38,12 @@ const NODE_MODULES_PACKAGE = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\//g
 /** Inputs of the metafile (relative to `cwd`, as esbuild reports them) that belong to a forbidden package. */
 export const inlinedForbidden = (inputs: string[], cwd: string = process.cwd()): string[] =>
   inputs.filter((input) => {
-    const owner = owningPackage(dirname(resolve(cwd, input)))
-    if (owner !== null && FORBIDDEN_PACKAGES.has(owner)) return true
+    // Separators are normalised first: a backslash separates only on Windows, and every branch must classify the same
+    // input the same way on every OS.
     const normalized = input.split('\\').join('/')
-    return [...normalized.matchAll(NODE_MODULES_PACKAGE)].some((m) => FORBIDDEN_PACKAGES.has(m[1]))
+    const owner = owningPackage(dirname(resolve(cwd, normalized)))
+    if (owner !== null && FORBIDDEN_PACKAGES.has(owner)) return true
+    return [...normalized.matchAll(NODE_MODULES_PACKAGE)].some((m) => m[1] !== undefined && FORBIDDEN_PACKAGES.has(m[1]))
   })
 
 export interface BundledEntry {

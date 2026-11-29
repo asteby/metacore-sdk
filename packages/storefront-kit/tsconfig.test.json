@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "rootDir": ".",
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": [
+    "src/**/*.test.ts",
+    "src/bundle-guard.ts",
+    "src/peer-externals.ts",
+    "src/__fixtures__/**/*",
+    "tsup.config.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": []
+}

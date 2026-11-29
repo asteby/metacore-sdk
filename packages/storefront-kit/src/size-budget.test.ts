@@ -8,6 +8,12 @@ import { bundleEntries, inlinedForbidden } from './bundle-guard'
 // the output text, because an external import legitimately keeps its package specifier.
 const BUDGET_GZ = 2 * 1024
 const p = (rel: string) => fileURLToPath(new URL(rel, import.meta.url))
+// One entry in, one bundle out: fails loudly instead of letting an empty result read as "nothing inlined".
+const bundleOne = async (...args: Parameters<typeof bundleEntries>) => {
+  const [bundle] = await bundleEntries(...args)
+  if (!bundle) throw new Error('bundleEntries produced no output')
+  return bundle
+}
 
 describe('storefront-kit bundle size and graph', () => {
   it('keeps every subpath under the gzip budget and inlines no peer', async () => {
@@ -27,9 +33,9 @@ describe('storefront-kit bundle size and graph', () => {
   // Negative control: proves the guard fails when it must, and passes the legitimate external import.
   it('guard: a peer imported as external passes, the same peer inlined is caught', async () => {
     const entry = { fixture: p('__fixtures__/imports-peer.ts') }
-    const [external] = await bundleEntries(entry)
+    const external = await bundleOne(entry)
     expect(inlinedForbidden(external.inputs)).toEqual([])
-    const [inlined] = await bundleEntries(entry, { inlinePeers: true })
+    const inlined = await bundleOne(entry, { inlinePeers: true })
     const hits = inlinedForbidden(inlined.inputs)
     expect(hits.length).toBeGreaterThan(0)
     expect(hits.join('\n')).toMatch(/react-router/)
@@ -40,9 +46,9 @@ describe('storefront-kit bundle size and graph', () => {
   // node_modules path, which is exactly what a path-pattern guard would miss.
   it('guard: the sibling SDK package inlined through the workspace link is caught, external it passes', async () => {
     const entry = { fixture: p('__fixtures__/imports-sibling.ts') }
-    const [external] = await bundleEntries(entry)
+    const external = await bundleOne(entry)
     expect(inlinedForbidden(external.inputs)).toEqual([])
-    const [inlined] = await bundleEntries(entry, { inlinePeers: true })
+    const inlined = await bundleOne(entry, { inlinePeers: true })
     expect(
       inlined.inputs.some((i) => /(^|[\\/])storefront[\\/]/.test(i) && !/storefront-kit/.test(i)),
       'the fixture did not reach the sibling package (is @asteby/storefront built?)',
