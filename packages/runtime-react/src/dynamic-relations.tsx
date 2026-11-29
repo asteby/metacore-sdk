@@ -28,8 +28,9 @@ export interface DynamicRelationsProps {
     /**
      * Column of `record` holding its ISO currency (the parent model's served
      * `currency_field`). The child panels print their money in the PARENT's
-     * currency, never the organization's. Default `currency_code`; a parent
-     * without a code leaves the scope currency in place.
+     * currency, never the organization's. Only what the server serves is used
+     * (the SDK never re-derives the convention); without it, or with a parent
+     * without a code, the scope currency stays in place.
      */
     currencyField?: string
     /**
@@ -147,7 +148,7 @@ export function DynamicRelations({
     embedOnly = false,
     renderRelation,
     onChange,
-    currencyField = 'currency_code',
+    currencyField,
 }: DynamicRelationsProps) {
     const outerCurrency = useRowCurrency()
     const parentId = useMemo(
@@ -167,7 +168,7 @@ export function DynamicRelations({
     }
 
     // The child panels print money in the PARENT's currency (when it has one).
-    const parentCurrency = currencyCode(record?.[currencyField]) || outerCurrency
+    const parentCurrency = (currencyField ? currencyCode(record?.[currencyField]) : '') || outerCurrency
 
     // `space-y-6` separates stacked relation panels (e.g. "Líneas del
     // pedido" and "Facturas" in the view modal) — without it consecutive

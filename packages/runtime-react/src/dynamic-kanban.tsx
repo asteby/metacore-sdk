@@ -3391,6 +3391,7 @@ function CardBody({
                         <ActivityValueRenderer
                             value={cardCellValue(card, titleCol)}
                             col={titleCol}
+                            row={card}
                             locale={locale}
                             timeZone={timeZone}
                             currency={currency}
@@ -3416,6 +3417,7 @@ function CardBody({
                         <ActivityValueRenderer
                             value={cardCellValue(card, col)}
                             col={col}
+                            row={card}
                             locale={locale}
                             timeZone={timeZone}
                             currency={currency}

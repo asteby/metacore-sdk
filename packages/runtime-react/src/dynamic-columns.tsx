@@ -43,7 +43,7 @@ import { RelativeDateCell, brandAvatarColors } from './relative-date'
 import { useSystemActor } from './org-runtime-context'
 import { AuthorshipCell, hasSpecialAuthorship } from './provenance'
 import { getNestedValue, humanizeToken, resolveColumnOptions, styleCfg, translateMetadataLabel } from './dynamic-columns-helpers'
-import { currencyTotalLines, formatMoney, rowCurrency } from './money'
+import { columnMoneyOptions, currencyTotalLines, formatMoney, rowCurrency } from './money'
 import { objectLabel } from './dynamic-relation-helpers'
 import {
     OptionBadge,
@@ -143,11 +143,7 @@ export const formatAggregateTotal = (
     const renderAs = col.cellStyle ?? col.type
     if (renderAs === 'currency') {
         return (
-            formatMoney(num, code || resolveCurrency(col, currency), {
-                decimals: styleCfg(col, 'decimals') ?? 2,
-                minorUnits: styleCfg(col, 'minor_units', 'minorUnits') === true,
-                locale,
-            }) || '—'
+            formatMoney(num, code || resolveCurrency(col, currency), columnMoneyOptions(col, locale)) || '—'
         )
     }
     const decimals = styleCfg(col, 'decimals')
@@ -167,16 +163,27 @@ export const formatAggregateTotal = (
  * per-currency breakdown (old server, single-currency column) so the caller
  * keeps the plain total. Never converts: each line is in its own currency.
  */
+export const formatAggregateLines = (
+    col: ColumnDefinition,
+    groups: Record<string, unknown> | null | undefined,
+    currency?: string,
+    locale?: string,
+): Array<{ code: string; text: string }> | null => {
+    const lines = currencyTotalLines(groups, resolveCurrency(col, currency))
+    if (lines.length === 0) return null
+    return lines.map((l) => ({
+        code: l.code,
+        text: formatAggregateTotal(col, l.value, currency, locale, l.code),
+    }))
+}
+
+/** Same lines as plain strings (lane header, text-only callers). */
 export const formatAggregateByCurrency = (
     col: ColumnDefinition,
     groups: Record<string, unknown> | null | undefined,
     currency?: string,
     locale?: string,
-): string[] | null => {
-    const lines = currencyTotalLines(groups, resolveCurrency(col, currency))
-    if (lines.length === 0) return null
-    return lines.map((l) => formatAggregateTotal(col, l.value, currency, locale, l.code))
-}
+): string[] | null => formatAggregateLines(col, groups, currency, locale)?.map((l) => l.text) ?? null
 
 /** Copyable monospaced text cell (code/IDs/hashes). */
 const CodeCell: React.FC<{ text: string; maxLength?: number }> = ({ text, maxLength }) => {
@@ -1463,12 +1470,7 @@ export function makeDefaultGetDynamicColumns(
                             const formatted = formatMoney(
                                 rawNum,
                                 rowCurrency(col, row.original, currency),
-                                {
-                                    decimals: styleCfg(col, 'decimals') ?? 2,
-                                    minorUnits:
-                                        styleCfg(col, 'minor_units', 'minorUnits') === true,
-                                    locale: currentLanguage,
-                                },
+                                columnMoneyOptions(col, currentLanguage),
                             )
                             return (
                                 <span className="block text-right font-medium tabular-nums">

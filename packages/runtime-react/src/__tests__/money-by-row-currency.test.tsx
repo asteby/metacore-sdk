@@ -23,9 +23,14 @@ import {
     formatMoney,
     rowCurrency,
 } from '../money'
-import { formatAggregateByCurrency, formatAggregateTotal } from '../dynamic-columns'
+import { formatAggregateByCurrency, formatAggregateLines, formatAggregateTotal } from '../dynamic-columns'
 import { applyLaneCurrencyOnMove, DynamicKanban, laneDeltasFromOverrides } from '../dynamic-kanban'
 import { DynamicTable } from '../dynamic-table'
+import { ActivityValueRenderer } from '../activity-value-renderer'
+import { ActivityDiff } from '../activity-diff'
+import { DynamicRelations } from '../dynamic-relations'
+import { ViewValue } from '../dialogs/dynamic-record'
+import { useRowCurrency } from '../org-runtime-context'
 import { ApiProvider, type ApiClient } from '../api-context'
 import { OrgRuntimeProvider } from '../org-runtime-provider'
 import { useMetadataCache } from '../metadata-cache'
@@ -336,5 +341,125 @@ describe('DynamicKanban lane header by currency', () => {
         const el = await screen.findByTestId('lane-total-open-amount')
         await waitFor(() => expect(el.textContent).toContain('—'))
         expect(el.textContent).not.toContain('0.00')
+    })
+})
+
+// ---------------------------------------------------------------------------
+// Kanban cards / activity diff (ActivityValueRenderer), record dialog, relations
+// ---------------------------------------------------------------------------
+
+const inScope = (ui: React.ReactElement, currency = 'MXN') =>
+    render(<OrgRuntimeProvider currency={currency}>{ui}</OrgRuntimeProvider>)
+
+describe('ActivityValueRenderer money (kanban card / activity diff)', () => {
+    it('a USD card under an MXN scope prints $, not MX$', () => {
+        const { container } = render(
+            <ActivityValueRenderer value={159.97} col={col()} row={{ currency_code: 'USD' }} currency="MXN" locale="en-US" />,
+        )
+        expect(container.textContent).toBe('$159.97')
+    })
+
+    it('single currency (no row currency): identical to the scope output', () => {
+        const { container } = render(
+            <ActivityValueRenderer value={40} col={col({ currency_field: undefined })} row={{ currency_code: 'USD' }} currency="MXN" locale="en-US" />,
+        )
+        expect(container.textContent).toBe('MX$40.00')
+        cleanup()
+        const r2 = render(<ActivityValueRenderer value={40} col={col()} currency="MXN" locale="en-US" />)
+        expect(r2.container.textContent).toBe('MX$40.00')
+    })
+
+    it("an invalid code ('Bs') does not throw", () => {
+        const { container } = render(
+            <ActivityValueRenderer value={1} col={col()} row={{ currency_code: 'Bs' }} currency="MXN" locale="en-US" />,
+        )
+        expect(container.textContent).toBe('Bs 1.00')
+        cleanup()
+        const r2 = render(<ActivityValueRenderer value={1} col={col({ currency_field: undefined })} currency="???" locale="en-US" />)
+        expect(r2.container.textContent).toBe('??? 1.00')
+    })
+
+    it('honours minor_units like the table cell', () => {
+        const { container } = render(
+            <ActivityValueRenderer value={15997} col={col({ minor_units: true })} row={{ currency_code: 'USD' }} currency="MXN" locale="en-US" />,
+        )
+        expect(container.textContent).toBe('$159.97')
+    })
+
+    it('activity diff: each side prints in its own snapshot currency', () => {
+        const { container } = render(
+            <ActivityDiff
+                event={{
+                    action: 'updated',
+                    before: { total: 10, currency_code: 'USD' },
+                    after: { total: 20, currency_code: 'MXN' },
+                    changes: { total: { from: 10, to: 20 } },
+                } as any}
+                columns={[col()]}
+                currency="EUR"
+                locale="en-US"
+            />,
+        )
+        expect(container.textContent).toContain('$10.00')
+        expect(container.textContent).toContain('MX$20.00')
+    })
+})
+
+describe('ViewValue money (record dialog)', () => {
+    const field = (extra: Record<string, unknown> = {}) => ({ ...col(extra), cellStyle: 'currency' }) as any
+    it('prints in the record currency under another scope', () => {
+        const { container } = inScope(<ViewValue field={field()} value={159.97} record={{ currency_code: 'USD' }} />)
+        expect(container.textContent).toContain('$159.97')
+    })
+    it('divides minor units', () => {
+        const { container } = inScope(<ViewValue field={field({ minor_units: true })} value={15997} record={{ currency_code: 'USD' }} />)
+        expect(container.textContent).toContain('$159.97')
+    })
+    it("an invalid code reads 'Bs 1.00' without throwing", () => {
+        const { container } = inScope(<ViewValue field={field()} value={1} record={{ currency_code: 'Bs' }} />)
+        expect(container.textContent).toContain('Bs 1.00')
+    })
+})
+
+describe('DynamicRelations parent currency', () => {
+    const Probe = () => <span data-testid="probe">{useRowCurrency() ?? 'none'}</span>
+    const rel = [{ name: 'lines' }] as any
+    const mount = (record: any, currencyField?: string) =>
+        render(
+            <ApiProvider client={{ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } as unknown as ApiClient}>
+                <DynamicRelations
+                    record={record}
+                    relations={rel}
+                    currencyField={currencyField}
+                    renderRelation={() => <Probe />}
+                />
+            </ApiProvider>,
+        )
+    it("children inherit the parent's currency when the server names the field", () => {
+        mount({ id: 'p1', currency_code: 'usd' }, 'currency_code')
+        expect(screen.getByTestId('probe').textContent).toBe('usd')
+    })
+    it('a parent without a code keeps the scope (no row currency)', () => {
+        mount({ id: 'p1', currency_code: '' }, 'currency_code')
+        expect(screen.getByTestId('probe').textContent).toBe('none')
+    })
+    it('without a served currency_field the SDK does not guess one', () => {
+        mount({ id: 'p1', currency_code: 'USD' })
+        expect(screen.getByTestId('probe').textContent).toBe('none')
+    })
+})
+
+describe('formatAggregateLines', () => {
+    it('exposes the code of each line (stable React key)', () => {
+        expect(formatAggregateLines(col(), { USD: 2, MXN: 1 }, 'MXN', 'en-US')?.map((l) => l.code)).toEqual(['MXN', 'USD'])
+    })
+})
+
+describe('DynamicKanban card money', () => {
+    it("a USD card under an MXN scope prints $ (never MX$)", async () => {
+        mountBoard({ success: true, data: { amount: null }, meta: { by_currency: { amount: { USD: 10 } } } })
+        await screen.findByText('Deal A')
+        await waitFor(() => expect(document.body.textContent).toContain('$10.00'))
+        expect(document.body.textContent).not.toContain('MX$10.00')
     })
 })

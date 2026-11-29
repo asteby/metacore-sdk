@@ -570,6 +570,7 @@ export {
     defaultGetDynamicColumns,
     makeDefaultGetDynamicColumns,
     formatAggregateByCurrency,
+    formatAggregateLines,
     formatAggregateTotal,
     relationKeyFor,
     resolveAvatarSrc,

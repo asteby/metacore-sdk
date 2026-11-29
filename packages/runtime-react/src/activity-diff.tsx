@@ -275,6 +275,10 @@ export const ActivityDiff: React.FC<ActivityDiffProps> = ({
                     )}
 
                     {displayedKeys.map((key, idx) => {
+                        // Each side prints money in the currency of ITS snapshot; a
+                        // snapshot without a code borrows the other side's.
+                        const beforeRow = { ...event.after, ...event.before }
+                        const afterRow = { ...event.before, ...event.after }
                         const col = resolveColumn(key, columns)
                         const label = resolveLabel(key, columns)
                         const isChanged = changed.has(key)
@@ -315,6 +319,7 @@ export const ActivityDiff: React.FC<ActivityDiffProps> = ({
                                         <ActivityValueRenderer
                                             value={isDeleted ? fromVal : toVal}
                                             col={col}
+                                            row={isDeleted ? beforeRow : afterRow}
                                             timeZone={timeZone}
                                             currency={currency}
                                             locale={locale}
@@ -343,6 +348,7 @@ export const ActivityDiff: React.FC<ActivityDiffProps> = ({
                                     <ActivityValueRenderer
                                         value={fromVal}
                                         col={col}
+                                        row={beforeRow}
                                         timeZone={timeZone}
                                         currency={currency}
                                         locale={locale}
@@ -359,6 +365,7 @@ export const ActivityDiff: React.FC<ActivityDiffProps> = ({
                                     <ActivityValueRenderer
                                         value={toVal}
                                         col={col}
+                                        row={afterRow}
                                         timeZone={timeZone}
                                         currency={currency}
                                         locale={locale}

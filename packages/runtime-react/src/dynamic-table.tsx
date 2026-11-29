@@ -73,7 +73,7 @@ import { useRecordMutationTick } from './use-record-mutation-tick'
 import { useApi, useCurrentBranch } from './api-context'
 import { useReasonPrompt } from './reason-prompt'
 import type { ColumnFilterConfig, GetDynamicColumns, RowActionPredicate } from './dynamic-columns-shim'
-import { defaultGetDynamicColumns, DATE_CELL_TYPES, aggregateOf, formatAggregateTotal, formatAggregateByCurrency } from './dynamic-columns'
+import { defaultGetDynamicColumns, DATE_CELL_TYPES, aggregateOf, formatAggregateTotal, formatAggregateLines } from './dynamic-columns'
 import { useFacetLoaders, isLongTextColumn } from './use-facet-loaders'
 import { translateOptionLabels } from './filter-chips'
 import { withBooleanUnsetOption } from './nullable-boolean'
@@ -1900,7 +1900,7 @@ export function DynamicTable({
                                             // One line per currency when the rows carry their own
                                             // (the scope currency first); a single currency or an
                                             // older server reads exactly like the plain total.
-                                            const lines = formatAggregateByCurrency(
+                                            const lines = formatAggregateLines(
                                                 col as any,
                                                 footerByCurrency[leaf.id],
                                                 currency,
@@ -1913,10 +1913,10 @@ export function DynamicTable({
                                                 >
                                                     {lines && lines.length > 1
                                                         ? lines.map((line) => (
-                                                              <div key={line}>{line}</div>
+                                                              <div key={line.code}>{line.text}</div>
                                                           ))
                                                         : lines
-                                                          ? lines[0]
+                                                          ? lines[0].text
                                                           : formatAggregateTotal(
                                                                 col as any,
                                                                 footerTotals[leaf.id],

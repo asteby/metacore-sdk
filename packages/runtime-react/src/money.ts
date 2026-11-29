@@ -92,6 +92,21 @@ export function columnCurrencyField(col: Pick<ColumnDefinition, 'styleConfig'>):
 }
 
 /**
+ * The print options a money column declares (`decimals`, `minor_units`), so
+ * every surface (cell, footer, card, diff) reads them the same way.
+ */
+export function columnMoneyOptions(
+    col: Pick<ColumnDefinition, 'styleConfig'>,
+    locale?: string,
+): FormatMoneyOptions {
+    return {
+        decimals: styleCfg(col, 'decimals') ?? DEFAULT_DECIMALS,
+        minorUnits: styleCfg(col, 'minor_units', 'minorUnits') === true,
+        locale,
+    }
+}
+
+/**
  * The currency of ONE row's amount: the sibling column the money column names
  * in `styleConfig.currency_field`; when the row carries none, the column's
  * fixed `currency`, then `fallback` (the scope currency), then 'USD'.

@@ -1117,11 +1117,14 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
     // same declarative relations the detail view renders). Only row actions on a
     // real record show them; create actions (no record.id) render nothing.
     const [relations, setRelations] = useState<any[]>([])
+    // Column of the record holding its currency, as served by the kernel.
+    const [currencyField, setCurrencyField] = useState<string | undefined>()
     const recordId = record?.id
     useEffect(() => {
         let cancelled = false
         if (!open || recordId == null) {
             setRelations([])
+            setCurrencyField(undefined)
             return
         }
         api.get(`/metadata/table/${model}`)
@@ -1129,9 +1132,14 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
                 if (cancelled) return
                 const rels = res?.data?.relations ?? res?.data?.data?.relations ?? []
                 setRelations(Array.isArray(rels) ? rels : [])
+                const cf = res?.data?.currency_field ?? res?.data?.data?.currency_field
+                setCurrencyField(typeof cf === 'string' && cf ? cf : undefined)
             })
             .catch(() => {
-                if (!cancelled) setRelations([])
+                if (!cancelled) {
+                    setRelations([])
+                    setCurrencyField(undefined)
+                }
             })
         return () => {
             cancelled = true
@@ -1438,7 +1446,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
                             <FieldCell fullWidth>
                                 {/* Igual que el modal de registro: solo las
                                     relaciones de composición se embeben. */}
-                                <DynamicRelations record={record} relations={relations} lineSubtable embedOnly />
+                                <DynamicRelations record={record} relations={relations} currencyField={currencyField} lineSubtable embedOnly />
                             </FieldCell>
                         )}
                     </FieldGrid>
