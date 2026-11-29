@@ -1,6 +1,8 @@
 /**
  * Scope of every client-side cache that holds server answers shaped by who is
- * asking: `org:user:lang` plus opt-in branch and catalog market dimensions.
+ * asking: `org:user:lang` plus opt-in branch and catalog market dimensions
+ * (branch via {@link setCacheScopeBranchProvider} or the `branch` part of
+ * {@link setCacheScopeProvider}).
  *
  * Metadata carries the user's permissions (`actions[]`, `can*` flags) and the
  * operator's language, and rows depend on the organization. On a shared
@@ -18,6 +20,7 @@ type ScopeListener = (next: string | null, prev: string | null) => void
 
 let languageProvider: (() => string | null | undefined) | null = null
 let scopeProvider: (() => CacheScopeParts | null | undefined) | null = null
+let branchProvider: (() => string | number | null | undefined) | null = null
 
 export interface CacheScopeParts {
     org?: string | null
@@ -34,6 +37,24 @@ let lastScope: string | null | undefined
 /** Lets a host with its own language source (not i18next / `<html lang>`) feed the scope. */
 export function setCacheScopeLanguageProvider(fn: (() => string | null | undefined) | null): void {
     languageProvider = fn
+}
+
+/**
+ * Lets the host feed the active branch (sucursal) into the scope, whichever
+ * way the rest of the scope is read (`localStorage` or
+ * {@link setCacheScopeProvider}). A non-empty value becomes a first-class part
+ * of the scope, so every cache keyed by it (metadata, options, `mm:` batches,
+ * tables, fitment) is isolated per branch by construction.
+ *
+ * Backwards compatible: with no provider, or while it returns `null`,
+ * `undefined` or an empty string ("all branches" / none selected), the scope
+ * is EXACTLY what it was before. An explicit `branch` in the object returned
+ * by {@link setCacheScopeProvider} wins over this provider. A provider that
+ * throws makes the scope unknown (fails closed). After a branch switch call
+ * {@link syncCacheScope} so the caches drop what they hold for the old branch.
+ */
+export function setCacheScopeBranchProvider(fn: (() => string | number | null | undefined) | null): void {
+    branchProvider = fn
 }
 
 /**
@@ -56,6 +77,18 @@ function scopedDimension(value: string | number | null | undefined): string {
     if (value === undefined) return 'legacy'
     if (value === null) return 'all'
     return `id=${encodeURIComponent(String(value))}`
+}
+
+/** Branch from the branch provider: `undefined` = no branch part. Throws when the provider does (callers fail closed). */
+function readBranch(): string | undefined {
+    if (!branchProvider) return undefined
+    return String(branchProvider() ?? '').trim() || undefined
+}
+
+/** Joins the account part with the optional branch/market parts; one place, no per-path format. */
+function composeScope(account: string, branch: CacheScopeParts['branch'], market: CacheScopeParts['market']): string {
+    if (branch === undefined && market === undefined) return account
+    return `${account}:branch=${scopedDimension(branch)}:market=${scopedDimension(market)}`
 }
 
 // One-entry memo: peekCacheScope runs on every render (inScope) and the token
@@ -151,8 +184,7 @@ export function peekCacheScope(): string | null {
             const lang = String(p.lang ?? '').trim() || readLang()
             if (!org || !user || !lang) return null
             const account = [org, user, lang].map(encodeURIComponent).join(':')
-            if (p.branch === undefined && p.market === undefined) return account
-            return `${account}:branch=${scopedDimension(p.branch)}:market=${scopedDimension(p.market)}`
+            return composeScope(account, p.branch === undefined ? readBranch() : p.branch, p.market)
         } catch {
             return null
         }
@@ -172,7 +204,11 @@ export function peekCacheScope(): string | null {
     const lang = readLang()
     if (!org || !user || !lang) return null
     if (!tokenMatches(org, user)) return null
-    return [org, user, lang].map(encodeURIComponent).join(':')
+    try {
+        return composeScope([org, user, lang].map(encodeURIComponent).join(':'), readBranch(), undefined)
+    } catch {
+        return null
+    }
 }
 
 /**
