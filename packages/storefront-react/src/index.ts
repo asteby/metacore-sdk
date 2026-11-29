@@ -7,7 +7,10 @@ export type { CartContextValue, CartLineAddInput, CartProviderProps, CartStatus 
 export { CART_COOKIE_NAME, getCartIdFromCookie, serializeCartCookie, readCartCookie, writeCartCookie } from './cookie.js'
 export type { CartCookieOptions } from './cookie.js'
 
+export { useHydrated } from './use-hydrated.js'
 export { Money, Image, ProductPrice, defaultImageLoader, DEFAULT_IMAGE_WIDTHS } from './components.js'
+export { formatMoneyDisplay } from './money-format.js'
+export type { FormatMoneyDisplayOptions, MoneyCurrencyDisplay } from './money-format.js'
 export type { MoneyProps, ImageProps, ImageLoader, ProductPriceProps } from './components.js'
 
 export { useProductOptions, VariantSelector, AddToCartButton, toMerchandise } from './variants.js'
