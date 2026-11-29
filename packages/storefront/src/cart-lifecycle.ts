@@ -20,11 +20,17 @@
  * - Protek/7Leguas also cleared the pay-session cookie when leaving a cart: a store concern (cookie), not here.
  * - A failed create with `already_paid` was `left` with the generic notice in Gods and unknown to the others; the code is
  *   OPS contract, so it is `ordered` here.
- * - 7Leguas alone had `reopenForEdit` (cart-page actions); Gods alone had `recoverConvertedCart` (single-line add/edit).
- *   Both stay: they answer different calls.
+ * - 7Leguas alone had `reopenForEdit` (cart-page actions); Gods and Protek had `recoverConvertedCart` (single-line
+ *   add/edit; 7Leguas lacked it). Both stay: they answer different calls.
+ * - Protek/7Leguas `cartFate` had no `buyer_cancelled` rule: a cancelled checkout with an open attempt was `paying`
+ *   there. Here it is `closed`: the cart is reopened and `replaces_checkout_id` is sent (Gods behaviour).
+ * - `cartFate` lowercases the attempt status before comparing; none of the three stores did.
+ * - The voucher URL goes through `safeHttpsUrl` (also rejects URLs carrying credentials), stricter than the stores' `https://` prefix check.
  * - The `paid` hook of Gods/`onPaid` of Protek/7Leguas (where to go once paid) is the caller's: see `PayingResolution`.
  */
+import { checkoutNotice, type CheckoutNotice } from './checkout-notice.js'
 import { isStorefrontError } from './errors.js'
+import { safeHttpsUrl } from './payments.js'
 import type { AddressInput, Cart, CartCheckoutState, CheckoutResult } from './types.js'
 
 // --- Ports ------------------------------------------------------------------------------------------------------
@@ -168,15 +174,8 @@ export async function carryOverCart(sf: CartLifecycleClient, old: Cart | null | 
 
 // --- A converted cart the session still points at ----------------------------------------------------------------
 
-/** Refund state of the old attempt as the buyer should be told (same values as `checkoutNotice().refund`). */
-export type RefundNotice = 'pending' | 'done' | 'review' | null
-
-const REFUND: Record<string, Exclude<RefundNotice, null>> = { refund_pending: 'pending', refunded: 'done', refund_failed: 'review' }
-
-function refundOf(checkout: { refund_status?: string | null } | null | undefined): RefundNotice {
-  const s = checkout?.refund_status
-  return s && Object.prototype.hasOwnProperty.call(REFUND, s) ? REFUND[s]! : null
-}
+/** Refund state of the old attempt as the buyer should be told: exactly `checkoutNotice().refund` (reused, not redefined). */
+export type RefundNotice = CheckoutNotice['refund']
 
 /**
  * What the storefront must do. It carries data only; the store turns it into a redirect/cookie/notice.
@@ -234,7 +233,7 @@ async function reopenCart(sf: CartLifecycleClient, old: Cart | null | undefined,
     try {
       const fresh = await sf.carts.create(replacesCheckoutId ? { lines, replaces_checkout_id: replacesCheckoutId } : { lines })
       await carryOverCart(sf, old, fresh.id)
-      return { kind: 'reopened', cart: fresh, reason, refund: refundOf(old?.checkout) }
+      return { kind: 'reopened', cart: fresh, reason, refund: checkoutNotice(old?.checkout).refund }
     } catch (err) {
       // Paid after all (OPS honoured the replaced checkout's payment): never a cart to charge it again.
       if (isStorefrontError(err) && err.code === ALREADY_PAID_CODE) return { kind: 'left', reason: 'ordered' }
@@ -309,10 +308,10 @@ export async function resolvePayingCart(sf: CartPayingClient, cartId: string, ca
       lines: fresh.lines,
       cost: fresh.cost,
       delivery: fresh.delivery ?? null,
-      voucherUrl: typeof voucher === 'string' && voucher.startsWith('https://') ? voucher : null,
+      voucherUrl: safeHttpsUrl(voucher),
       verified: Boolean(found),
       payBlockedUntil: state?.pay_blocked_until ?? state?.attempt?.live_until ?? null,
-      refund: refundOf(found?.checkout ?? state),
+      refund: checkoutNotice(found?.checkout ?? state).refund,
     },
   }
 }

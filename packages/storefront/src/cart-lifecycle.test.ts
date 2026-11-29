@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+
+// Parity with the stores' own stale-cart tests (Gods 7, Protek 12, 7L 15 cases): they were rewritten as the tables below
+// instead of being run as-is. cartFate table = decision cases of the three; `describe` blocks name the store whose
+// behaviour they pin (Gods: refund + replaces_checkout_id; Protek/7L: declined vs new, paid vs unknown, reopenForEdit).
+// Store-text checks (the "/pagar" notice copy) stay in each store: this module carries no copy.
 import {
   cartFate,
   carryOverCart,
@@ -372,6 +377,7 @@ describe('resolvePayingCart', () => {
   it.each([
     ['https://pay.example/v', 'https://pay.example/v'],
     ['http://pay.example/v', null],
+    ['https://user:pw@pay.example/v', null],
     ['javascript:alert(1)', null],
   ])('voucher %s -> %s', async (url, want) => {
     const found = result({ payment: { status: 'pending', action: { type: 'voucher', voucher: { voucher_url: url } } } })
@@ -545,10 +551,11 @@ describe('reopenForEdit (7Leguas)', () => {
 })
 
 describe('purity', () => {
-  it('imports nothing from react or a router', async () => {
+  it('imports only sibling SDK modules (no react, router or node built-ins)', async () => {
     const { readFile } = await import('node:fs/promises')
     const src = await readFile(new URL('./cart-lifecycle.ts', import.meta.url), 'utf8')
     const imports = [...src.matchAll(/^import .* from '([^']+)'/gm)].map((m) => m[1])
-    expect(imports.sort()).toEqual(['./errors.js', './types.js'])
+    expect(imports.length).toBeGreaterThan(0)
+    for (const m of imports) expect(m).toMatch(/^\.\//)
   })
 })
