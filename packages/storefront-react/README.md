@@ -1345,3 +1345,20 @@ const ld = reviewsJsonLdInput(reviews) // → productReviewsJsonLd(ld.items, ld.
 ```
 
 El botón consulta `eligibility`: sin sesión pide iniciar sesión, sin compra dice «Compra este producto para dejar tu reseña», con compra abre el formulario; al enviar muestra «Gracias, tu reseña será revisada» (nada se publica sin aprobar).
+
+## Dependencia de `@asteby/metacore-ui` (por archivo)
+
+`@asteby/metacore-ui` (`>=2.41.0`) es peerDependency. El paquete solo la importa **por archivo**
+(`@asteby/metacore-ui/primitives/native-select`), nunca el barril `@asteby/metacore-ui` ni `.../primitives`, que arrastran
+`react-i18next` y `react-hook-form`. La prueba `src/metacore-ui-budget.test.ts` falla si eso cambia (y trae controles negativos).
+Hoy `Select` usa `NativeSelect` para su `<select>` sin JS (formularios SSR de pago/dirección).
+
+CSS de la tienda: Tailwind debe escanear las clases de metacore-ui. Añade esta línea exacta a tu CSS de entrada
+(la ruta es relativa a ese archivo; ajusta los `../` según dónde esté):
+
+```css
+@source "../node_modules/@asteby/metacore-ui/dist";
+```
+
+Sin ella, `Select` se ve bien igualmente (`ui.css` pinta el contenedor y la flecha con CSS plano), pero otras primitivas de metacore-ui
+que se agreguen después perderían sus utilidades de Tailwind.

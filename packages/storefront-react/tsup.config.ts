@@ -32,6 +32,6 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   target: 'es2022',
-  external: ['react', 'react/jsx-runtime', '@asteby/storefront', '@asteby/storefront/geo', '@asteby/storefront/mockup'],
+  external: ['react', 'react/jsx-runtime', '@asteby/storefront', '@asteby/storefront/geo', '@asteby/storefront/mockup', /^@asteby\/metacore-ui(\/|$)/],
   treeshake: true,
 })
