@@ -73,7 +73,7 @@ import { useRecordMutationTick } from './use-record-mutation-tick'
 import { useApi, useCurrentBranch } from './api-context'
 import { useReasonPrompt } from './reason-prompt'
 import type { ColumnFilterConfig, GetDynamicColumns, RowActionPredicate } from './dynamic-columns-shim'
-import { defaultGetDynamicColumns, DATE_CELL_TYPES, aggregateOf, formatAggregateTotal } from './dynamic-columns'
+import { defaultGetDynamicColumns, DATE_CELL_TYPES, aggregateOf, formatAggregateTotal, formatAggregateByCurrency } from './dynamic-columns'
 import { useFacetLoaders, isLongTextColumn } from './use-facet-loaders'
 import { translateOptionLabels } from './filter-chips'
 import { withBooleanUnsetOption } from './nullable-boolean'
@@ -478,6 +478,9 @@ export function DynamicTable({
     // Footer totals: per-column SUM over the FILTERED set, fetched from a
     // separate /aggregate endpoint (NOT summed from the visible page).
     const [footerTotals, setFooterTotals] = useState<Record<string, any>>({})
+    // `meta.by_currency` of the aggregate response: per money column with a per-row
+    // currency, one total per currency. Absent (older server) → the plain total.
+    const [footerByCurrency, setFooterByCurrency] = useState<Record<string, Record<string, unknown>>>({})
     const [loading, setLoading] = useState(!cachedMeta)
     // Cached rows → no full-table skeleton on reload; the background fetch still
     // runs and swaps in fresh data.
@@ -1113,9 +1116,12 @@ export function DynamicTable({
             const { sortBy, order, ...filterParams } = buildFilterParams()
             const base = endpoint || `/data/${model}`
             const res = (await api.get(`${base}/aggregate`, { params: filterParams })) as {
-                data: ApiResponse<Record<string, any>>
+                data: ApiResponse<Record<string, any>> & { meta?: { by_currency?: Record<string, Record<string, unknown>> } }
             }
-            if (res.data.success) setFooterTotals(res.data.data || {})
+            if (res.data.success) {
+                setFooterTotals(res.data.data || {})
+                setFooterByCurrency(res.data.meta?.by_currency || {})
+            }
         } catch (error) {
             console.error('Error al cargar los totales', error)
         }
@@ -1891,17 +1897,32 @@ export function DynamicTable({
                                             'sticky bottom-0 z-10 border-t bg-background py-2 font-semibold'
                                         // Aggregate cell: render the SUM formatted like the body cell.
                                         if (col && aggregateOf(col as any)) {
+                                            // One line per currency when the rows carry their own
+                                            // (the scope currency first); a single currency or an
+                                            // older server reads exactly like the plain total.
+                                            const lines = formatAggregateByCurrency(
+                                                col as any,
+                                                footerByCurrency[leaf.id],
+                                                currency,
+                                                numberLocale,
+                                            )
                                             return (
                                                 <TableCell
                                                     key={leaf.id}
                                                     className={`${stickyBase} text-right tabular-nums`}
                                                 >
-                                                    {formatAggregateTotal(
-                                                        col as any,
-                                                        footerTotals[leaf.id],
-                                                        currency,
-                                                        numberLocale,
-                                                    )}
+                                                    {lines && lines.length > 1
+                                                        ? lines.map((line) => (
+                                                              <div key={line}>{line}</div>
+                                                          ))
+                                                        : lines
+                                                          ? lines[0]
+                                                          : formatAggregateTotal(
+                                                                col as any,
+                                                                footerTotals[leaf.id],
+                                                                currency,
+                                                                numberLocale,
+                                                            )}
                                                 </TableCell>
                                             )
                                         }

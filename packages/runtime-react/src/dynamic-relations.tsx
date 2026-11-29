@@ -14,6 +14,8 @@ import { useMemo, type ReactNode } from 'react'
 import { cn } from '@asteby/metacore-ui/lib'
 import { DynamicRelation, type DynamicRelationStrings } from './dynamic-relation'
 import type { RelationMeta } from './types'
+import { RowCurrencyContext, useRowCurrency } from './org-runtime-context'
+import { currencyCode } from './money'
 
 export interface DynamicRelationsProps {
     /**
@@ -23,6 +25,13 @@ export interface DynamicRelationsProps {
     record: { id?: string | number; [k: string]: unknown } | null | undefined
     /** The relations to render — typically `metadata.relations`. */
     relations: RelationMeta[] | null | undefined
+    /**
+     * Column of `record` holding its ISO currency (the parent model's served
+     * `currency_field`). The child panels print their money in the PARENT's
+     * currency, never the organization's. Default `currency_code`; a parent
+     * without a code leaves the scope currency in place.
+     */
+    currencyField?: string
     /**
      * Which field of `record` holds the parent id. Default `'id'`. Lets a host
      * key relations off a non-`id` primary key.
@@ -138,7 +147,9 @@ export function DynamicRelations({
     embedOnly = false,
     renderRelation,
     onChange,
+    currencyField = 'currency_code',
 }: DynamicRelationsProps) {
+    const outerCurrency = useRowCurrency()
     const parentId = useMemo(
         () => resolveParentId(record, parentIdKey),
         [record, parentIdKey],
@@ -155,10 +166,14 @@ export function DynamicRelations({
         return null
     }
 
+    // The child panels print money in the PARENT's currency (when it has one).
+    const parentCurrency = currencyCode(record?.[currencyField]) || outerCurrency
+
+    // `space-y-6` separates stacked relation panels (e.g. "Líneas del
+    // pedido" and "Facturas" in the view modal) — without it consecutive
+    // panels sat flush against each other with no breathing room.
     return (
-        // `space-y-6` separates stacked relation panels (e.g. "Líneas del
-        // pedido" and "Facturas" in the view modal) — without it consecutive
-        // panels sat flush against each other with no breathing room.
+        <RowCurrencyContext.Provider value={parentCurrency}>
         <div className={cn('space-y-6', className)} data-dynamic-relations="">
             {visible.map((rel, idx) => {
                 // Un host puede pintar ESTA relación con su propia vista (p. ej. un widget en solo lectura): si devuelve un
@@ -226,5 +241,6 @@ export function DynamicRelations({
                 )
             })}
         </div>
+        </RowCurrencyContext.Provider>
     )
 }

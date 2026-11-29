@@ -158,6 +158,8 @@ import { PortalDragOverlay } from './portal-drag-overlay'
 import { objectLabel } from './dynamic-relation-helpers'
 import { useMetadataCache } from './metadata-cache'
 import { cacheScope } from './cache-scope'
+import { addToCurrencyGroup, columnCurrencyField, currencyCode, currencyKey } from './money'
+import { getNestedValue } from './dynamic-columns-helpers'
 import { useRecordMutationTick } from './use-record-mutation-tick'
 import { useOptionsResolver } from './use-options-resolver'
 import { ActivityValueRenderer } from './activity-value-renderer'
@@ -166,6 +168,7 @@ import { isColumnVisibleInTable } from './column-visibility'
 import type { RowActionPredicate } from './dynamic-columns-shim'
 import {
     aggregateOf,
+    formatAggregateByCurrency,
     formatAggregateTotal,
     isRowActionVisible,
     lifecycleStageField,
@@ -612,6 +615,8 @@ export function applyStageOverrides(
 export interface LaneDelta {
     count: number
     sums: Record<string, number>
+    /** Per-currency shifts (column -> code -> amount); only for columns with a per-row currency. */
+    byCurrency?: Record<string, Record<string, number>>
 }
 
 function numericValue(v: unknown): number | null {
@@ -631,6 +636,7 @@ export function laneDeltasFromOverrides(
     overrides: Record<string, string> | undefined,
     groupByKey: string,
     aggregateKeys: string[] = [],
+    currencyFields: Record<string, string> = {},
 ): Record<string, LaneDelta> {
     const out: Record<string, LaneDelta> = {}
     if (!overrides) return out
@@ -639,7 +645,17 @@ export function laneDeltasFromOverrides(
         d.count += sign
         for (const key of aggregateKeys) {
             const n = numericValue(card?.[key])
-            if (n !== null) d.sums[key] = (d.sums[key] ?? 0) + sign * n
+            if (n === null) continue
+            d.sums[key] = (d.sums[key] ?? 0) + sign * n
+            const field = currencyFields[key]
+            if (field) {
+                const groups = (d.byCurrency ??= {})
+                groups[key] = addToCurrencyGroup(
+                    groups[key],
+                    currencyCode(getNestedValue(card, field)),
+                    sign * n,
+                )
+            }
         }
     }
     for (const r of records) {
@@ -672,6 +688,39 @@ export function applyLaneAggregatesOnMove(
         for (const key of aggregateKeys) {
             const n = numericValue(card?.[key])
             if (n !== null) updated[key] = (numericValue(updated[key]) ?? 0) + sign * n
+        }
+        next[stage] = updated
+    }
+    shift(fromStage, -1)
+    shift(toStage, 1)
+    return next
+}
+
+/**
+ * Moves a card's per-currency amounts from `fromStage` to `toStage` (each in
+ * its own currency, never converted). Lanes with no known figures yet are left
+ * alone. Pure - exported for unit tests.
+ */
+export function applyLaneCurrencyOnMove(
+    totals: LaneCurrencyTotals,
+    card: any,
+    fromStage: string,
+    toStage: string,
+    currencyFields: Record<string, string>,
+): LaneCurrencyTotals {
+    const next = { ...totals }
+    const shift = (stage: string, sign: 1 | -1) => {
+        const cur = next[stage]
+        if (!cur) return
+        const updated = { ...cur }
+        for (const [key, field] of Object.entries(currencyFields)) {
+            const n = numericValue(card?.[key])
+            if (n === null || !updated[key]) continue
+            updated[key] = addToCurrencyGroup(
+                updated[key],
+                currencyCode(getNestedValue(card, field)),
+                sign * n,
+            )
         }
         next[stage] = updated
     }
@@ -932,6 +981,13 @@ const NO_MOVES: Record<string, string> = Object.freeze({}) as Record<string, str
 
 /** Server figures for one lane: its aggregate sums, keyed by column. */
 type LaneAggregates = Record<string, Record<string, number>>
+
+/**
+ * Per-currency figures of one lane: stage -> column -> currency code -> sum, for the
+ * columns whose rows carry their own currency (`meta.by_currency`). '' is the
+ * group of rows with no code. Different currencies are never added together.
+ */
+type LaneCurrencyTotals = Record<string, Record<string, Record<string, number>>>
 
 /** A card move in flight: which card, and the lanes it leaves and enters. */
 interface CardMove {
@@ -1199,6 +1255,17 @@ function DynamicKanbanBoard({
     )
     const aggregateKeys = useMemo(() => aggregateCols.map((c) => c.key), [aggregateCols])
     const [laneAggregates, setLaneAggregates] = useState<LaneAggregates>({})
+    const [laneCurrencies, setLaneCurrencies] = useState<LaneCurrencyTotals>({})
+    // Aggregate columns whose rows carry their own currency (kernel-stamped
+    // `currency_field`): key -> the column naming each card's currency.
+    const currencyFields = useMemo(() => {
+        const out: Record<string, string> = {}
+        for (const c of aggregateCols) {
+            const field = columnCurrencyField(c)
+            if (field) out[c.key] = field
+        }
+        return out
+    }, [aggregateCols])
 
     // Asks the server for one lane's figures, scoped by the active filters and
     // the lane's own conditions: the real card count (a `per_page=1` list read,
@@ -1249,18 +1316,38 @@ function DynamicKanbanBoard({
                     if (!data || typeof data !== 'object' || Array.isArray(data)) return
                     if (gen !== fetchGenRef.current) return
                     const row: Record<string, number> = {}
+                    const perCurrency: Record<string, Record<string, number>> = {}
+                    const byCurrency = (r.data as { meta?: { by_currency?: Record<string, Record<string, unknown>> } }).meta?.by_currency
                     for (const key of aggregateKeys) {
+                        if (currencyFields[key]) {
+                            // A column with a per-row currency: one sum per currency. A
+                            // null total (several currencies, or an unreadable currency
+                            // column) is NOT zero: the header then shows a dash.
+                            const groups = byCurrency?.[key]
+                            if (groups && typeof groups === 'object') {
+                                const sums: Record<string, number> = {}
+                                for (const [code, v] of Object.entries(groups)) {
+                                    const g = Number(v)
+                                    if (v !== null && v !== '' && Number.isFinite(g)) {
+                                        sums[currencyKey(code)] = (sums[currencyKey(code)] ?? 0) + g
+                                    }
+                                }
+                                perCurrency[key] = sums
+                            }
+                            if (data[key] === null || data[key] === undefined) continue
+                        }
                         const n = Number(data[key])
                         row[key] = Number.isFinite(n) ? n : 0
                     }
                     setLaneAggregates((prev) => ({ ...prev, [stageKey]: row }))
+                    setLaneCurrencies((prev) => ({ ...prev, [stageKey]: perCurrency }))
                 } catch {
                     // No sums for this lane: the header just shows the count.
                 }
             })()
             await Promise.all([count, sums])
         },
-        [api, endpoint, model, metadata?.group_by, filterParams, stageExtraFilters, aggregateKeys],
+        [api, endpoint, model, metadata?.group_by, filterParams, stageExtraFilters, aggregateKeys, currencyFields],
     )
 
     // ---- initial board page (one request, grouped into lanes) ----
@@ -1283,6 +1370,7 @@ function DynamicKanbanBoard({
         }
         setLanePagination({})
         setLaneAggregates({})
+        setLaneCurrencies({})
         // Eager per-lane figures: so every lane header shows the REAL stage count
         // (and its declared sums) on first render — not just what the global page
         // happened to load — probe each declared stage in parallel, scoped by the
@@ -1591,8 +1679,8 @@ function DynamicKanbanBoard({
     )
     // How the moves in flight shift each lane's server count and sums.
     const laneDeltas = useMemo(
-        () => laneDeltasFromOverrides(records, moveOverrides, groupByKey, aggregateKeys),
-        [records, moveOverrides, groupByKey, aggregateKeys],
+        () => laneDeltasFromOverrides(records, moveOverrides, groupByKey, aggregateKeys, currencyFields),
+        [records, moveOverrides, groupByKey, aggregateKeys, currencyFields],
     )
 
     const grouped = useMemo(
@@ -1735,6 +1823,9 @@ function DynamicKanbanBoard({
                 if (card) {
                     setLaneAggregates((a) =>
                         applyLaneAggregatesOnMove(a, card, move.from, move.to, aggregateKeys),
+                    )
+                    setLaneCurrencies((c) =>
+                        applyLaneCurrencyOnMove(c, card, move.from, move.to, currencyFields),
                     )
                 }
                 return saved
@@ -2098,16 +2189,40 @@ function DynamicKanbanBoard({
         const laneSums = laneAggregates[stage.key]
         const aggregates =
             laneSums && aggregateCols.length > 0
-                ? aggregateCols.map((col) => ({
-                      key: col.key,
-                      label: t(col.label, { defaultValue: col.label }),
-                      value: formatAggregateTotal(
-                          col,
-                          (laneSums[col.key] ?? 0) + (delta?.sums[col.key] ?? 0),
-                          currency,
-                          numberLocale,
-                      ),
-                  }))
+                ? aggregateCols.map((col) => {
+                      const label = t(col.label, { defaultValue: col.label })
+                      if (currencyFields[col.key]) {
+                          // Per-row currency: "a . b", one figure per currency (the scope's
+                          // first), with the moves in flight shifting each one.
+                          const server = laneCurrencies[stage.key]?.[col.key]
+                          if (server) {
+                              let groups = { ...server }
+                              for (const [code, v] of Object.entries(delta?.byCurrency?.[col.key] ?? {})) {
+                                  groups = addToCurrencyGroup(groups, code, v)
+                              }
+                              const lines = formatAggregateByCurrency(col, groups, currency, numberLocale)
+                              return {
+                                  key: col.key,
+                                  label,
+                                  value: lines
+                                      ? lines.join(' · ')
+                                      : formatAggregateTotal(col, 0, currency, numberLocale),
+                              }
+                          }
+                          // No per-currency breakdown: never print a mixed or missing sum as 0.
+                          if (laneSums[col.key] === undefined) return { key: col.key, label, value: '—' }
+                      }
+                      return {
+                          key: col.key,
+                          label,
+                          value: formatAggregateTotal(
+                              col,
+                              (laneSums[col.key] ?? 0) + (delta?.sums[col.key] ?? 0),
+                              currency,
+                              numberLocale,
+                          ),
+                      }
+                  })
                 : []
         // Nothing left to fetch once every card the server counts is loaded
         // (a lane the first page already filled needs no top-up request).
