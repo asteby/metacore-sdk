@@ -13,10 +13,10 @@ const modal = {
     title: 'Producto', fields: [{ key: 'name', type: 'text', label: 'Nombre' }, { key: 'price', type: 'number', label: 'Precio', defaultValue: 10 }],
     translation_fields: ['name'], locales: ['es', 'en'], primary_locale: 'es',
 }
-function client(record?: Record<string, unknown>) {
+function client(record?: Record<string, unknown>, meta: Record<string, unknown> = modal) {
     return {
         get: vi.fn(async (url: string) => ({
-            data: { data: url === '/metadata/modal/Product' ? modal : url === '/dynamic/Product/1' ? record : {} },
+            data: { data: url === '/metadata/modal/Product' ? meta : url === '/dynamic/Product/1' ? record : {} },
         })),
         post: vi.fn(async () => ({ data: { data: { id: '1' } } })),
         put: vi.fn(async () => ({ data: { data: { id: '1' } } })),
@@ -72,6 +72,54 @@ it('waits for explicit choice and uses only the destination for metadata and cre
     expect(legacyGate).not.toHaveBeenCalled()
     expect(global.get).not.toHaveBeenCalled()
     expect(global.post).not.toHaveBeenCalled()
+})
+
+it('ignores regional locales on the destination and never patches the primary locale', async () => {
+    const scoped = client(undefined, { ...modal, locales: ['es-MX', 'en-US'] })
+    render(
+        <I18nextProvider i18n={language()}>
+            <ApiProvider client={client()} batch={false}>
+                <BranchCreateGateProvider value={{ ensureBranchForCreate: vi.fn(), CreateDestination: ({ children }: BranchCreateDestinationProps) => children({
+                    branchId: 'north', client: scoped, primaryLocale: 'es-MX', locales: ['es-MX', 'en-US'],
+                }) }}>
+                    <DynamicRecordDialog open mode="create" model="Product" onOpenChange={() => {}} />
+                </BranchCreateGateProvider>
+            </ApiProvider>
+        </I18nextProvider>,
+    )
+    await waitFor(() => expect(input()).toBeTruthy())
+    changeName('Café')
+    fireEvent.click(screen.getByRole('button', { name: 'EN' }))
+    changeName('Coffee')
+    fireEvent.click(screen.getByRole('button', { name: 'ES' }))
+    submit()
+    await waitFor(() => expect(scoped.post).toHaveBeenCalledWith('/dynamic/Product', {
+        name: 'Café', price: 10, _translation_patches: [{ field: 'name', locale: 'en', expected: null, value: 'Coffee' }],
+    }))
+    const body = (scoped.post.mock.calls[0] as unknown[])[1] as { _translation_patches: { locale: string }[] }
+    expect(body._translation_patches.some(patch => patch.locale === 'es')).toBe(false)
+})
+
+it('offers no translation when the modal lacks locales, whatever the destination advertises', async () => {
+    const { locales: _locales, ...withoutLocales } = modal
+    const scoped = client(undefined, withoutLocales)
+    render(
+        <I18nextProvider i18n={language()}>
+            <ApiProvider client={client()} batch={false}>
+                <BranchCreateGateProvider value={{ ensureBranchForCreate: vi.fn(), CreateDestination: ({ children }: BranchCreateDestinationProps) => children({
+                    branchId: 'north', client: scoped, primaryLocale: 'es-MX', locales: ['es-MX', 'en-US'],
+                }) }}>
+                    <DynamicRecordDialog open mode="create" model="Product" onOpenChange={() => {}} />
+                </BranchCreateGateProvider>
+            </ApiProvider>
+        </I18nextProvider>,
+    )
+    await waitFor(() => expect(input()).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'EN' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'ES' })).toBeNull()
+    changeName('Café')
+    submit()
+    await waitFor(() => expect(scoped.post).toHaveBeenCalledWith('/dynamic/Product', { name: 'Café', price: 10 }))
 })
 
 it('sends a compare-and-delete patch for an existing translation without resubmitting the full map', async () => {

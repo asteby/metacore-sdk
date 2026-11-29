@@ -28,7 +28,9 @@ export interface BranchCreateDestination {
   client: ApiClient
   currency?: string
   market?: string
+  /** @deprecated Translation locales come from the modal metadata; ignored. */
   primaryLocale?: string
+  /** @deprecated Translation locales come from the modal metadata; ignored. */
   locales?: string[]
 }
 
