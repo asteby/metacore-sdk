@@ -61,6 +61,14 @@ describe('NativeSelectBase (unstyled, no class merging)', () => {
     expect(html).not.toContain('border-input')
   })
 
+  it('forwards consumer hooks to the wrapper and the chevron', () => {
+    const html = renderToString(
+      <NativeSelectBase wrapperProps={{ 'data-mine': 'w' } as never} iconProps={{ 'data-mine': 'i' } as never} />
+    )
+    expect(html).toMatch(/<div data-slot="native-select-wrapper" data-mine="w"/)
+    expect(html).toMatch(/<svg[^>]*data-mine="i"/)
+  })
+
   it('is exactly what NativeSelect renders minus the default utilities', () => {
     const strip = (s: string) => s.replace(/ class="[^"]*"/g, '')
     const a = renderToString(<NativeSelect name='r'><NativeSelectOption value='a'>A</NativeSelectOption></NativeSelect>)

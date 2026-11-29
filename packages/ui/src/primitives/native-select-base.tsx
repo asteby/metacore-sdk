@@ -8,6 +8,10 @@ type NativeSelectBaseProps = Omit<React.ComponentProps<'select'>, 'size'> & {
   wrapperClassName?: string
   /** Class of the decorative chevron (`data-slot="native-select-icon"`). */
   iconClassName?: string
+  /** Extra attributes for the wrapper (for example a consumer's own `data-*` hook). */
+  wrapperProps?: Omit<React.ComponentProps<'div'>, 'className' | 'children'>
+  /** Extra attributes for the chevron (for example a consumer's own `data-*` hook). */
+  iconProps?: Omit<React.ComponentProps<'svg'>, 'className' | 'children'>
 }
 
 /**
@@ -20,12 +24,14 @@ function NativeSelectBase({
   className,
   wrapperClassName,
   iconClassName,
+  wrapperProps,
+  iconProps,
   size = 'default',
   children,
   ...props
 }: NativeSelectBaseProps) {
   return (
-    <div data-slot='native-select-wrapper' className={wrapperClassName}>
+    <div data-slot='native-select-wrapper' {...wrapperProps} className={wrapperClassName}>
       <select
         data-slot='native-select'
         data-size={size}
@@ -37,6 +43,7 @@ function NativeSelectBase({
       <ChevronDownIcon
         aria-hidden='true'
         data-slot='native-select-icon'
+        {...iconProps}
         className={iconClassName}
       />
     </div>
