@@ -27,6 +27,30 @@ describe('Select: no-JS / pre-hydration markup', () => {
     expect(host.querySelector('[data-select-native=""]')).not.toBeNull()
   })
 
+  // Public markup contract of the pre-JS control. These assertions are the same ones that must hold on the select.tsx
+  // that existed BEFORE the NativeSelect migration (see the PR for the run against it): stores style these hooks.
+  it('keeps the public hooks and the nesting stores select on', () => {
+    const host = document.createElement('div')
+    host.innerHTML = renderToString(<Select {...props} className="mine" />)
+    const root = host.firstElementChild!
+    expect(root.hasAttribute('data-select')).toBe(true)
+    expect(root.classList.contains('mine')).toBe(true)
+    expect(root.children).toHaveLength(1)
+    const native = root.querySelector(':scope > [data-select-native=""]')!
+    expect(native).not.toBeNull()
+    // [data-select-native] > select.select and [data-select-native] > [data-select-chevron="floating"] (direct children)
+    expect(native.querySelector(':scope > select.select')).not.toBeNull()
+    const chevron = native.querySelector(':scope > svg[data-select-chevron="floating"]')!
+    expect(chevron).not.toBeNull()
+    expect(chevron.getAttribute('aria-hidden')).toBe('true')
+    expect(native.children).toHaveLength(2)
+  })
+
+  it('does not ship Tailwind utilities (the look comes from ui.css, no @source needed)', () => {
+    const html = renderToString(<Select {...props} />)
+    for (const u of ['shadow-xs', 'ring-', 'text-muted-foreground', 'has-[', 'border-input', 'w-fit']) expect(html).not.toContain(u)
+  })
+
 })
 
 describe('Select: enhanced listbox', () => {
@@ -41,6 +65,7 @@ describe('Select: enhanced listbox', () => {
     expect(native.getAttribute('aria-hidden')).toBe('true')
     expect(native.hasAttribute('id')).toBe(false)
     expect(container.querySelector('[data-select-native="hidden"]')).not.toBeNull()
+    expect(container.querySelector('[data-select-native="hidden"] > select')).toBe(native)
 
     const trigger = screen.getByRole('combobox')
     expect(trigger.id).toBe('f')

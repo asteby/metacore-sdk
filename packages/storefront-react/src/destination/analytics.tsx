@@ -64,7 +64,7 @@ export function destinationAnalyticsScript(config: DestinationAnalyticsConfig, l
   } else if (config.ga4) {
     lines.push(
       `function gtag(){window[${js(layer)}].push(arguments)}gtag('js',new Date());gtag('config',${js(config.ga4)},${js(config.context)});`,
-      `(function(d,i){var s=d.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtag/js?id='+i;d.head.appendChild(s)})(document,${js(config.ga4)});`,
+      `(function(d,l,i){var s=d.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtag/js?id='+i+(l!=='dataLayer'?'&l='+l:'');d.head.appendChild(s)})(document,${js(layer)},${js(config.ga4)});`,
     )
   }
   return lines.join('\n')
@@ -89,18 +89,33 @@ export function DestinationAnalytics({ nonce, layer = 'dataLayer' }: Destination
   return <script nonce={nonce} data-sf-destination-analytics="" dangerouslySetInnerHTML={{ __html: code }} />
 }
 
-/** `{ context, track }`: `track(event, params)` pushes the event with the destination fields to the data layer (no-op on the server). */
+/**
+ * `{ context, track }`: `track(event, params)` sends the event with the destination fields through whatever the destination
+ * mounted. A GTM container reads plain objects (`dataLayer.push({event, ...})`); gtag.js (GA4 without a container) only
+ * processes the `arguments` objects that `gtag(...)` pushes, so it gets `gtag('event', name, params)`. A destination with no
+ * valid analytics, or the server, does nothing (no throw). GA4 is mounted only without a container, so one event is never sent twice.
+ */
 export function useDestinationAnalytics(layer = 'dataLayer') {
   const { destination, locale } = useDestination()
   const context = useMemo(() => destinationAnalyticsContext(destination, locale), [destination, locale])
+  const config = useMemo(() => destinationAnalytics(destination, locale), [destination, locale])
+  const mode: 'gtm' | 'ga4' | null = config.gtm.length > 0 ? 'gtm' : config.ga4 ? 'ga4' : null
   const track = useCallback(
     (event: string, params?: Record<string, unknown>) => {
-      if (typeof window === 'undefined' || !LAYER_NAME.test(layer)) return
+      if (typeof window === 'undefined' || !mode || !LAYER_NAME.test(layer)) return
       const w = window as unknown as Record<string, unknown[] | undefined>
       const queue = (w[layer] ??= [])
-      queue.push({ event, ...withDestinationParams(params, context) })
+      const payload = withDestinationParams(params, context)
+      if (mode === 'gtm') {
+        queue.push({ event, ...payload })
+        return
+      }
+      // Same shape as the loader's gtag(): it pushes the `arguments` object, which is all gtag.js processes.
+      ;(function gtag(..._args: unknown[]) {
+        queue.push(arguments)
+      })('event', event, payload)
     },
-    [context, layer],
+    [context, layer, mode],
   )
   return { context, track }
 }

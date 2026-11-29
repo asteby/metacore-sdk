@@ -43,7 +43,7 @@ function externalClosure(entry: string): Set<string> {
 }
 
 describe('per-file primitive entry points', () => {
-  it.each(['button', 'sheet', 'dialog', 'segmented-control', 'native-select'])(
+  it.each(['button', 'sheet', 'dialog', 'segmented-control', 'native-select', 'native-select-base'])(
     '%s does not reach react-i18next or react-hook-form',
     (name) => {
       const ext = externalClosure(path.join(src, 'primitives', `${name}.tsx`))
@@ -73,7 +73,7 @@ describe('per-file primitive entry points', () => {
   it('every primitive source file is re-exported by the barrel (native-select is per-file only)', () => {
     const files = readdirSync(path.join(src, 'primitives')).filter((f) => /^[a-z-]+\.tsx$/.test(f) && !f.includes('.test.'))
     const barrel = readFileSync(path.join(src, 'primitives', 'index.ts'), 'utf8')
-    const perFileOnly = new Set(['native-select.tsx'])
+    const perFileOnly = new Set(['native-select.tsx', 'native-select-base.tsx'])
     for (const f of files) {
       if (perFileOnly.has(f)) continue
       expect(barrel, f).toContain(`'./${f.replace('.tsx', '')}'`)

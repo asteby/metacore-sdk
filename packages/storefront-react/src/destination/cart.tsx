@@ -53,6 +53,8 @@ export type DestinationCart = {
    * destination, one by one. A line OPS refuses (not sold here) is reported in `skipped`; amounts are never converted.
    */
   rehome: () => Promise<RehomeResult>
+  /** The cart's lines are known, so `rehome` has something to move. `false` when the mismatch came while hydrating (no cart loaded). */
+  canRehome: boolean
   rehoming: boolean
   /** «You have N items in {destination}» for a switch to `target`, or `null` when there is no open cart. Copies no price. */
   switchNotice: (target: Pick<StorefrontDestination, 'name'>) => string | null
@@ -114,6 +116,7 @@ export function useDestinationCart(props: DestinationTextProps & { cookieBase?: 
     mismatch,
     dismissMismatch: () => setMismatch(false),
     rehome,
+    canRehome: (lines?.length ?? 0) > 0,
     rehoming,
     switchNotice: (target) => (quantity > 0 ? plural('cart.notice', quantity, { destination: ctx.destination.name, target: target.name }) : null),
   }
@@ -127,7 +130,7 @@ export type CartMismatchAlertProps = DestinationTextProps & {
 
 /** Alert for a `cart_market_mismatch`: says the cart is from another destination and offers to move its lines here. Renders nothing otherwise. */
 export function CartMismatchAlert({ messages, className, onRehomed }: CartMismatchAlertProps) {
-  const { mismatch, rehome, rehoming, destination, dismissMismatch } = useDestinationCart({ messages })
+  const { mismatch, rehome, canRehome, rehoming, destination, dismissMismatch } = useDestinationCart({ messages })
   const { t, plural } = useDestinationText(messages)
   const [skipped, setSkipped] = useState(0)
   if (!mismatch && skipped === 0) return null
@@ -137,6 +140,7 @@ export function CartMismatchAlert({ messages, className, onRehomed }: CartMismat
         {mismatch ? <p>{t('cart.mismatch')}</p> : <p>{plural('cart.skipped', skipped, { destination: destination.name })}</p>}
         {mismatch ? (
           <div className="flex gap-2">
+            {canRehome ? (
             <Button
               type="button"
               size="sm"
@@ -149,6 +153,7 @@ export function CartMismatchAlert({ messages, className, onRehomed }: CartMismat
             >
               {rehoming ? t('cart.rehoming') : t('cart.rehome', { destination: destination.name })}
             </Button>
+            ) : null}
             <Button type="button" size="sm" variant="outline" onClick={dismissMismatch}>
               {t('cart.stay')}
             </Button>

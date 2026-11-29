@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import axe from 'axe-core'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StorefrontError, type Cart, type StorefrontClient } from '@asteby/storefront'
 import { CartProvider, readCartCookie, StorefrontProvider } from '../index.js'
 import {
@@ -152,6 +152,28 @@ describe('useDestinationCart', () => {
     expect(await screen.findByText('1 producto no está disponible en United States y no se pasó.')).toBeTruthy()
   })
 
+  it('a mismatch while hydrating (no cart loaded) offers no rehome: there is nothing to move', async () => {
+    document.cookie = 'sf_cart.us=cart_old; Path=/'
+    const { client } = fakeClient({
+      get: (async () => {
+        throw new StorefrontError({ status: 409, code: 'cart_market_mismatch', message: 'mismatch' })
+      }) as never,
+    })
+    render(
+      <DestinationProvider profile={twoCountries()} destination="us" locale="es-US">
+        <DestinationCartProvider client={client}>
+          <Probe />
+          <CartMismatchAlert />
+        </DestinationCartProvider>
+      </DestinationProvider>,
+    )
+    expect(await screen.findByText('Tu carrito pertenece a otro destino y no se puede usar aquí.')).toBeTruthy()
+    expect(api.canRehome).toBe(false)
+    expect(screen.queryByRole('button', { name: /Pasar mis productos/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Quedarme aquí' }))
+    await waitFor(() => expect(document.querySelector('[data-sf-destination-cart-alert]')).toBeNull())
+  })
+
   it('switchNotice says how many pieces stay in the current destination, plural-aware and without prices', () => {
     function N() {
       const c = useDestinationCart()
@@ -283,21 +305,61 @@ describe('analytics contract', () => {
     expect(html).not.toContain('</script><b>')
     expect(html).toContain('\\u003c/script>')
   })
+})
 
-  it('track() pushes the event with the destination fields, which a caller cannot override', () => {
+describe('track() contract per transport', () => {
+  const gtmOnly = dest({ code: 'g', id: 'dst_g', country: 'mx', analytics: { gtm: ['GTM-ABCD123'], ga4: 'G-ABCDEF12' } })
+  const ga4Only = dest({ code: 'a', id: 'dst_a', country: 'us', currency: 'USD', analytics: { gtm: [], ga4: 'G-ZZZZ9999' } })
+  const none = dest({ code: 'n', id: 'dst_n', analytics: { gtm: [], ga4: '' } })
+  const fire = (d: ReturnType<typeof dest>, layer?: string) => {
     function T() {
-      const { track } = useDestinationAnalytics()
+      const { track } = useDestinationAnalytics(layer)
       return <button onClick={() => track('add_to_cart', { value: 3, branch_code: 'spoof' })}>go</button>
     }
     render(
-      <DestinationProvider profile={twoCountries()} destination="us" locale="es-US">
+      <DestinationProvider profile={profile([d])} destination={d.code} locale={d.default_locale}>
         <T />
       </DestinationProvider>,
     )
     fireEvent.click(screen.getByText('go'))
-    expect((window as unknown as { dataLayer: unknown[] }).dataLayer).toEqual([
-      { event: 'add_to_cart', value: 3, destination_id: 'dst_us', branch_code: 'us', country: 'US', currency: 'USD', locale: 'es-US' },
+    return (window as unknown as Record<string, unknown[] | undefined>)[layer ?? 'dataLayer']
+  }
+  beforeEach(() => {
+    const w = window as unknown as Record<string, unknown>
+    delete w.dataLayer
+    delete w.customLayer
+  })
+
+  it('GA4 only: pushes an arguments object (gtag event, name, params), which is what gtag.js processes', () => {
+    const queue = fire(ga4Only)!
+    expect(queue).toHaveLength(1)
+    const entry = queue[0] as IArguments
+    expect(Object.prototype.toString.call(entry)).toBe('[object Arguments]')
+    expect(Array.from(entry)).toEqual([
+      'event',
+      'add_to_cart',
+      { value: 3, destination_id: 'dst_a', branch_code: 'a', country: 'US', currency: 'USD', locale: ga4Only.default_locale },
     ])
+  })
+
+  it('GTM: pushes a plain object (not arguments), and GA4 is not also sent', () => {
+    const queue = fire(gtmOnly)!
+    expect(queue).toHaveLength(1)
+    expect(Object.prototype.toString.call(queue[0])).toBe('[object Object]')
+    expect(queue[0]).toMatchObject({ event: 'add_to_cart', value: 3, branch_code: 'g', destination_id: 'dst_g' })
+  })
+
+  it('no valid analytics: does nothing and does not throw', () => {
+    expect(() => fire(none)).not.toThrow()
+    expect((window as unknown as { dataLayer?: unknown[] }).dataLayer).toBeUndefined()
+  })
+
+  it('GA4 loader tells gtag.js a custom layer; the default layer adds nothing', () => {
+    const custom = destinationAnalyticsScript(destinationAnalytics(ga4Only), 'customLayer')!
+    expect(custom).toContain("'&l='+l")
+    expect(custom).toContain('"customLayer"')
+    expect(fire(ga4Only, 'customLayer')).toHaveLength(1)
+    expect((window as unknown as { dataLayer?: unknown[] }).dataLayer).toBeUndefined()
   })
 })
 

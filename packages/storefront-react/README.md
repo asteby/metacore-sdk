@@ -1348,20 +1348,31 @@ El botón consulta `eligibility`: sin sesión pide iniciar sesión, sin compra d
 
 ## Dependencia de `@asteby/metacore-ui` (por archivo)
 
-`@asteby/metacore-ui` (`>=2.41.0`) es peerDependency. El paquete solo la importa **por archivo**
-(`@asteby/metacore-ui/primitives/native-select`), nunca el barril `@asteby/metacore-ui` ni `.../primitives`, que arrastran
-`react-i18next` y `react-hook-form`. La prueba `src/metacore-ui-budget.test.ts` falla si eso cambia (y trae controles negativos).
-Hoy `Select` usa `NativeSelect` para su `<select>` sin JS (formularios SSR de pago/dirección).
+`@asteby/metacore-ui` (`>=2.41.0`) es peerDependency **obligatoria de toda la entrada `@asteby/storefront-react/ui`**
+(`ThemeToggle`, `Swatch`, `PendingButton`, `AnnouncementBar`, `Select`...): `dist/ui.js` la importa de forma estática, así que
+quien importe `./ui` debe tener metacore-ui instalado aunque no use `Select` (pnpm y npm 7+ la instalan solas como peer;
+con `legacy-peer-deps` o yarn clásico hay que añadirla a mano). Las demás entradas del paquete no la necesitan.
+metacore-ui declara a su vez `react-i18next` (`>=13`) y `tailwindcss` (`>=4`) como peers: el gestor puede pedirlos, pero **no entran
+al bundle** porque solo se importa por archivo.
 
-CSS de la tienda: Tailwind debe escanear las clases de metacore-ui. Añade esta línea exacta a tu CSS de entrada
-(la ruta es relativa a ese archivo; ajusta los `../` según dónde esté):
+El paquete solo importa **por archivo** (`@asteby/metacore-ui/primitives/native-select-base`), nunca el barril
+`@asteby/metacore-ui` ni `.../primitives`, que arrastran `react-i18next` y `react-hook-form`. `Select` usa `NativeSelectBase`
+(el marcado de `NativeSelect` sin utilidades ni `tailwind-merge`) para su `<select>` sin JS; con él `Select` crece ~1,8 KB gzip sobre
+su tamaño anterior (con el `NativeSelect` con estilos crecía ~11 KB). `src/metacore-ui-budget.test.ts` lo vigila: falla si entra
+`react-i18next`, `react-hook-form`, `tailwind-merge`, el barril, o si el crecimiento pasa de 2 KB (y trae controles negativos).
+
+### CSS de la tienda
+
+`Select` **no necesita** que Tailwind escanee metacore-ui: su aspecto sale de `ui.css`. Si usas otras primitivas con estilos de
+metacore-ui, el camino principal es el que ya trae el repo, no escribir la ruta a mano:
 
 ```css
-@source "../node_modules/@asteby/metacore-ui/dist";
+@import '@asteby/metacore-theme/sources.css'; /* @source de todos los paquetes del SDK, metacore-ui incluido */
 ```
 
-Sin ella, `Select` se ve bien igualmente (`ui.css` pinta el contenedor y la flecha con CSS plano), pero otras primitivas de metacore-ui
-que se agreguen después perderían sus utilidades de Tailwind.
+o, con pnpm, generarlo con `metacore-tailwind-sources write` (de `@asteby/metacore-starter-config`). Solo si no puedes usar
+ninguno de los dos, la línea manual (ruta relativa a tu CSS de entrada):
+`@source "../node_modules/@asteby/metacore-ui/dist";`.
 
 ## Destinos (`@asteby/storefront-react/destination`)
 
@@ -1371,8 +1382,10 @@ Piezas de React para el destino (organización + sucursal) que resuelve Ops por 
 import { DestinationProvider, DestinationSwitcher, LanguageToggle, DestinationSuggestionBanner, DestinationCartProvider, DestinationAnalytics } from '@asteby/storefront-react/destination'
 
 // root.tsx: el perfil, el destino y el idioma llegan del loader (resueltos en servidor).
+// Para <html lang> en el mismo componente que monta el provider, calcula el idioma en el loader:
+//   lang: resolveDestinationLocale(resolved.destination, requestedLocale).split('-')[0]
 <DestinationProvider profile={profile} destination={resolved.destination} locale={locale} url={request.url} routeMap={routeMap}>
-  <html lang={useDestination().lang}>…</html>
+  …                                       {/* useDestination() solo dentro de hijos del provider: p. ej. <Shell/> pinta <html lang={useDestination().lang}> */}
   <DestinationAnalytics nonce={nonce} />
   <DestinationSuggestionBanner suggestion={suggestion} />   {/* suggestDestination(...) en el loader */}
   <DestinationSwitcher />
@@ -1390,7 +1403,9 @@ import { DestinationProvider, DestinationSwitcher, LanguageToggle, DestinationSu
 | `useCurrency()` | Formatea con el locale del destino y la moneda **del importe**, nunca la del destino; `cartCurrencyMismatch` indica un carrito en otra moneda. Sin conversión. |
 | `usePaymentBlock()` / `PaymentBlockAlert` | La política de bloqueo de cobro de `@asteby/storefront` (`paymentBlock`): otro destino, sin método o moneda distinta. |
 | `DestinationCartProvider` / `useDestinationCart()` | Cookie `sf_cart.<código>`; el destino por omisión del perfil conserva `sf_cart` (los carritos abiertos siguen). `destinationCartCookieName(destination, profile)` da el mismo nombre en los loaders. `cart_market_mismatch` se marca como `mismatch` y `rehome()` vuelve a crear las líneas (solo variante y cantidad) en un carrito nuevo, informando las que el destino no vende. `CartMismatchAlert` lo presenta. |
-| `DestinationAnalytics` / `useDestinationAnalytics()` | Lee `destination.analytics`: monta los contenedores GTM y GA4 **solo si no hay contenedor**. Todo evento lleva `{destination_id, branch_code, country, currency, locale}` (`branch_code` es `destination.code`; el perfil no expone otro código de sucursal). Los identificadores con forma inválida se descartan. |
+| `DestinationAnalytics` / `useDestinationAnalytics()` | Lee `destination.analytics`: monta los contenedores GTM y GA4 **solo si no hay contenedor**. `track(event, params)` usa el contrato de cada vía: con GTM empuja un objeto plano al `dataLayer`; con GA4 (solo sin contenedor) llama `gtag('event', event, params)` (los `arguments` que gtag.js procesa); sin analytics válido no hace nada. Todo evento lleva `{destination_id, branch_code, country, currency, locale}` (`branch_code` es `destination.code`; el perfil no expone otro código de sucursal). Los identificadores con forma inválida se descartan. |
+
+**Solo ESM para compartir contexto.** `Money`, `useResolvedLocale`, `useCart` y el cajón del carrito ven el `DestinationProvider` / `DestinationCartProvider` únicamente en ESM (los chunks compartidos); el build CJS no divide chunks y cada entrada trae su propia copia de los contextos, así que mezclar `index.cjs` con `destination.cjs` no los conecta. Usa ESM (el camino de las tiendas con bundler).
 
 Sin destino configurado (perfil de un solo destino sin prefijo, o sin `DestinationProvider`) el switcher, el toggle y el banner no pintan nada y el resto del paquete se comporta igual que antes. Los textos salen de `messages` (es por omisión, en con `en*`; cada clave se sustituye en el proveedor o en el componente). El código de destino solo admite letras, dígitos, `_` y `-` en cookies; otro valor lanza.
 
