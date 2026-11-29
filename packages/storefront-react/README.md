@@ -1045,6 +1045,24 @@ const href = whatsappUrl(shop.contact.whatsapp, 'Hola, necesito ayuda con mi ped
 - **Estilo** (`contact.css`, opcional): variables `--sf-whatsapp-bg` / `-fg` (verde `#0f7b6c`: el glifo blanco queda sobre 3:1, el mínimo para un gráfico), `-size`, `-inset`, `-offset`, `-z`, `-ring`. Va fijo con las áreas seguras del dispositivo y **sin cálculos con el ancho del viewport**: una barra de scroll visible nunca la mueve ni la recorta. Respeta `prefers-reduced-motion` y se oculta al imprimir.
 - Textos es/en con `locale` y `messages` para cambiarlos.
 
+## Piezas compartidas: `useHydrated`, `Money`, `AnnouncementBar`, `PendingPaymentView`
+
+```tsx
+import { Money, useHydrated } from '@asteby/storefront-react'
+import { AnnouncementBar } from '@asteby/storefront-react/ui'
+import { PendingPaymentView } from '@asteby/storefront-react/payments'
+
+<Money data={shipping} freeLabel={t.free} />                        {/* importe cero -> el texto que tú das */}
+<Money data={price} currencyDisplay="auto" homeCurrency="MXN" />    {/* $ para la moneda del destino, MX$/US$ para las demás */}
+<AnnouncementBar items={menu.items} label={t.announcements} renderLink={(i, p) => <Link to={i.url} {...p} />} end={<Phone />} />
+<PendingPaymentView payment={pending} onCheck={() => revalidator.revalidate()} checking={revalidating} ordersHref="/pedidos" messages={t.pending} />
+```
+
+- `useHydrated()`: `false` en el servidor y al hidratar, `true` después. Para lo que solo sabe el navegador (hora local) sin desajuste de hidratación.
+- `Money`: sin `freeLabel`, `currencyDisplay="auto"` ni `homeCurrency` se comporta igual que siempre. `auto` sin `homeCurrency` equivale a `symbol`.
+- `AnnouncementBar`: el HTML del servidor trae el primer mensaje; rota solo con 2 o más, se detiene con cursor o foco y no rota con `prefers-reduced-motion`. Los íconos los pone quien llama (`renderIcon`, p. ej. lucide), no hay tabla de palabras.
+- `PendingPaymentView`: sobre `usePendingPaymentWatch` y `PaymentChallenge`. Estados `pendingPaymentStatus`: `approved | expired | review | voucher | requires_action | awaiting | lost`. Solo los abiertos se vigilan. Los textos salen de `messages` (es por defecto, `en*` en inglés); las acciones que cancelan o cambian el intento (`changeActions`), el resumen, avisos y contacto son ranuras. El tipo `PendingCheckoutPayment` es el del pago abierto de un checkout (no es el `PendingPayment` de la lista del cliente).
+
 ## API
 
 | Export | |

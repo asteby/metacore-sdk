@@ -6,12 +6,21 @@ import { useOptionalStorefront } from './context.js'
 // Money
 // ---------------------------------------------------------------------------
 
-export type MoneyProps<As extends ElementType = 'span'> = FormatMoneyOptions & {
+export type MoneyProps<As extends ElementType = 'span'> = Omit<FormatMoneyOptions, 'currencyDisplay'> & {
   data: MoneyData
   /** Element to render (default `span`). */
   as?: As
   /** Overrides the provider locale. */
   locale?: string
+  /**
+   * `symbol` (default), `narrowSymbol`, `code`, `name`, or `auto`: the narrow symbol (`$`) for `homeCurrency` and the
+   * unambiguous one (`MX$`, `US$`) for any other currency. `auto` without `homeCurrency` is `symbol`.
+   */
+  currencyDisplay?: FormatMoneyOptions['currencyDisplay'] | 'auto'
+  /** Currency (ISO 4217) the shopper thinks in (the destination's); only read by `currencyDisplay="auto"`. */
+  homeCurrency?: string
+  /** Shown instead of the amount when it is zero (e.g. «Free» for shipping). The text comes from the caller. */
+  freeLabel?: ReactNode
 } & Omit<ComponentPropsWithoutRef<As>, 'children' | 'as'>
 
 /** Formats `Money` with the provider locale (or `locale`). */
@@ -22,13 +31,24 @@ export function Money<As extends ElementType = 'span'>({
   withoutTrailingZeros,
   withoutCurrency,
   currencyDisplay,
+  homeCurrency,
+  freeLabel,
   ...rest
 }: MoneyProps<As>) {
   const sf = useOptionalStorefront()
+  if (freeLabel != null && freeLabel !== false && parseMoney(data) === 0) return createElement(as ?? 'span', rest, freeLabel)
+  const display =
+    currencyDisplay === 'auto'
+      ? homeCurrency
+        ? data.currency_code.toUpperCase() === homeCurrency.toUpperCase()
+          ? 'narrowSymbol'
+          : 'symbol'
+        : undefined
+      : currencyDisplay
   const text = formatMoney(data, locale ?? sf?.locale, {
     ...(withoutTrailingZeros !== undefined ? { withoutTrailingZeros } : {}),
     ...(withoutCurrency !== undefined ? { withoutCurrency } : {}),
-    ...(currencyDisplay !== undefined ? { currencyDisplay } : {}),
+    ...(display !== undefined ? { currencyDisplay: display } : {}),
   })
   return createElement(as ?? 'span', rest, text)
 }
