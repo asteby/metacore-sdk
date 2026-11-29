@@ -49,6 +49,7 @@ import type {
   SubjectKind,
   Theme,
 } from '../types.js'
+import type { StorefrontDestinationProfile } from '../destination.js'
 import { isCustomerType } from '../customer-type.js'
 import { langOf, localesWithTranslations, localizeCollection, localizeProduct, resolveContentLocale, translationLanguages, type MockTranslations } from './i18n.js'
 import { nextAction, orderProgress, orderShipments, shipmentsStatus, sortTrackingEvents, isTestShipment } from '../order-progress.js'
@@ -95,6 +96,11 @@ export type MockStorefrontOptions = {
    * absent, as with a server older than 1.22).
    */
   market?: ShopMarket
+  /**
+   * Destination profile `GET /destinations` serves (domain, path prefixes, countries, currencies). Default: none, and the
+   * route answers `404 not_found` as a server without destinations does.
+   */
+  destinations?: StorefrontDestinationProfile
   /** Image URL builder for seed data (default: inline SVG placeholders, no network). */
   imageUrl?: MockImageUrl
   /** OTP code accepted by `/customer/session` (default `000000`). */
@@ -918,6 +924,10 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
 
   // Catalog
   route('GET', '/shop', 'catalog:read', () => ({ body: state.shop, cache: 'public' }))
+  route('GET', '/destinations', 'catalog:read', () => {
+    if (!options.destinations) throw new HttpError(404, 'not_found', 'No destinations configured')
+    return { body: options.destinations, cache: 'public' }
+  })
   route('GET', '/region', 'catalog:read', () => {
     if (!region) throw new HttpError(404, 'not_found', 'No region configured')
     return { body: region, cache: 'public' }

@@ -1,4 +1,4 @@
-export { createStorefrontClient, generateIdempotencyKey, normalizeClientIp, normalizeLocale, storefrontDomainHeader, CLIENT_IP_HEADER, LOCALE_HEADER } from './client.js'
+export { createStorefrontClient, generateIdempotencyKey, normalizeClientIp, normalizeLocale, storefrontDomainHeader, CLIENT_IP_HEADER, DESTINATION_HEADER, LOCALE_HEADER } from './client.js'
 export type {
   FetchLike,
   Locale,
@@ -115,7 +115,28 @@ export type {
 } from './promotions.js'
 
 export { COUNTRY_HEADERS, hreflangLinks, negotiateLocale, preferredLanguages, suggestMarket, visitorCountry } from './market.js'
-export type { MarketInfo, MarketSuggestion } from './market.js'
+export type { MarketInfo, MarketSuggestion, SuggestionReason } from './market.js'
+
+export {
+  alternateLinks,
+  destinationErrorKind,
+  destinationUrlFor,
+  matchDestinationError,
+  resolveDestinationFromUrl,
+  suggestDestination,
+} from './destination.js'
+export type {
+  Alternate,
+  ConfirmedAlternate,
+  DestinationErrorKind,
+  DestinationRouteMap,
+  DestinationSuggestion,
+  ResolvedDestination,
+  StorefrontDestination,
+  StorefrontDestinationProfile,
+} from './destination.js'
+export { cartCurrency, cartMatchesDestination, isUsableMethod, paymentBlock, servedDestination } from './destination-payment.js'
+export type { PaymentBlock } from './destination-payment.js'
 
 export {
   orderProgress,
