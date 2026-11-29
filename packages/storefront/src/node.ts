@@ -3,7 +3,7 @@
  * connection protocol with OPS (`connectStore`). Nothing here runs in browsers or edge runtimes.
  */
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { hostname } from 'node:os'
 import { maskToken } from './diagnose.js'
 import type { FetchLike } from './client.js'
@@ -85,7 +85,7 @@ export function storefrontTokenFromEnv(env: TokenEnv = process.env, options: Fil
 export function writeFileAtomic(file: string, content: string, mode = 0o600): void {
   const dir = dirname(file)
   mkdirSync(dir, { recursive: true })
-  const tmp = join(dir, `.${file.split('/').pop()}.${process.pid}.${Date.now().toString(36)}.tmp`)
+  const tmp = join(dir, `.${basename(file)}.${process.pid}.${Date.now().toString(36)}.tmp`)
   const fd = openSync(tmp, 'wx', mode)
   try {
     writeSync(fd, content)
