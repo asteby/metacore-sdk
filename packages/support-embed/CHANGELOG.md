@@ -1,5 +1,11 @@
 # @asteby/metacore-support-embed
 
+## 1.2.1
+
+### Patch Changes
+
+- b35e433: Chore: republicar para validar la configuración de Trusted Publishing (OIDC) de npm, que caduca si no hay un publish por `release-npm.yml` antes del plazo. Sin cambios de código.
+
 ## 1.2.0
 
 ### Minor Changes
