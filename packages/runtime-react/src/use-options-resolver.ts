@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApi } from './api-context'
 import { cacheScope, onCacheScopeChange } from './cache-scope'
-import { useActiveBranchSignature } from './branch-scope'
+import { readActiveBranchId, useActiveBranchSignature } from './branch-scope'
 import { applyOptionFilter, type OptionFilterRule } from './option-filter'
 import { loadQueryPart, optionsBatchToken, optionsModelFromUrl } from './query-batch'
 import type { OptionDisplayData } from './option-display'
@@ -223,13 +223,10 @@ function contextKey(context: Record<string, string> | undefined): string {
 export function optionsScope(): string {
     const scope = cacheScope()
     if (!scope) return ''
-    let branch = ''
-    try {
-        branch = typeof localStorage === 'undefined' ? '' : (localStorage.getItem('active_branch_id') ?? '')
-    } catch {
-        branch = ''
-    }
-    return `${scope}|${branch}`
+    // Hosts that feed the branch to the scope (setCacheScopeBranchProvider) are
+    // already isolated by `scope`; this suffix keeps the key of hosts that only
+    // keep `active_branch_id` in the session.
+    return `${scope}|${readActiveBranchId()}`
 }
 
 function readOptionsEnvelope(body: any): OptionsPayload {

@@ -501,6 +501,7 @@ export {
     peekCacheScope,
     syncCacheScope,
     onCacheScopeChange,
+    setCacheScopeBranchProvider,
     setCacheScopeLanguageProvider,
     setCacheScopeProvider,
     type CacheScopeParts,
