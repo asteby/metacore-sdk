@@ -63,3 +63,8 @@ export type { PendingPhase, PendingWatch, PendingWatchOptions } from './pending-
 
 export { purchaseResultView } from './purchase-result.js'
 export type { PurchaseResultInput, PurchaseResultKind, PurchaseResultView } from './purchase-result.js'
+
+export { PendingPaymentView, pendingPaymentStatus } from './pending-view.js'
+export type { PendingCheckoutPayment, PendingPaymentStatus, PendingPaymentViewClassNames, PendingPaymentViewProps } from './pending-view.js'
+export { pendingPaymentViewMessages } from './pending-view-messages.js'
+export type { PendingPaymentViewMessageKey, PendingPaymentViewMessages } from './pending-view-messages.js'

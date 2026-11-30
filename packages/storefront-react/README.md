@@ -1045,6 +1045,24 @@ const href = whatsappUrl(shop.contact.whatsapp, 'Hola, necesito ayuda con mi ped
 - **Estilo** (`contact.css`, opcional): variables `--sf-whatsapp-bg` / `-fg` (verde `#0f7b6c`: el glifo blanco queda sobre 3:1, el mínimo para un gráfico), `-size`, `-inset`, `-offset`, `-z`, `-ring`. Va fijo con las áreas seguras del dispositivo y **sin cálculos con el ancho del viewport**: una barra de scroll visible nunca la mueve ni la recorta. Respeta `prefers-reduced-motion` y se oculta al imprimir.
 - Textos es/en con `locale` y `messages` para cambiarlos.
 
+## Piezas compartidas: `useHydrated`, `Money`, `AnnouncementBar`, `PendingPaymentView`
+
+```tsx
+import { Money, useHydrated } from '@asteby/storefront-react'
+import { AnnouncementBar } from '@asteby/storefront-react/ui'
+import { PendingPaymentView } from '@asteby/storefront-react/payments'
+
+<Money data={shipping} freeLabel={t.free} />                        {/* importe cero -> el texto que tú das */}
+<Money data={price} currencyDisplay="auto" homeCurrency="MXN" />    {/* $ para la moneda del destino, MX$/US$/CA$ para las demás (nunca iguales a la de casa) */}
+<AnnouncementBar items={menu.items} label={t.announcements} listFrom="(min-width: 1024px)" maxListItems={3} separator="|" renderLink={(i, p) => <Link to={i.url} {...p} />} end={<Phone />} />
+<PendingPaymentView payment={pending} onCheck={() => revalidator.revalidate()} checking={revalidating} ordersHref="/pedidos" messages={t.pending} />
+```
+
+- `useHydrated()`: `false` en el servidor y al hidratar, `true` después. Para lo que solo sabe el navegador (hora local) sin desajuste de hidratación.
+- `Money`: sin `freeLabel`, `currencyDisplay="auto" | "international"` ni `homeCurrency` se comporta igual que siempre. `international` usa el símbolo internacional (`en-US`: `$` USD, `MX$` MXN, `CA$`, `€`) pegado a la cifra en cualquier locale (es el formato de `app/lib/format.ts` de Gods, con pruebas de paridad). `auto` = `$` (símbolo corto del locale) para `homeCurrency` y el internacional para las demás; si este coincidiera con el de casa (`$` vs `$`) se vuelve `US$` (o el código si no es `$`), así dos monedas nunca se ven iguales. `auto` sin `homeCurrency` equivale a `symbol`. Todo está en `formatMoneyDisplay(money, locale, opts)`.
+- `AnnouncementBar`: el HTML del servidor trae el primer mensaje; rota solo con 2 o más, se detiene con cursor O foco (cada uno cuenta por separado, WCAG 2.2.2) y sigue `prefers-reduced-motion` aunque cambie con la página abierta. Con `listFrom` (media query) desde ese punto muestra todos como lista (`maxListItems`, `separator`, `classNames.list/listItem/separator`) y no rota; ambos diseños van en el HTML del servidor y un `<style>` (con `nonce`) elige uno, sin parpadeo ni desajuste de hidratación. Los íconos los pone quien llama (`renderIcon`, p. ej. lucide), no hay tabla de palabras.
+- `PendingPaymentView`: sobre `usePendingPaymentWatch` y `PaymentChallenge`. Estados `pendingPaymentStatus`: `approved | expired | review | voucher | requires_action | awaiting | lost`. Solo los abiertos se vigilan. Los textos salen de `messages` (es por defecto, `en*` en inglés; el título cambia con el estado: `title`, `titleApproved`, `titleExpired`); los importes salen de `renderAmount` o de `moneyFormat` (opciones de `Money`, p. ej. `{ currencyDisplay: 'international' }`); si `cost.total` difiere de `total` el cobro se indica aparte (`chargeAmount`); las acciones que cancelan o cambian el intento (`changeActions`), el resumen, avisos y contacto son ranuras. El tipo `PendingCheckoutPayment` es el del pago abierto de un checkout (no es el `PendingPayment` de la lista del cliente).
+
 ## API
 
 | Export | |
