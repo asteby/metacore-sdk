@@ -23,8 +23,8 @@ const field = (over: Partial<FieldDef>): FieldDef => ({
 })
 
 describe('resolveCurrency', () => {
-    it("defaults to 'USD' when neither the column nor the org provide one", () => {
-        expect(resolveCurrency(col({}))).toBe('USD')
+    it('has NO default currency when neither the column nor the scope provide one (never a guessed USD)', () => {
+        expect(resolveCurrency(col({}))).toBe('')
     })
 
     it('falls back to the org currency when the column has no explicit currency', () => {
