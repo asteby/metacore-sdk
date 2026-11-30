@@ -498,6 +498,7 @@ export interface ColumnDefinition {
         | 'select'
         | 'search'
         | 'relation-badge-list'
+        | 'relation_summary'
         | 'avatar'
         | 'boolean'
         | 'phone'
@@ -623,6 +624,15 @@ export interface ColumnDefinition {
     visible_when?: VisibleWhen
     /** camelCase alias for `visible_when`. */
     visibleWhen?: VisibleWhen
+    /**
+     * Role of the column in the compact record card (mobile list) and a hint for
+     * the order of the list columns: title and subtitle lead, status and metrics
+     * (figures) close. Absent keeps declared order and plain label/value rows.
+     * Kernel `Column.card_role`; see `card-roles.ts`.
+     */
+    card_role?: 'title' | 'subtitle' | 'metric' | 'status' | 'hidden' | (string & {})
+    /** camelCase alias for `card_role`. */
+    cardRole?: 'title' | 'subtitle' | 'metric' | 'status' | 'hidden' | (string & {})
     /**
      * Form-layout membership: the key of the `form_layout` section this column's
      * modal field belongs to (kernel PR #230). Absent → the default group. See

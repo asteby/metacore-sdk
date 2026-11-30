@@ -42,7 +42,7 @@ import { Progress } from './dialogs/_primitives'
 import { RelativeDateCell, brandAvatarColors } from './relative-date'
 import { useSystemActor } from './org-runtime-context'
 import { AuthorshipCell, hasSpecialAuthorship } from './provenance'
-import { getNestedValue, humanizeToken, resolveColumnOptions, styleCfg, translateMetadataLabel } from './dynamic-columns-helpers'
+import { formatAddressLine, getNestedValue, humanizeToken, resolveColumnOptions, styleCfg, translateMetadataLabel } from './dynamic-columns-helpers'
 import { columnMoneyOptions, currencyTotalLines, formatMoney, rowCurrency } from './money'
 import { objectLabel } from './dynamic-relation-helpers'
 import {
@@ -57,6 +57,8 @@ import { MediaValue } from './rich-url'
 import { OptionsContext } from './options-context'
 import { DynamicIcon, Icon, isLucideIconName } from './dynamic-icon'
 import { CollectionCell } from './collection-cell'
+import { columnCardRole } from './card-roles'
+import { RelationSummaryCell } from './relation-summary-cell'
 import { ChipsCell, MeterCell, SwatchCell } from './rich-cells'
 import { isNilUuid, normalizeNilUuid } from './nil-uuid'
 import { useOptionsResolver } from './use-options-resolver'
@@ -1122,6 +1124,8 @@ export function makeDefaultGetDynamicColumns(
             const columnMeta: Record<string, unknown> = {
                 label: translatedLabel,
             }
+            const cardRole = columnCardRole(col)
+            if (cardRole) columnMeta.cardRole = cardRole
             if (filterConfig) {
                 const fm: ColumnFilterMeta = {
                     filterable: true,
@@ -1408,6 +1412,26 @@ export function makeDefaultGetDynamicColumns(
 
                         case 'relation-badge-list':
                             return renderRelationBadges(value, col)
+
+                        case 'relation_summary':
+                            return <RelationSummaryCell value={value} t={t as any} label={translatedLabel} />
+
+                        case 'address': {
+                            const line = formatAddressLine(value)
+                            if (!line) return <EmptyCell />
+                            // Two lines at most: the full address stays in the tooltip.
+                            return (
+                                // Focusable so the full address is reachable by keyboard (the
+                                // clamp lifts on focus), not only through the hover title.
+                                <div
+                                    className="line-clamp-2 max-w-[320px] whitespace-normal break-words rounded-sm focus:line-clamp-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                                    title={line}
+                                    tabIndex={0}
+                                >
+                                    {line}
+                                </div>
+                            )
+                        }
 
                         case 'url':
                         case 'link': {
