@@ -39,6 +39,28 @@ describe('retry cadence after a transient refresh failure', () => {
     }
   })
 
+  it('does not keep retrying a configuration answer (sessions switched off server-side)', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const mgr = createSessionManager({
+        refresh: async (): Promise<RefreshResult> => {
+          calls++
+          return { kind: 'error', status: 400, code: 'bad_request' }
+        },
+        getToken: () => jwt(Math.floor(Date.now() / 1000) + 3600),
+        setToken: () => undefined,
+        onSessionEnded: vi.fn(),
+      })
+      await mgr.refreshNow()
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(calls).toBe(1)
+      mgr.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('the session request header is the contract the server checks', () => {
     expect(SESSION_REQUEST_HEADERS['X-Metacore-Session']).toBe('1')
   })

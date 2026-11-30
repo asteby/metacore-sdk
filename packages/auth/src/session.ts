@@ -184,8 +184,12 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
           }
           // Transient: keep the session and retry later with backoff (30 s,
           // 60 s ... capped at 5 min) instead of waiting for the next wake-up.
-          failures++
-          scheduleRetry()
+          // A configuration answer (e.g. the server has persistent sessions switched
+          // off: 400 bad_request) will not heal by retrying: stop pestering it.
+          if (!configError && status !== 400) {
+            failures++
+            scheduleRetry()
+          }
           return null
         }
       }
