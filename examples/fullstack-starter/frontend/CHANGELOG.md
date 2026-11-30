@@ -1,5 +1,14 @@
 # @asteby/metacore-fullstack-example
 
+## 0.1.411
+
+### Patch Changes
+
+- Updated dependencies [53f678c]
+  - @asteby/metacore-sdk@3.27.0
+  - @asteby/metacore-runtime-react@53.47.0
+  - @asteby/metacore-websocket@9.0.1
+
 ## 0.1.410
 
 ### Patch Changes
