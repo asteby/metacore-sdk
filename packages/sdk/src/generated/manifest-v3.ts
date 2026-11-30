@@ -246,6 +246,44 @@ export interface LoginCopyLocale {
 export const BrandingAssetPrefix = "./assets/";
 
 //////////
+// source: capability_known.go
+
+/**
+ * Closed registry of capability keys (X-R2), phase 1: an unknown key is a
+ * WARNING naming the key and where it is used. A later release promotes it to
+ * an error (remove the rule from warnOnlyWindow, then from legacyTolerated).
+ */
+/**
+ * RuleCapabilityKeyUnknown: a provides_capabilities[].key or a
+ * handler.capability is neither a kernel contract, nor declared by a
+ * contracts[] of this manifest, nor known to the host's registry
+ * (capability.RegisterDeclared) or Options.CapabilityCatalog.
+ */
+export const RuleCapabilityKeyUnknown = "capability_key_unknown";
+/**
+ * CapabilityCatalog is the host's view of the keys declared in the scope being
+ * validated (an organization's capability.Registry implements it; the hub can
+ * serve its catalog). Optional: nil leaves only the kernel's own contracts and
+ * the manifest's own contracts[] as known. There is no process-wide registry of
+ * declared contracts: the answer depends on what THIS scope has installed.
+ */
+export type CapabilityCatalog = any;
+/**
+ * ContractVersioned is an OPTIONAL extension of RoleCatalog (checked by type
+ * assertion so the published RoleCatalog interface stays unchanged): it serves
+ * the version of a contract so implements[].version can be checked. A
+ * capability.Registry implements it.
+ */
+export type ContractVersioned = any;
+/**
+ * CapabilityUse is one capability key a manifest mentions and where.
+ */
+export interface CapabilityUse {
+  Key: string;
+  Where: string;
+}
+
+//////////
 // source: compat.go
 
 /**
@@ -266,6 +304,12 @@ export interface Options {
    * theirs. nil skips those checks and never panics.
    */
   RoleCatalog: RoleCatalog;
+  /**
+   * CapabilityCatalog, when set, extends the registry of known capability
+   * keys (the hub passes the keys of its published contracts). nil uses the
+   * kernel registry alone.
+   */
+  CapabilityCatalog: CapabilityCatalog;
 }
 /**
  * RuleRequiresStateInStages: contributions.actions[].requires_state values
@@ -414,6 +458,30 @@ export interface FormBlockResultRow {
   value: string;
   kind?: string;
 }
+
+//////////
+// source: contract_requires.go
+
+/**
+ * ContractRequirement is one compatibility.requires entry that depends on a
+ * capability contract instead of a concrete addon (RFC SDK-0001 §3.2). The
+ * installer resolves it to the contract's OWNER; the organization chooses the
+ * provider (decision A6).
+ */
+export interface ContractRequirement {
+  Contract: string;
+  Version: string;
+  Optional: boolean;
+  Reason: string;
+  Enables: string[];
+}
+/**
+ * RuleContractConformanceMissing: a contract at version >= 1.0.0 declares no
+ * conformance suite (RFC SDK-0001 §3.2, N1). Warning-only in this release in
+ * every mode, so no published contract stops validating; the hub may refuse
+ * to publish on it (CheckContractConformance).
+ */
+export const RuleContractConformanceMissing = "contract_conformance_missing";
 
 //////////
 // source: event_catalog.go
@@ -779,6 +847,105 @@ export interface UISettingWhen {
 }
 
 //////////
+// source: nav_anchors.go
+
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionHome = "home";
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionSales = "sales";
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionCustomers = "customers";
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionCatalog = "catalog";
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionOperations = "operations";
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionFinance = "finance";
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionCommunication = "communication";
+/**
+ * Sidebar sections, in sidebar order.
+ */
+export const NavSectionInsights = "insights";
+/**
+ * NavSectionSettings lives outside the main sidebar (settings menu).
+ */
+export const NavSectionSettings = "settings";
+/**
+ * Plug-in kinds (items[].as).
+ */
+export const NavAsTab = "tab";
+/**
+ * Plug-in kinds (items[].as).
+ */
+export const NavAsView = "view";
+/**
+ * Plug-in kinds (items[].as).
+ */
+export const NavAsAction = "action";
+/**
+ * Plug-in kinds (items[].as).
+ */
+export const NavAsPanel = "panel";
+/**
+ * Plug-in kinds (items[].as).
+ */
+export const NavAsFilter = "filter";
+/**
+ * Plug-in kinds (items[].as).
+ */
+export const NavAsMode = "mode";
+/**
+ * Plug-in kinds (items[].as).
+ */
+export const NavAsSetting = "setting";
+/**
+ * Fallbacks of an attached item whose anchor is absent.
+ */
+export const NavFallbackSection = "section";
+/**
+ * Fallbacks of an attached item whose anchor is absent.
+ */
+export const NavFallbackHide = "hide";
+/**
+ * DefaultNavOrder is the order of a group, anchor or item that sets none.
+ */
+export const DefaultNavOrder = 1000;
+/**
+ * RuleNavTargetUnknown: a group's legacy target maps to no section; it is
+ * placed in "operations". Warning-only (RFC SDK-0001 NAV-06).
+ */
+export const RuleNavTargetUnknown = "nav_target_unknown";
+
+//////////
+// source: notification_key.go
+
+/**
+ * RuleNotificationKeyInvalid: contributions.notifications[].key does not match
+ * the key shape the per-user notification choice contract relies on
+ * (2-64 chars: the schema already enforces ^[a-z][a-z0-9_]*$ so dots, hyphens,
+ * spaces and uppercase are errors; this rule adds the length bounds). The rule id "<addon>.<key>" is split at the FIRST dot,
+ * so a dotted key would be ambiguous. Warning-only for its first minor
+ * (warnOnlyWindow): a published addon must not be rejected by the release
+ * that introduces the rule.
+ */
+export const RuleNotificationKeyInvalid = "notification_key_invalid";
+
+//////////
 // source: option_display.go
 
 /**
@@ -1136,6 +1303,12 @@ export interface RoleFacts {
    * NavigationGroups counts contributions.navigation entries.
    */
   NavigationGroups: number /* int */;
+  /**
+   * OwnNavItems counts the navigation entries that are the addon's OWN: the
+   * top-level items WITHOUT attach_to, plus one per group that has no items.
+   * Items that plug into an owner's anchor (attach_to) are not own (R-D').
+   */
+  OwnNavItems: number /* int */;
 }
 /**
  * RoleRequire is one compatibility.requires entry.
@@ -1153,6 +1326,11 @@ export interface RoleRequire {
  * only inferred. Warning-only until the role is declared.
  */
 export const RuleRoleInferred = "role_inferred";
+/**
+ * RuleImplementsVersionUnchecked: implements[].version could not be checked
+ * because no catalog served the contract's version. Warning-only.
+ */
+export const RuleImplementsVersionUnchecked = "implements_version_unchecked";
 /**
  * RuleRoleProviderForeignWrite: a provider holds db:write outside its own
  * namespace and no catalog was supplied to check the contract's
@@ -1273,12 +1451,23 @@ export interface RowConditions {
  * ScopeKind es el valor de Model.scope.
  */
 export type ScopeKind = string;
+/**
+ * ScopeTenant: la fila pertenece a su dueño de datos (sucursal en modo Individual, espacio compartido en modo Compartido).
+ * Es la clase por omisión (ScopeKind.Effective) y la única que el kernel aísla con data_owner_id (dynamic.OwnerScoper).
+ */
+export const ScopeTenant: ScopeKind = "tenant";
+/**
+ * ScopeMerchant: alias heredado de tenant (mismo tratamiento del dueño); se conserva por compatibilidad con manifiestos ya publicados.
+ */
 export const ScopeMerchant: ScopeKind = "merchant";
 export const ScopeMarket: ScopeKind = "market";
 export const ScopeShared: ScopeKind = "shared";
 export const ScopeGroup: ScopeKind = "group";
 /**
  * marketsColumnName es la columna convencional que el host usa para filtrar por mercado (dynamic.MarketsColumn).
+ */
+/**
+ * branchColumnName es la columna por la que el host filtra la visibilidad de una sucursal (dynamic.
  */
 
 //////////
@@ -2532,7 +2721,18 @@ export interface Compatibility {
  * are installable peer addons.
  */
 export interface Requirement {
-  key: string;
+  /**
+   * Key names a peer addon (or a reserved host range). Exclusive with
+   * Contract: exactly one of the two is set.
+   */
+  key?: string;
+  /**
+   * Contract depends on a capability CONTRACT instead of a concrete addon
+   * ("payments.charge"): the installer resolves it to the contract's OWNER
+   * and the organization picks the provider (RFC SDK-0001 §6). Exclusive
+   * with Key; Version is then a range over the contract's semver.
+   */
+  contract?: string;
   version: string;
   optional?: boolean;
   reason?: string;
@@ -2553,6 +2753,23 @@ export interface Requirement {
 export interface Tenancy {
   isolation?: string; // "shared" (default) | "schema" | "database"
   rls_column?: string; // default "organization_id"
+  /**
+   * SharedDatasets lists model groups the host may explicitly bind to a shared owner.
+   * A declaration grants no access. Tenants retain local ownership by default.
+   */
+  shared_datasets?: SharedDataset[];
+  /**
+   * AddonSharing binds every model the addon owns to one branch data owner.
+   */
+  addon_sharing?: AddonSharing;
+}
+export interface AddonSharing {
+  version: number /* int */;
+}
+export interface SharedDataset {
+  key: string;
+  version: number /* int */;
+  models: string[];
 }
 /**
  * Capability is a single scoped permission grant.
@@ -2600,11 +2817,16 @@ export interface Model {
    */
   extends?: string;
   /**
-   * Scope declares which organizational boundary this model lives behind (RFC 0006): merchant (belongs to one merchant, via its
-   * branch), market (shared master, visible per its markets column), shared (organization-wide master) or group (group view only).
-   * Empty = undeclared (nothing changes). The kernel only validates coherence (see ScopeKind); the host enforces it.
+   * Scope declares which organizational boundary this model lives behind (RFC 0006): tenant (default: the row belongs to its data
+   * owner, data_owner_id, which the kernel applies), merchant (legacy alias of tenant), group (group view only: no owner column);
+   * market and shared are accepted as legacy and inert (validation warns). Empty = tenant (see ScopeKind.Effective).
    */
   scope?: ScopeKind;
+  /**
+   * TranslationFields is the COMPATIBILITY ALIAS of Column.translatable: editable source columns with alternate locales in
+   * translations JSONB. Prefer `translatable: true` on the column; use TranslatableFields() for the effective set.
+   */
+  translation_fields?: string[];
   /**
    * SearchKeys declares normalized search keys composed from this model's
    * columns, e.g. a tire size "{section_width_mm}/{aspect_ratio}R{rim_diameter_in}".
@@ -2834,6 +3056,16 @@ export interface Model {
    */
   title_field?: string;
   subtitle_field?: string;
+  /**
+   * CurrencyField names the text column of this model that holds the ISO
+   * currency code of each ROW's money values (e.g. "currency_code"). Every
+   * money column of the model is then presented in its own row's currency
+   * instead of one ambient currency. Must be a declared text column. Empty =
+   * by convention the column named "currency_code" when the model has one,
+   * otherwise the model has no per-row currency. An explicit currency_field
+   * or fixed currency on a column always wins over this model default.
+   */
+  currency_field?: string;
 }
 /**
  * Stage is one lifecycle stage of a model's StageField column. The kernel
@@ -3075,6 +3307,20 @@ export interface ModelRelation {
    */
   min?: number /* int */;
   /**
+   * Addon is the key of the addon that owns the child model (`through`) when
+   * it is not this manifest's own. With create_inline the kernel writes the
+   * children of that addon's model in the parent's all-or-nothing create; the
+   * addon must be listed in compatibility.requires (optional or not). Empty =
+   * the child model is of this manifest. Optional.
+   */
+  addon?: string;
+  /**
+   * Widget names a registered frontend relation widget that renders this
+   * relation instead of the default inline sub-table (it receives the live
+   * form values). Pure UI metadata; empty = the default sub-table. Optional.
+   */
+  widget?: string;
+  /**
    * Rollups declare PARENT columns whose value is an aggregate over this
    * relation's child rows (Tier-1 of the declarative compute engine, akin to
    * a Salesforce Roll-Up Summary or an Odoo stored computed field). On every
@@ -3083,6 +3329,74 @@ export interface ModelRelation {
    * aggregates omit it. Only meaningful for one_to_many. See Rollup.
    */
   rollups?: Rollup[];
+  /**
+   * Summary declares a VIRTUAL list column on the owner that shows a short
+   * summary of this relation's child rows (the products of an order, the
+   * lines of a quote). The kernel resolves it in the list query with ONE
+   * batched query per page, scoped like the child model's own list. Stores
+   * nothing (no DDL). Optional; only meaningful for one_to_many. See
+   * RelationSummary.
+   */
+  summary?: RelationSummary;
+}
+/**
+ * RelationSummary declares a virtual column of the PARENT model that the list
+ * serves as a short summary of one relation's child rows: each visible child is
+ * rendered through Template, at most Limit of them, plus the total so the UI can
+ * say "+N more". It is the display sibling of Rollup (which folds the children
+ * into a number stored on a parent column).
+ * SECURITY: the kernel reads the children as the CALLER would list the child
+ * model: the child model's list permission, its organization / branch / data
+ * owner scope and its per-column read permissions all apply, the rows are
+ * limited to the parents on the page (a single query, never one per row) and at
+ * most Limit rows per parent. A child the caller cannot read, a placeholder
+ * over a column the caller cannot read, or a child model that is not installed
+ * yields no summary (the key is omitted), never partial data.
+ */
+export interface RelationSummary {
+  /**
+   * Key is the name of the virtual column on the parent (lower_snake_case).
+   * It must not collide with a column of the parent or another summary.
+   */
+  key: string;
+  /**
+   * Label is the column header (i18n key or text). Empty = the relation label.
+   */
+  label?: string;
+  /**
+   * Template renders one child row: literal text with {column} placeholders
+   * naming columns of the child model, e.g. "{quantity} x {product_name}".
+   * Required. Braces cannot be literals.
+   */
+  template: string;
+  /**
+   * Limit is how many child rows are shown per parent. 0 = 3; at most 10.
+   */
+  limit?: number /* int */;
+  /**
+   * OrderBy is the child column the rows are ordered by (before the id, which
+   * breaks ties). Empty = the id.
+   */
+  order_by?: string;
+  /**
+   * Order is asc (default) | desc.
+   */
+  order?: string;
+  /**
+   * Separator joins the visible items in the plain-text form. Empty = ", ".
+   */
+  separator?: string;
+  /**
+   * ReadPermission, when set, is the permission needed to see the column; it
+   * is enforced like a column's read_permission (the key is removed from the
+   * rows of a caller without it and the child query is not run).
+   */
+  read_permission?: string;
+  /**
+   * CardRole is the role of the column in the mobile record card
+   * (title|subtitle|metric|status|hidden), as Column.card_role. Pure UI.
+   */
+  card_role?: string;
 }
 /**
  * Rollup declares a PARENT column whose value the kernel maintains as an
@@ -3323,6 +3637,14 @@ export interface Column {
    * it. Empty = the implicit General block. Optional.
    */
   section?: string;
+  /**
+   * Translatable marks this text/varchar column as a source field whose
+   * alternate-locale values live in the model's `translations` jsonb column.
+   * It is the canonical declaration; Model.translation_fields is a
+   * compatibility alias and both yield the same set (Model.TranslatableFields).
+   * Pure metadata: it never touches the DDL plane.
+   */
+  translatable?: boolean;
   /**
    * ShowInTable shows a KERNEL-MANAGED column in the list table. The kernel owns
    * id, created_at and updated_at (it injects and stamps them on every model),
@@ -4622,8 +4944,27 @@ export interface WidgetCompare {
 export interface NavGroup {
   title: string;
   icon?: string;
+  /**
+   * Target is the legacy free-text host group ("sidebar.sales"). Deprecated
+   * in favour of Section; NavSectionForTarget maps one onto the other.
+   */
   target?: string;
   items: NavItem[];
+  /**
+   * Key is the stable identity of the group, "<addon_key>.<name>" (layouts,
+   * telemetry, dedupe). Optional; empty = identified by position.
+   */
+  key?: string;
+  /**
+   * Section is one of the closed sidebar sections (NavSections) or
+   * "settings". Replaces Target; when both are set they must agree.
+   */
+  section?: string;
+  /**
+   * Order places the group inside its section (ascending). Nil =
+   * DefaultNavOrder.
+   */
+  order?: number /* int */;
   /**
    * Condition gates this contribution server-side: when set, the host only
    * serves it to organizations where the predicate holds (e.g. another addon
@@ -4635,6 +4976,34 @@ export interface NavGroup {
  * NavItem is a single sidebar entry.
  */
 export interface NavItem {
+  /**
+   * Key identifies the item inside the addon (unique across its groups).
+   * Optional; required in practice to be addressable in dedupe events.
+   */
+  key?: string;
+  /**
+   * AttachTo plugs this top-level item into a navigation anchor published by
+   * another (or the same) addon, "<section>.<name>" (e.g. "sales.order"),
+   * instead of making it an entry of the group. Requires As.
+   */
+  attach_to?: string;
+  /**
+   * As is how the item plugs into the anchor: tab|view|action|panel|filter|
+   * mode|setting (NavAs*). Only with AttachTo.
+   */
+  as?: string;
+  /**
+   * Fallback is what happens when the anchor is absent (owner not installed
+   * or not visible to the user): "section" (own entry in the group, in the
+   * anchor's section; only for tab|view|filter|mode) or "hide". Empty =
+   * DefaultNavFallback(As). Only with AttachTo.
+   */
+  fallback?: string;
+  /**
+   * Order places the item inside its anchor or group (ascending). Nil =
+   * DefaultNavOrder.
+   */
+  order?: number /* int */;
   title: string;
   url?: string;
   icon?: string;
@@ -5599,6 +5968,55 @@ export interface ExtensionPoints {
   events?: PublishedEvent[];
   slot_kinds?: PublishedSlot[];
   model_extensions_accepted?: string[];
+  /**
+   * NavAnchors are the domain screens this addon OWNS and lets other addons
+   * plug into with contributions.navigation[].items[].attach_to (RFC
+   * SDK-0001 §4). See NavAnchor.
+   */
+  nav_anchors?: NavAnchor[];
+}
+/**
+ * NavAnchor is a navigation anchor: a domain screen ("sales.order") with an
+ * owner, a main resource and the kinds of plug-ins it accepts.
+ */
+export interface NavAnchor {
+  /**
+   * Key is "<section>.<name>" (or a bare section for host anchors).
+   */
+  key: string;
+  /**
+   * Section must equal the prefix of Key and be in the closed registry.
+   */
+  section: string;
+  /**
+   * Title / Icon are the i18n key and lucide icon of the anchor entry.
+   */
+  title: string;
+  icon?: string;
+  /**
+   * Model | Page | URL: exactly one, the main resource (list + detail).
+   */
+  model?: string;
+  page?: string;
+  url?: string;
+  /**
+   * Order places the anchor inside its section (ascending). Nil =
+   * DefaultNavOrder.
+   */
+  order?: number /* int */;
+  /**
+   * Accepts lists the As values plug-ins may use. A minor only adds.
+   */
+  accepts: string[];
+  /**
+   * Permission is the capability needed to see the anchor.
+   */
+  permission?: string;
+  /**
+   * Provisional marks a temporary owner: a definitive anchor with the same
+   * key wins over it (with a warning) instead of conflicting.
+   */
+  provisional?: boolean;
 }
 /**
  * PublishedEvent declares an event this addon emits.

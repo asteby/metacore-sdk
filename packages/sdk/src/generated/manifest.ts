@@ -171,6 +171,15 @@ export interface CompatibilityResult {
  */
 
 //////////
+// source: implements_projection.go
+
+/**
+ * OperationsFn returns the operation keys of a contract (from the contract
+ * owner's manifest or a capability.Registry). nil, or ok=false, means unknown.
+ */
+export type OperationsFn = any;
+
+//////////
 // source: manifest.go
 
 /**
@@ -251,6 +260,18 @@ export interface Manifest {
    * ResolveOrder); a key ending in "?" or Optional=true is a soft dependency.
    */
   addon_requires?: AddonRequirement[];
+  /**
+   * ContractRequires are the v3 compatibility.requires[].contract entries:
+   * dependencies on a capability contract, resolved by the installer to the
+   * contract's owner (installer.PlanContractInstall). Empty for a manifest
+   * that depends on addons only.
+   */
+  contract_requires?: ContractRequirement[];
+  /**
+   * NavAnchors is the projection of v3 extension_points.nav_anchors: the
+   * domain screens this addon owns (see navigation.Resolve).
+   */
+  nav_anchors?: any /* v3.NavAnchor */[];
   models?: Module[];
   /**
    * Provides lists other addon keys this package satisfies for install /
@@ -268,6 +289,8 @@ export interface Manifest {
    * Empty value is treated as "shared" for backwards compatibility.
    */
   tenant_isolation?: string;
+  shared_datasets?: any /* v3.SharedDataset */[];
+  addon_sharing?: any /* v3.AddonSharing */;
   navigation?: NavGroup[];
   extensions?: ModelExtension[];
   settings?: SettingDef[];
@@ -743,6 +766,14 @@ export interface NavGroup {
   target?: string;
   items: NavItem[];
   /**
+   * Key / Section / Order are the projection of v3 NavGroup.key/section/
+   * order (closed sidebar sections; see v3.NavSections). Empty for legacy
+   * manifests.
+   */
+  key?: string;
+  section?: string;
+  order?: number /* int */;
+  /**
    * Condition is the host projection of the v3 contribution condition: the
    * group is only served to orgs satisfying it. See ConditionDef.
    */
@@ -752,6 +783,21 @@ export interface NavGroup {
  * NavItem is a single sidebar entry. Model, if set, binds to a dynamic CRUD page.
  */
 export interface NavItem {
+  /**
+   * Key / AttachTo / As / Fallback / Order are the projection of the v3
+   * NavItem anchor fields (see v3.NavItem). Empty for legacy manifests.
+   */
+  key?: string;
+  attach_to?: string;
+  as?: string;
+  fallback?: string;
+  order?: number /* int */;
+  /**
+   * Page is the projection of v3 NavItem.page, carried ONLY on attached
+   * items (AttachTo set) so the served navigation of a legacy manifest stays
+   * byte-identical (FromV3 never projected page before).
+   */
+  page?: string;
   title: string;
   url?: string;
   icon?: string;
@@ -1058,6 +1104,12 @@ export interface ToolDef {
   description: string; // shown to the LLM — be specific
   category?: string; // communication | query | action | integration
   input_schema?: ToolInputParam[];
+  /**
+   * Schema is the v3 tool input_schema as declared (full JSON Schema: enum,
+   * items, nested objects), which InputSchema above flattens lossily. Hosts
+   * hand it to the LLM as-is (agent.ToolDefinition.Schema).
+   */
+  schema?: { [key: string]: any};
   trigger_keywords?: string[];
   trigger_intents?: string[];
   endpoint: string; // relative or absolute URL
@@ -1570,6 +1622,7 @@ export interface ModelDefinition {
    * (RFC 0006). Empty = undeclared. The host's data scope reads it; the kernel only validated it.
    */
   scope?: string;
+  translation_fields?: string[];
   org_scoped?: boolean;
   soft_delete?: boolean;
   columns: ColumnDef[];
@@ -1581,9 +1634,12 @@ export interface ModelDefinition {
    */
   display_columns?: ColumnDef[];
   /**
-   * Indices carries the v3 model's PARTIAL indices (those with a Where). Plain
-   * single-column indices keep riding ColumnDef.Index/Unique; only entries with
-   * a Where are emitted from here (see IndexDef).
+   * Indices carries the v3 model's PARTIAL indices (those with a Where) and
+   * its COMPOSITE indices (unique or not, without a Where). Plain
+   * single-column indices keep riding ColumnDef.Index/Unique; the
+   * transactional DDL plane only emits the entries with a Where. Composite
+   * non-unique entries are built only by dynamic.EnsureDeclaredIndexes
+   * (CREATE INDEX CONCURRENTLY, outside any transaction).
    */
   indices?: IndexDef[];
   /**
@@ -1732,6 +1788,11 @@ export interface ModelDefinition {
    */
   title_field?: string;
   subtitle_field?: string;
+  /**
+   * CurrencyField carries v3 Model.currency_field: the text column holding
+   * the ISO currency of each row's money values. See dynamic.ModelCurrencyField.
+   */
+  currency_field?: string;
   /**
    * OptionMetrics are the option_metrics[] of this addon that AGGREGATE this
    * model (Metric.Model == ModelKey), copied here so a host persisting only
@@ -2162,6 +2223,20 @@ export interface RelationDef {
    */
   min?: number /* int */;
   /**
+   * Addon is the key of the addon that OWNS the child model (Through) when it
+   * is not this manifest's own: a create_inline relation then writes rows of
+   * another addon's model (Product → PriceListItem of customers) in the same
+   * all-or-nothing create. Empty = the child model is of this manifest
+   * (unchanged). Mirrors v3 ModelRelation.addon.
+   */
+  addon?: string;
+  /**
+   * Widget names a registered frontend relation widget that renders this
+   * relation instead of the default inline sub-table. Pure UI metadata; empty
+   * = the default. Mirrors v3 ModelRelation.widget.
+   */
+  widget?: string;
+  /**
    * Rollups declare PARENT columns the kernel maintains as aggregates over
    * this relation's child rows (Tier-1 of the declarative compute engine).
    * On every child create/update/delete the dynamic engine recomputes each
@@ -2169,6 +2244,13 @@ export interface RelationDef {
    * one_to_many. See Rollup.
    */
   rollups?: Rollup[];
+  /**
+   * Summary declares a virtual list column of the owner that summarizes this
+   * relation's child rows (see v3.RelationSummary for the contract). Mirrors
+   * v3 ModelRelation.summary; the same value, not a copy. Optional; only
+   * meaningful for one_to_many.
+   */
+  summary?: any /* v3.RelationSummary */;
 }
 /**
  * IndexDef is a declared index on an addon-installed table. The DDL plane emits
@@ -2574,7 +2656,16 @@ export interface CrossRuleDef {
  * AddonRequirement is one peer-addon dependency of a manifest: addon Key must
  * be installed at a version inside Range (a semver constraint; empty = any).
  * Optional dependencies never block an install, upgrade or uninstall.
+ * ContractRequirement is a dependency on a capability contract (v3
+ * compatibility.requires[].contract). Range is a semver range over the
+ * contract version.
  */
+export interface ContractRequirement {
+  contract: string;
+  range?: string;
+  optional?: boolean;
+  enables?: string[];
+}
 export interface AddonRequirement {
   key: string;
   range?: string;
