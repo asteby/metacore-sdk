@@ -1,0 +1,6 @@
+---
+"@asteby/storefront": minor
+"@asteby/storefront-react": minor
+---
+
+Variantes con presentación genérica (contrato 1.38.0, todo aditivo y opcional). `@asteby/storefront`: `ProductOption` gana `key?`, `label?`, `presentation?` (`OptionPresentation`), `position?` y `value_details?: ProductOptionValueDetail[]` (`value`, `label`, `kind` text|color|image|emoji|icon, `colors?`, `emoji?`, `image?`, `icon?`, `position?`); `ProductVariant.images?` e `Image.variant_id?`. `@asteby/storefront-react/ui`: `<VariantSelectorUI>` (sobre `useProductOptions`, que no cambia de nombre ni de forma): chips o desplegable por grupo, muestra de color/emoji/imagen/icono con el texto siempre presente, radiogroup con teclado, agotado/preventa por valor, `renderLink` para SSR sin JS y salto a la variante válida en matrices dispersas (`pickVariantFor`); `<Swatch kind="image" | "icon">`; `useVariantGallery` / `variantGallery` (la imagen de la variante primero sin mover el LCP cuando no tiene propias); `variantSelectorMessages` (es/en). `useProductOptions` suma `setOptions` (selección completa de una vez) y pasa `key/label/presentation/position/detail`. Estilos en `ui.css`, solo con tokens. Si faltan los datos nuevos, cae a `Shop.swatches` y al diccionario de la tienda como hasta ahora.

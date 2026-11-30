@@ -59,3 +59,22 @@
   position: relative;
   display: inline-block;
 }
+/* Miniatura (kind="image") e icono (kind="icon"): recorte al marco, aro fino como el de las demás muestras. */
+[data-swatch][data-kind="image"],
+[data-swatch][data-kind="icon"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  line-height: 1;
+  color: inherit;
+  background: var(--tint, color-mix(in srgb, currentColor 10%, transparent));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+}
+[data-swatch][data-kind="image"] > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

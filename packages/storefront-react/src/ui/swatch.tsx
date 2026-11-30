@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { luminance, pastelBackground, resolveSwatchSpec, swatchBackground, type SwatchSpec } from './swatch-colors'
 
 export type SwatchProps = {
@@ -6,6 +6,12 @@ export type SwatchProps = {
   value?: string
   /** Lo que se dibuja (color(es) o emoji), ya resuelto: del catálogo (`parseSwatchAttribute`) o de tu `createSwatchResolver`. Manda sobre `value`. */
   spec?: SwatchSpec | null
+  /** `image`: miniatura (`src`); `icon`: el nodo `icon` que dibuja la tienda. Sin esto, color/emoji como siempre. */
+  kind?: 'image' | 'icon'
+  /** URL de la miniatura para `kind="image"`. */
+  src?: string
+  /** Icono ya dibujado (la tienda decide el set) para `kind="icon"`. */
+  icon?: ReactNode
   size?: number
   shape?: 'circle' | 'square'
   className?: string
@@ -15,9 +21,26 @@ export type SwatchProps = {
  * Muestra de color 2D para variantes: plana, sin sombras ni brillos y sin borde, salvo un aro mínimo cuando el color
  * se perdería contra el fondo (blanco en tema claro, negro en tema oscuro). Las combinaciones se dibujan en partes iguales.
  * Es decorativa (aria-hidden): el nombre de la variante debe ir siempre como texto junto a ella.
- * Con `spec.emoji` dibuja el emoji. Devuelve null si no reconoce nada, para que el llamador muestre solo el texto.
+ * Con `spec.emoji` dibuja el emoji; con `kind="image"` una miniatura y con `kind="icon"` un icono. Devuelve null si no reconoce nada, para que el llamador muestre solo el texto.
  */
-export function Swatch({ value = '', spec, size = 20, shape = 'circle', className = '' }: SwatchProps) {
+export function Swatch({ value = '', spec, kind, src, icon, size = 20, shape = 'circle', className = '' }: SwatchProps) {
+  if (kind === 'image') {
+    if (!src) return null
+    // Decorativa: el texto del valor va junto a ella, así que alt vacío. width/height reservan el espacio (sin salto de layout).
+    return (
+      <span aria-hidden="true" data-swatch="" data-kind="image" data-shape={shape} className={className || undefined} style={{ width: size, height: size }}>
+        <img src={src} alt="" width={size} height={size} loading="lazy" decoding="async" />
+      </span>
+    )
+  }
+  if (kind === 'icon') {
+    if (icon === undefined || icon === null || icon === false) return null
+    return (
+      <span aria-hidden="true" data-swatch="" data-kind="icon" data-shape={shape} className={className || undefined} style={{ width: size, height: size, fontSize: Math.round(size * 0.7) }}>
+        {icon}
+      </span>
+    )
+  }
   const resolved = spec ?? resolveSwatchSpec(value)
   if (!resolved) return null
   const colors = resolved.colors ?? []

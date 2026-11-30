@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
-import { availabilityView, productAvailability, resolveAvailability, type Availability, type CartLineMerchandise, type Product, type ProductVariant } from '@asteby/storefront'
+import { availabilityView, productAvailability, resolveAvailability, type Availability, type CartLineMerchandise, type OptionPresentation, type Product, type ProductOptionValueDetail, type ProductVariant } from '@asteby/storefront'
 import { useCart } from './cart.js'
 import { useOptionalStorefront } from './context.js'
 
@@ -17,9 +17,19 @@ export type ProductOptionValueState = {
   availability: Availability | null
   /** Query string (`?Talla=M&Color=Rojo`) selecting this value, preserving other params. */
   search: string
+  /** Presentation of this value (contract 1.38.0), when the server sent `value_details`. */
+  detail?: ProductOptionValueDetail
 }
 
-export type ProductOptionState = { name: string; values: ProductOptionValueState[] }
+export type ProductOptionState = {
+  name: string
+  values: ProductOptionValueState[]
+  /** Contract 1.38.0 metadata of the option, passed through (all absent on older servers). */
+  key?: string
+  label?: string
+  presentation?: OptionPresentation
+  position?: number
+}
 
 export type ProductOptionsState = {
   options: ProductOptionState[]
@@ -27,6 +37,8 @@ export type ProductOptionsState = {
   /** Variant matching every selected option, or `null` while incomplete. */
   selectedVariant: ProductVariant | null
   setOption: (name: string, value: string) => void
+  /** Replaces the whole selection at once (e.g. to jump to a valid variant in a sparse matrix) and fires `onChange` once. */
+  setOptions: (selection: Record<string, string>) => void
 }
 
 export type UseProductOptionsConfig = {
@@ -92,14 +104,14 @@ export function useProductOptions(product: ProductLike, config: UseProductOption
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
 
-  const setOption = useCallback(
-    (name: string, value: string) => {
-      const next = { ...selectedOptions, [name]: value }
+  const setOptions = useCallback(
+    (next: Record<string, string>) => {
       setLocal({ key: sourceKey, selection: next })
       onChangeRef.current?.(findVariant(product, next), next)
     },
-    [selectedOptions, sourceKey, product],
+    [sourceKey, product],
   )
+  const setOption = useCallback((name: string, value: string) => setOptions({ ...selectedOptions, [name]: value }), [selectedOptions, setOptions])
 
   const selectedVariant = useMemo(() => findVariant(product, selectedOptions), [product, selectedOptions])
 
@@ -107,7 +119,12 @@ export function useProductOptions(product: ProductLike, config: UseProductOption
     () =>
       product.options.map((opt) => ({
         name: opt.name,
+        ...(opt.key !== undefined ? { key: opt.key } : {}),
+        ...(opt.label !== undefined ? { label: opt.label } : {}),
+        ...(opt.presentation !== undefined ? { presentation: opt.presentation } : {}),
+        ...(opt.position !== undefined ? { position: opt.position } : {}),
         values: opt.values.map((value) => {
+          const detail = opt.value_details?.find((d) => d.value === value)
           const candidate = { ...selectedOptions, [opt.name]: value }
           const exact = findVariant(product, candidate)
           // When other options are not chosen yet, availability = any available variant with this value.
@@ -123,13 +140,14 @@ export function useProductOptions(product: ProductLike, config: UseProductOption
             variant: exact,
             availability: exact ? resolveAvailability(exact) : loose.length ? productAvailability({ variants: loose, available_for_sale: loose.some((v) => v.available_for_sale) }) : null,
             search: `?${search.toString()}`,
+            ...(detail ? { detail } : {}),
           }
         }),
       })),
     [product, selectedOptions, params],
   )
 
-  return { options, selectedOptions, selectedVariant, setOption }
+  return { options, selectedOptions, selectedVariant, setOption, setOptions }
 }
 
 export type VariantSelectorRenderProps = {
@@ -137,6 +155,7 @@ export type VariantSelectorRenderProps = {
   selectedVariant: ProductVariant | null
   selectedOptions: Record<string, string>
   setOption: (name: string, value: string) => void
+  setOptions: (selection: Record<string, string>) => void
 }
 
 export type VariantSelectorProps = UseProductOptionsConfig & {
@@ -166,7 +185,7 @@ export function VariantSelector({ product, children, ...config }: VariantSelecto
     <>
       {state.options.map((option) => (
         <Fragment key={option.name}>
-          {children({ option, selectedVariant: state.selectedVariant, selectedOptions: state.selectedOptions, setOption: state.setOption })}
+          {children({ option, selectedVariant: state.selectedVariant, selectedOptions: state.selectedOptions, setOption: state.setOption, setOptions: state.setOptions })}
         </Fragment>
       ))}
     </>

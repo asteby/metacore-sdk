@@ -15,7 +15,14 @@ import type { OpeningHours } from './geo.js'
 
 export type Money = { amount: string; currency_code: string }
 
-export type Image = { url: string; alt: string | null; width?: number; height?: number }
+export type Image = {
+  url: string
+  alt: string | null
+  width?: number
+  height?: number
+  /** Contract 1.38.0: the variant this gallery image belongs to (`product_images.variant_id`); absent or `null` = shared by the whole product. */
+  variant_id?: string | null
+}
 
 export type SEO = { title: string | null; description: string | null }
 
@@ -34,7 +41,44 @@ export type Connection<T> = { nodes: T[]; page_info: PageInfo; total_count?: num
 // Catalog
 // ---------------------------------------------------------------------------
 
-export type ProductOption = { name: string; values: string[] }
+/** How a product option is drawn. `auto` lets the SDK decide from the value kinds and count. */
+export type OptionPresentation = 'auto' | 'text' | 'swatch' | 'image' | 'emoji' | 'chips' | 'dropdown'
+
+/** What one option value looks like. */
+export type OptionValueKind = 'text' | 'color' | 'image' | 'emoji' | 'icon'
+
+/**
+ * Presentation of one option value (contract 1.38.0), parallel to `ProductOption.values`. Everything but `value`, `label` and
+ * `kind` is optional; a value without details falls back to the shop swatch catalog and then to the store dictionary.
+ */
+export type ProductOptionValueDetail = {
+  /** The raw value, as it appears in `values` and in `selected_options`. */
+  value: string
+  /** Text shown to the buyer (always rendered, the swatch is decorative). */
+  label: string
+  kind: OptionValueKind
+  /** Hex colors for `kind: 'color'` (several = a mix, drawn in equal parts); also tints an emoji. */
+  colors?: string[]
+  emoji?: string
+  /** Thumbnail for `kind: 'image'`: a URL or an `Image`. */
+  image?: Image | string | null
+  /** Icon name for `kind: 'icon'`; the store decides how to draw it (`renderIcon`). */
+  icon?: string
+  position?: number
+}
+
+export type ProductOption = {
+  name: string
+  values: string[]
+  /** Stable key of the option (contract 1.38.0); `name` stays the join key with `selected_options`. */
+  key?: string
+  /** Display label; falls back to `name`. */
+  label?: string
+  presentation?: OptionPresentation
+  position?: number
+  /** Parallel to `values` (matched by `value`); absent on servers older than 1.38.0. */
+  value_details?: ProductOptionValueDetail[]
+}
 
 export type SelectedOption = { name: string; value: string }
 
@@ -87,6 +131,8 @@ export type ProductVariant = {
   /** Absent on servers older than contract 1.1: use `resolveAvailability` to polyfill it. */
   availability?: Availability
   image: Image | null
+  /** Contract 1.38.0: extra images of this variant (the first is the main one when `image` is null). */
+  images?: Image[]
   barcode: string | null
 }
 
