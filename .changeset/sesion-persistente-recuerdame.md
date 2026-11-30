@@ -10,7 +10,7 @@ Sesion persistente ("Recuerdame"), aditivo y opt-in.
 - `SessionsPanel` + `createSessionsApi`: lista de dispositivos con cerrar uno o todos los demas (textos por `labels`, espanol por defecto).
 - `SignOutDialog` acepta `onServerSignOut` para revocar la sesion del servidor al cerrar sesion.
 - `SessionManager.stop()` (idempotente): tras cerrar sesion ningun timer, evento ni refresh en vuelo puede volver a autenticar; `ensureFresh`/`refreshNow` no hacen nada sin token local. `SignOutDialog` acepta `sessionManager` y lo detiene antes de salir.
-- `createCookieRefresher({ timeoutMs })` (12 s por defecto, no cuelga el Web Lock), backoff tras errores transitorios y el bearer legado solo se envia si no trae `sid`.
+- `createCookieRefresher({ timeoutMs })` (8 s por defecto, menor que la gracia del servidor; no cuelga el Web Lock), backoff tras errores transitorios y el bearer legado solo se envia si no trae `sid`.
 - `SessionsPanel` accesible (estado con `role=status`, error con `role=alert`, boton con `aria-label` del dispositivo).
 - El peer `@asteby/metacore-ui` se publica como `>=2.40.0 <3`.
 - El refresher envia `X-Requested-With` (fuerza preflight CORS: proteccion CSRF de la cookie) y un 4xx no reintentable (distinto de 409/429) con el token ya caducado termina la sesion en vez de dejar la app rota.
