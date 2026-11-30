@@ -4,6 +4,7 @@
  * --primary, --primary-foreground, --ring. Cada tienda los define (y los cambia en tema oscuro).
  */
 @import "./swatch.css";
+@import "./variant-selector.css";
 
 .select {
   box-sizing: border-box;

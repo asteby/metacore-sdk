@@ -1088,7 +1088,9 @@ y define los tokens `--background --foreground --border --tint --primary --prima
 | Pieza | Para qué |
 |---|---|
 | `Select` | Selector con teclado completo y tema claro/oscuro; sin JavaScript es un `<select>` nativo. |
-| `Swatch` | Muestra 2D plana de una variante: color, combinación (partes iguales) o emoji. Aro del color primario solo si el color se pierde con el fondo. |
+| `Swatch` | Muestra 2D plana de una variante: color, combinación (partes iguales) emoji, miniatura (`kind="image" src`, lazy, con width/height) o icono (`kind="icon" icon`). Aro del color primario solo si el color se pierde con el fondo. |
+| `VariantSelectorUI` | Selector de variantes con UI sobre `useProductOptions` (sabor, color, talla): chips o desplegable por grupo, muestra de color / emoji / imagen / icono, teclado y a11y, SSR con `renderLink`. Ver la receta de abajo. |
+| `useVariantGallery(product, variant)` | Galería de la variante: sus imágenes primero (`variant.image/images`, `product_images.variant_id`), las de otras variantes fuera, el resto en su orden. |
 | `parseSwatchAttribute` / `resolveSwatchSpec` | El catálogo manda: atributo `"Nombre:#hex\|Nombre:#hex+#hex\|Nombre:🍓"`; si no hay dato, se resuelve por nombre (colores y sabores en español e inglés). |
 | `ThemeToggle`, `THEME_INIT_SCRIPT` | Claro/oscuro con `html[data-theme]` y localStorage, sin parpadeo. |
 | `InstallApp`, `useServiceWorker` | Instalación PWA (Android/Chrome y pista para iOS) y registro del service worker. |
@@ -1096,6 +1098,35 @@ y define los tokens `--background --foreground --border --tint --primary --prima
 | `PendingButton` | Botón (o enlace con `href`) para lo que cuesta: pagar, descargar, procesar. Mientras `pending`: `disabled` + `aria-disabled` + `aria-busy`, `Spinner`, texto de estado, mismo ancho, anuncio `role="status"`, ignora clics; al terminar anuncia el resultado, devuelve el foco y aguanta 600 ms contra el doble clic. Sin estilos de marca (`className`/`classNames`, `data-sf-pending`, `data-sf-locked`). |
 | `useActionLock` / `useSubmitOnce` | El candado: `useActionLock().run(fn)` para acciones propias (`fetch`, descargas; `AbortSignal` que se cancela al desmontar o con `abort()`) y `useSubmitOnce(pending)` para lo que posee el router (`useNavigation`/`useFetcher`). |
 | `pendingMessages(locale, overrides)` | Textos ES/EN («Descargando…», «Generando factura…», «Procesando pago…», «Enviando…»), con override por `messages`. |
+
+### Receta: variantes con presentación (`VariantSelectorUI`, contrato 1.38.0)
+
+```tsx
+import { VariantSelectorUI, useVariantGallery } from '@asteby/storefront-react/ui'
+
+<VariantSelectorUI
+  product={product}
+  searchParams={searchParams}
+  swatches={shop.swatches}                 // catálogo de la tienda (si el producto no trae value_details)
+  renderLink={({ href, props, children }) => <Link to={href} replace preventScrollReset {...props}>{children}</Link>}
+  hrefFor={(v) => `?variante=${v.id}`}     // opcional; por defecto ?Color=Rojo&Talla=M
+/>
+```
+
+- Por grupo decide `option.presentation` (`auto|text|swatch|image|emoji|chips|dropdown`). En `auto`: valores con muestra
+  (`value_details[].kind` color/emoji/image/icon, o todos resolubles por catálogo y diccionario) → chips con muestra; textos
+  → chips; más de 12 valores o una etiqueta de más de 24 caracteres → desplegable (`Select`). Prioridad por valor:
+  `value_details` → atributo del producto → `shop.swatches` → `resolver` de la tienda → colores básicos. Sin nada de
+  esto el camino es el de antes.
+- A11y: chips = `radiogroup` etiquetado + `radio` con `aria-checked`, un solo tab stop, flechas/Home/End (y Espacio), 44 px;
+  el valor siempre es texto (la muestra es `aria-hidden`; `swatchLabels="hidden"` lo deja solo para lectores). Agotado:
+  `aria-disabled` + «agotado» para lectores y tachado; preventa/bajo pedido llevan su etiqueta. Los textos salen del
+  catálogo de disponibilidad (`availabilityMessages`) y de `messages` (es/en).
+- Matriz dispersa: si la combinación no existe, elegir un valor salta a la variante más cercana (`pickVariantFor`).
+- Sin JS: con `renderLink` cada valor es un enlace real. El desplegable (grupos largos) necesita JS para cambiar de variante.
+- `useVariantGallery(product, selectedVariant)` es puro (servidor y cliente coinciden). Sin imagen propia de la variante deja
+  el orden del producto (el LCP no cambia); `{ stableLcp: true }` mantiene la primera imagen en la posición 0.
+- `useProductOptions` y el render-prop `VariantSelector` siguen igual (solo ganan `setOptions` y los metadatos del contrato).
 
 ### Receta: acciones con loader (anti doble envío)
 

@@ -29,3 +29,15 @@ export { PendingButton, type PendingButtonProps, type PendingLinkButtonProps } f
 export { useActionLock, useSubmitOnce, type ActionLock, type ActionResult, type UseActionLockOptions } from './use-action-lock'
 export { pendingMessages, type PendingKind, type PendingMessages, type PendingMessageKey } from './pending-messages'
 export { AnnouncementBar, type AnnouncementBarClassNames, type AnnouncementBarProps } from './announcement-bar'
+export {
+  VariantSelectorUI,
+  pickVariantFor,
+  planOptionPresentation,
+  type OptionPresentationPlan,
+  type VariantLinkProps,
+  type VariantPresentationConfig,
+  type VariantSelectorUIProps,
+  type VariantValueView,
+} from './variant-selector'
+export { variantSelectorMessages, type VariantSelectorMessageKey, type VariantSelectorMessages } from './variant-selector-messages'
+export { useVariantGallery, variantGallery, type VariantGalleryOptions } from './variant-gallery'
