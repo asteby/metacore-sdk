@@ -163,3 +163,21 @@ The default avatar picks, in order: `image` -> explicit icon (a non-empty
 initials -> icon by `type`. An explicit icon wins over initials so system
 notifications whose API row carries the recipient under `user` keep their
 icon and colour instead of showing "UN". Exposed as `resolveAvatarChoice`.
+
+## Subpath imports (smaller bundles)
+
+The package index re-exports everything (dropdown, SSE, toast, preferences).
+When the bundler cannot tree-shake it (for example inside a Module Federation
+shared chunk), import only what you need from a subpath:
+
+```ts
+import {
+  NotificationPreferencesPanel,
+  useNotificationPreferences,
+  createNotificationPreferencesClient,
+} from '@asteby/metacore-notifications/preferences'
+import { decide, tick, untick } from '@asteby/metacore-notifications/selection'
+```
+
+Available subpaths: `/dropdown`, `/hooks`, `/toast`, `/sse`, `/visual`,
+`/preferences`, `/selection`. The root import keeps working unchanged.

@@ -36,6 +36,14 @@
       "types": "./dist/sse.d.ts",
       "import": "./dist/sse.js"
     },
+    "./preferences": {
+      "types": "./dist/preferences.d.ts",
+      "import": "./dist/preferences.js"
+    },
+    "./selection": {
+      "types": "./dist/selection.d.ts",
+      "import": "./dist/selection.js"
+    },
     "./visual": {
       "types": "./dist/visual.d.ts",
       "import": "./dist/visual.js"
