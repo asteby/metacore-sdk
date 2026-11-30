@@ -45,7 +45,7 @@ export function MobileRecordCardBody({
         <>
             {(title.length > 0 || status.length > 0) && (
                 <div className='flex items-start justify-between gap-3' data-card-zone='head'>
-                    <div className='min-w-0 break-words text-base font-semibold'>
+                    <div role='heading' aria-level={3} className='min-w-0 break-words text-base font-semibold'>
                         {title.map((c) => (
                             <div key={c.id}>{render(c)}</div>
                         ))}
@@ -74,17 +74,17 @@ export function MobileRecordCardBody({
                 </div>
             ))}
             {metrics.length > 0 && (
-                <div
-                    className='grid grid-cols-2 gap-x-3 gap-y-1 border-t pt-2 text-sm sm:grid-cols-3'
+                <dl
+                    className='m-0 grid grid-cols-2 gap-x-3 gap-y-1 border-t pt-2 text-sm sm:grid-cols-3'
                     data-card-zone='metrics'
                 >
                     {metrics.map((cell) => (
                         <div key={cell.id} className='min-w-0'>
-                            <div className='text-xs text-muted-foreground'>{cellLabel(cell)}</div>
-                            <div className='break-words font-semibold tabular-nums'>{render(cell)}</div>
+                            <dt className='text-xs text-muted-foreground'>{cellLabel(cell)}</dt>
+                            <dd className='m-0 break-words font-semibold tabular-nums'>{render(cell)}</dd>
                         </div>
                     ))}
-                </div>
+                </dl>
             )}
             {actionsCell && (
                 <div

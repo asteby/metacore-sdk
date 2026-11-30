@@ -191,8 +191,8 @@ export function formatAddressLine(value: unknown): string {
     if (text) return text
     const place = [pick('zip', 'postal_code'), pick('city')].filter(Boolean).join(' ')
     return [
-        pick('address1', 'address', 'street'),
-        pick('address2'),
+        pick('address1', 'line1', 'address', 'street'),
+        pick('address2', 'line2'),
         pick('neighborhood'),
         place,
         pick('province', 'state'),

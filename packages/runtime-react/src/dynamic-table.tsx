@@ -1571,13 +1571,22 @@ export function DynamicTable({
         const baseColumns = getDynamicColumns(rowMetadata, handleInternalAction, t, numberLocale, columnFilterConfigs, timeZone, currency, rowActionPredicate)
         const filteredBase = baseColumns.filter((col: ColumnDef<any>) => !effectiveHiddenColumns.includes(col.id as string))
         const actionsCol = filteredBase.find((c: ColumnDef<any>) => c.id === 'actions')
-        const otherCols = filteredBase.filter((c: ColumnDef<any>) => c.id !== 'actions')
+        // The selection checkbox stays first; it never takes part in the reorder.
+        const selectCol = filteredBase.find((c: ColumnDef<any>) => c.id === 'select')
+        const otherCols = filteredBase.filter((c: ColumnDef<any>) => c.id !== 'actions' && c.id !== 'select')
         // Columns that declare a card role (title/subtitle first, status and
         // figures last) lead the list in that order; without roles nothing moves.
         const roleByKey = new Map<string, ReturnType<typeof columnCardRole>>()
         for (const c of (viewMetadata.columns ?? []) as ColumnDefinition[]) roleByKey.set(c.key, columnCardRole(c))
-        const ordered = orderColumnsByCardRole(otherCols, (c: ColumnDef<any>) => roleByKey.get(c.id as string))
-        return [...ordered, ...extraColumns, ...(actionsCol ? [actionsCol] : [])]
+        // A host with its own getDynamicColumns need not copy the role into the
+        // column meta: it is applied here from the model metadata.
+        const withRole = otherCols.map((c: ColumnDef<any>) => {
+            const role = roleByKey.get(c.id as string)
+            const meta = c.meta as { cardRole?: string } | undefined
+            return role && !meta?.cardRole ? ({ ...c, meta: { ...meta, cardRole: role } } as ColumnDef<any>) : c
+        })
+        const ordered = orderColumnsByCardRole(withRole, (c: ColumnDef<any>) => roleByKey.get(c.id as string))
+        return [...(selectCol ? [selectCol] : []), ...ordered, ...extraColumns, ...(actionsCol ? [actionsCol] : [])]
     }, [viewMetadata, handleInternalAction, effectiveHiddenColumns, allowedActionKeys, extraColumns, t, numberLocale, columnFilterConfigs, getDynamicColumns, timeZone, currency, rowActionPredicate])
 
     const filters = useMemo(() => [], [])

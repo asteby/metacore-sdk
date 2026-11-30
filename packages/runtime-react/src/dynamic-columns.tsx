@@ -1417,7 +1417,13 @@ export function makeDefaultGetDynamicColumns(
                             if (!line) return <EmptyCell />
                             // Two lines at most: the full address stays in the tooltip.
                             return (
-                                <div className="line-clamp-2 max-w-[320px] whitespace-normal break-words" title={line}>
+                                // Focusable so the full address is reachable by keyboard (the
+                                // clamp lifts on focus), not only through the hover title.
+                                <div
+                                    className="line-clamp-2 max-w-[320px] whitespace-normal break-words rounded-sm focus:line-clamp-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                                    title={line}
+                                    tabIndex={0}
+                                >
                                     {line}
                                 </div>
                             )

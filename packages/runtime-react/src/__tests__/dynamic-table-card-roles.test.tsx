@@ -16,6 +16,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => I18N }))
 import { DynamicTable } from '../dynamic-table'
 import { ApiProvider, type ApiClient } from '../api-context'
 import { useMetadataCache } from '../metadata-cache'
+import { makeDefaultGetDynamicColumns } from '../dynamic-columns'
 import { orderColumnsByCardRole, columnCardRole } from '../card-roles'
 import { formatAddressLine } from '../dynamic-columns-helpers'
 import type { TableMetadata } from '../types'
@@ -100,6 +101,9 @@ describe('card roles helpers', () => {
         )
         expect(formatAddressLine({ text: ' Av. Reforma 10 ' })).toBe('Av. Reforma 10')
         expect(formatAddressLine('Calle X')).toBe('Calle X')
+        expect(formatAddressLine({ line1: 'Calle 2', line2: 'Int 4', postal_code: '02000', city: 'Puebla' })).toBe(
+            'Calle 2, Int 4, 02000 Puebla',
+        )
         expect(formatAddressLine(null)).toBe('')
         expect(formatAddressLine([1])).toBe('')
     })
@@ -119,7 +123,10 @@ describe('DynamicTable with card roles', () => {
             </ApiProvider>,
         )
         await waitFor(() => expect(screen.getAllByText('Ana Perez').length).toBeGreaterThan(0))
-        const heads = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())
+        const headers = screen.getAllByRole('columnheader')
+        // The selection checkbox keeps the first place (it is not reordered).
+        expect(headers[0].querySelector('[role="checkbox"], input[type="checkbox"]')).toBeTruthy()
+        const heads = headers.map((h) => h.textContent?.trim())
         const order = ['Cliente', 'Direccion', 'Folio', 'Estado', 'Total']
         const idx = order.map((l) => heads.findIndex((h) => h?.includes(l)))
         expect(idx.every((i) => i >= 0)).toBe(true)
@@ -132,8 +139,30 @@ describe('DynamicTable with card roles', () => {
         expect(within(card as HTMLElement).getByText('Ana Perez')).toBeTruthy()
         expect(card.querySelector('[data-card-zone="subtitle"]')?.textContent).toContain('Calle 1 #2')
         expect(card.querySelector('[data-card-zone="metrics"]')?.textContent).toContain('Total')
+        expect(card.querySelector('dl[data-card-zone="metrics"] dt')?.textContent).toBe('Total')
+        expect(card.querySelector('[role="heading"]')?.textContent).toContain('Ana Perez')
         // `hidden` role: left out of the card.
         expect(card.textContent).not.toContain('secreto-interno')
+    })
+
+    it('a host with its own getDynamicColumns still gets the roles', async () => {
+        useMetadataCache.getState().setMetadata('order', meta(true))
+        const base = makeDefaultGetDynamicColumns({ getImageUrl: (p: any) => p, apiBaseUrl: '' })
+        // Simulates a host factory that knows nothing about card roles.
+        const hostColumns = ((...args: any[]) =>
+            (base as any)(...args).map((c: any) => {
+                const { cardRole: _drop, ...meta } = c.meta ?? {}
+                return { ...c, meta }
+            })) as any
+        render(
+            <ApiProvider client={fakeApi(true)}>
+                <DynamicTable model="order" enableUrlSync={false} getDynamicColumns={hostColumns} />
+            </ApiProvider>,
+        )
+        await waitFor(() => expect(screen.getAllByText('Ana Perez').length).toBeGreaterThan(0))
+        expect(document.querySelector('[data-card-zone="head"]')).toBeTruthy()
+        const heads = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())
+        expect(heads.findIndex((h) => h?.includes('Cliente'))).toBeLessThan(heads.findIndex((h) => h?.includes('Folio')))
     })
 
     it('without roles the mobile card keeps label/value rows', async () => {
