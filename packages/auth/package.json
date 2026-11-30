@@ -75,7 +75,7 @@
   "peerDependencies": {
     "react": ">=18",
     "react-dom": ">=18",
-    "@asteby/metacore-ui": "workspace:^",
+    "@asteby/metacore-ui": ">=2.40.0 <3",
     "@tanstack/react-router": ">=1.100",
     "framer-motion": ">=10",
     "zustand": ">=5"

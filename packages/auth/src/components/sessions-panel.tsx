@@ -53,6 +53,7 @@ export interface SessionsPanelLabels {
   confirm: string
   error: string
   unknownDevice: string
+  loading: string
 }
 
 /** Spanish defaults; hosts pass their own translated labels. */
@@ -73,6 +74,7 @@ export const DEFAULT_SESSIONS_LABELS: SessionsPanelLabels = {
   confirm: 'Cerrar',
   error: 'No se pudo completar la acción. Inténtalo de nuevo.',
   unknownDevice: 'Dispositivo desconocido',
+  loading: 'Cargando sesiones',
 }
 
 export interface SessionsPanelProps {
@@ -137,15 +139,24 @@ export function SessionsPanel({ api, labels, locale, onCurrentRevoked }: Session
         <CardDescription>{l.description}</CardDescription>
       </CardHeader>
       <CardContent className='space-y-3'>
-        {rows === null && <Loader2 className='size-4 animate-spin text-muted-foreground' />}
+        {rows === null && (
+          <div role='status' className='flex items-center gap-2 text-sm text-muted-foreground'>
+            <Loader2 className='size-4 animate-spin' aria-hidden='true' />
+            <span>{l.loading}</span>
+          </div>
+        )}
         {rows?.length === 0 && !error && <p className='text-sm text-muted-foreground'>{l.empty}</p>}
-        {error && <p className='text-sm text-destructive'>{l.error}</p>}
+        {error && (
+          <p role='alert' className='text-sm text-destructive'>
+            {l.error}
+          </p>
+        )}
         {rows?.map((s) => {
           const Icon = isMobile(s.user_agent) ? Smartphone : Monitor
           return (
             <div key={s.id} className='flex items-start justify-between gap-3 rounded-md border p-3'>
               <div className='flex gap-3 min-w-0'>
-                <Icon className='size-5 mt-0.5 shrink-0 text-muted-foreground' />
+                <Icon className='size-5 mt-0.5 shrink-0 text-muted-foreground' aria-hidden='true' />
                 <div className='min-w-0 space-y-1'>
                   <div className='flex flex-wrap items-center gap-2'>
                     <span className='text-sm font-medium truncate'>{s.label || l.unknownDevice}</span>
@@ -158,7 +169,12 @@ export function SessionsPanel({ api, labels, locale, onCurrentRevoked }: Session
                   </p>
                 </div>
               </div>
-              <Button variant='outline' size='sm' onClick={() => setTarget(s)}>
+              <Button
+                variant='outline'
+                size='sm'
+                aria-label={`${l.revoke}: ${s.label || l.unknownDevice}${s.current ? ` (${l.current})` : ''}`}
+                onClick={() => setTarget(s)}
+              >
                 {l.revoke}
               </Button>
             </div>

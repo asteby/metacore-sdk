@@ -156,3 +156,80 @@ describe('createApiClient — refresh on 401', () => {
     expect(refreshToken).not.toHaveBeenCalled()
   })
 })
+
+describe('session manager: stop, backoff and timeout', () => {
+  it('stop() makes refresh and ensureFresh inert (no re-auth after sign-out)', async () => {
+    const refresh = vi.fn(async (): Promise<RefreshResult> => ({ kind: 'ok', token: jwt(inMinutes(15)) }))
+    const h = harness(refresh, jwt(inMinutes(-1)))
+    h.mgr.stop()
+    h.mgr.stop() // idempotent
+    expect(await h.mgr.refreshNow()).toBeNull()
+    expect(await h.mgr.ensureFresh()).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('does not refresh without a local token (a cookie alone never signs in)', async () => {
+    const refresh = vi.fn(async (): Promise<RefreshResult> => ({ kind: 'ok', token: jwt(inMinutes(15)) }))
+    const h = harness(refresh, '')
+    expect(await h.mgr.refreshNow()).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('an answer that lands after stop() is dropped', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const fresh = jwt(inMinutes(15))
+    const h = harness(async () => {
+      await gate
+      return { kind: 'ok', token: fresh }
+    }, jwt(inMinutes(-1)))
+    const p = h.mgr.refreshNow()
+    h.mgr.stop()
+    release()
+    expect(await p).toBeNull()
+    expect(h.token()).not.toBe(fresh)
+  })
+
+  it('start() after stop() re-enables the manager', async () => {
+    const fresh = jwt(inMinutes(15))
+    const h = harness(async () => ({ kind: 'ok', token: fresh }), jwt(inMinutes(-1)))
+    h.mgr.stop()
+    h.mgr.start()
+    expect(await h.mgr.refreshNow()).toBe(fresh)
+    h.mgr.stop()
+  })
+
+  it('a transient failure re-arms a backoff timer', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const fresh = jwt(inMinutes(15))
+      const h = harness(async () => (++calls === 1 ? { kind: 'error' } : { kind: 'ok', token: fresh }), jwt(inMinutes(-1)))
+      expect(await h.mgr.refreshNow()).toBeNull()
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(calls).toBe(2)
+      expect(h.token()).toBe(fresh)
+      h.mgr.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the cookie refresher times out instead of hanging and never sends a bearer that has a sid', async () => {
+    const seen: Array<{ timeout?: number; auth?: string }> = []
+    const client = {
+      post: async (_u: string, _b: unknown, cfg: { timeout?: number; headers?: Record<string, string> }) => {
+        seen.push({ timeout: cfg.timeout, auth: cfg.headers?.Authorization })
+        return { status: 200, data: { data: { token: 't' } } }
+      },
+    }
+    const withSid = `x.${Buffer.from(JSON.stringify({ sid: 'abc' })).toString('base64url')}.y`
+    const legacy = `x.${Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url')}.y`
+    const { createCookieRefresher } = await import('../session')
+    await createCookieRefresher({ baseURL: '/api', client: client as never, getLegacyBearer: () => withSid, timeoutMs: 5000 })()
+    await createCookieRefresher({ baseURL: '/api', client: client as never, getLegacyBearer: () => legacy })()
+    expect(seen[0]).toEqual({ timeout: 5000, auth: undefined })
+    expect(seen[1].timeout).toBe(12_000)
+    expect(seen[1].auth).toBe(`Bearer ${legacy}`)
+  })
+})

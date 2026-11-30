@@ -21,6 +21,11 @@ export interface SignOutDialogProps {
    * survive "Cerrar sesión". Failures never block the local sign-out.
    */
   onServerSignOut?: () => Promise<unknown> | void
+  /**
+   * The session manager (`createSessionManager`). It is stopped BEFORE signing
+   * out so no pending refresh can sign the user back in.
+   */
+  sessionManager?: { stop: () => void }
 }
 
 export function SignOutDialog({
@@ -31,12 +36,14 @@ export function SignOutDialog({
   desc = '¿Estás seguro de que deseas cerrar sesión? Tendrás que iniciar sesión nuevamente para acceder a tu cuenta.',
   confirmText = 'Cerrar sesión',
   onServerSignOut,
+  sessionManager,
 }: SignOutDialogProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const { auth } = useAuthStore()
 
   const handleSignOut = async () => {
+    sessionManager?.stop()
     try {
       await onServerSignOut?.()
     } catch {

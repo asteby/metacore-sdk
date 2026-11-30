@@ -52,8 +52,27 @@ export interface SessionManager {
   refreshNow: () => Promise<string | null>
   /** Refresh only if the token is missing or expires within the leeway. */
   ensureFresh: () => Promise<string | null>
-  /** Arm the timer and the visibility/online/channel listeners. Returns a disposer. */
+  /** Arm the timer and the visibility/online/channel listeners. Returns a disposer (same as `stop`). */
   start: () => () => void
+  /**
+   * Disarm everything and refuse to refresh until `start()` is called again.
+   * Idempotent. Call it BEFORE signing out so a pending timer, a wake-up event
+   * or an in-flight refresh can never re-authenticate a signed-out user.
+   */
+  stop: () => void
+}
+
+/** True when a JWT carries a persistent-session id (`sid`). */
+export function tokenHasSession(token: string | null | undefined): boolean {
+  const part = token?.split('.')[1]
+  if (!part) return false
+  try {
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/')
+    const claims = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, '='))) as { sid?: unknown }
+    return typeof claims.sid === 'string' && claims.sid !== ''
+  } catch {
+    return false
+  }
 }
 
 /** Decode the `exp` claim (ms epoch) of a JWT without verifying it. */
@@ -82,6 +101,8 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
   const maxRetries = opts.maxRetries ?? 3
   const now = opts.now ?? (() => Date.now())
 
+  let stopped = false
+  let failures = 0
   let inflight: Promise<string | null> | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let channel: BroadcastChannel | null = null
@@ -105,14 +126,18 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
       const current = opts.getToken()
       if (current && current !== startedWith && isFresh(current)) return current
 
+      if (stopped) return null
       let res: RefreshResult
       try {
         res = await opts.refresh()
       } catch {
         res = { kind: 'error' }
       }
+      // Signed out while the request was in flight: drop the answer.
+      if (stopped) return null
       switch (res.kind) {
         case 'ok':
+          failures = 0
           opts.setToken(res.token)
           post({ type: 'token', token: res.token })
           schedule(res.token)
@@ -127,13 +152,20 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
           await sleep(250 + Math.random() * 500 * (attempt + 1))
           continue
         default:
-          return null // transient: keep the session, try again later
+          // Transient: keep the session and retry later with backoff (30 s,
+          // 60 s ... capped at 5 min) instead of waiting for the next wake-up.
+          failures++
+          scheduleRetry()
+          return null
       }
     }
     return null
   }
 
   function refreshNow(): Promise<string | null> {
+    // No local session (signed out, or never signed in): nothing to refresh.
+    // A refresh cookie alone must never sign anyone back in.
+    if (stopped || !opts.getToken()) return Promise.resolve(null)
     if (inflight) return inflight
     const startedWith = opts.getToken()
     const run = async () => {
@@ -151,8 +183,16 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
 
   function ensureFresh(): Promise<string | null> {
     const token = opts.getToken()
-    if (isFresh(token)) return Promise.resolve(token ?? null)
+    if (stopped || !token) return Promise.resolve(null)
+    if (isFresh(token)) return Promise.resolve(token)
     return refreshNow()
+  }
+
+  function scheduleRetry() {
+    if (stopped) return
+    if (timer) clearTimeout(timer)
+    const delay = Math.min(30_000 * 2 ** Math.max(0, failures - 1), 300_000)
+    timer = setTimeout(() => void refreshNow(), delay)
   }
 
   function schedule(token: string | null | undefined) {
@@ -165,7 +205,22 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
     timer = setTimeout(() => void refreshNow(), delay)
   }
 
+  let offWake: (() => void) | null = null
+
+  function stop() {
+    stopped = true
+    if (timer) clearTimeout(timer)
+    timer = null
+    offWake?.()
+    offWake = null
+    channel?.close()
+    channel = null
+  }
+
   function start(): () => void {
+    stop() // idempotent restart: never stack listeners
+    stopped = false
+    failures = 0
     schedule(opts.getToken())
     const onWake = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
@@ -186,18 +241,15 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
       }
     }
     // First paint after a long absence (installed PWA, restored tab): refresh now if stale.
-    onWake()
-    return () => {
-      if (timer) clearTimeout(timer)
-      timer = null
+    offWake = () => {
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake)
       if (typeof window !== 'undefined') window.removeEventListener('online', onWake)
-      channel?.close()
-      channel = null
     }
+    onWake()
+    return stop
   }
 
-  return { refreshNow, ensureFresh, start }
+  return { refreshNow, ensureFresh, start, stop }
 }
 
 export interface CookieRefresherOptions {
@@ -214,6 +266,11 @@ export interface CookieRefresherOptions {
   pickToken?: (body: unknown) => string | undefined
   /** A bare axios instance (no interceptors), to avoid refresh loops. */
   client?: AxiosInstance
+  /**
+   * Hard timeout of the refresh request in ms (default 12 000). The refresh runs
+   * inside a cross-tab Web Lock: a hung request must not hold every tab hostage.
+   */
+  timeoutMs?: number
 }
 
 const defaultPick = (body: unknown): string | undefined => {
@@ -233,9 +290,16 @@ export function createCookieRefresher(o: CookieRefresherOptions): () => Promise<
   return async () => {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      // The legacy bearer is only for the one-time upgrade of a pre-sessions token:
+      // a token that already carries a session must refresh through its cookie.
       const legacy = o.getLegacyBearer?.()
-      if (legacy) headers.Authorization = `Bearer ${legacy}`
-      const res = await http.post(url, {}, { withCredentials: true, headers, validateStatus: () => true })
+      if (legacy && !tokenHasSession(legacy)) headers.Authorization = `Bearer ${legacy}`
+      const res = await http.post(url, {}, {
+        withCredentials: true,
+        headers,
+        validateStatus: () => true,
+        timeout: o.timeoutMs ?? 12_000,
+      })
       if (res.status === 200) {
         const token = pick(res.data)
         return token ? { kind: 'ok', token } : { kind: 'error' }
