@@ -72,6 +72,7 @@ export {
     applyOptimisticMove,
     applyStageOverrides,
     laneDeltasFromOverrides,
+    applyLaneCurrencyOnMove,
     selectCardColumns,
     isCardOverdue,
     refLaneSource,
@@ -500,6 +501,7 @@ export {
     peekCacheScope,
     syncCacheScope,
     onCacheScopeChange,
+    setCacheScopeBranchProvider,
     setCacheScopeLanguageProvider,
     setCacheScopeProvider,
     type CacheScopeParts,
@@ -550,9 +552,27 @@ export type {
     RowActionPredicate,
     DynamicIconComponent,
 } from './dynamic-columns-shim'
+// Money primitives: an amount in the currency of its row, per-currency totals,
+// never a conversion. `formatMoney` is exported as `formatMoneyIn` because
+// `business/format` already owns that name (scope-currency formatter).
+export {
+    formatMoney as formatMoneyIn,
+    rowCurrency,
+    columnCurrencyField,
+    currencyTotalLines,
+    currencyCode,
+    currencyKey,
+    toMoneyNumber,
+    addToCurrencyGroup,
+    type CurrencyTotal,
+    type FormatMoneyOptions,
+} from './money'
 export {
     defaultGetDynamicColumns,
     makeDefaultGetDynamicColumns,
+    formatAggregateByCurrency,
+    formatAggregateLines,
+    formatAggregateTotal,
     relationKeyFor,
     resolveAvatarSrc,
     resolveImageSrc,

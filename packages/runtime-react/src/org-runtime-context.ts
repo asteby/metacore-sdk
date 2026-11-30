@@ -28,6 +28,16 @@ export const CurrencyContext = createContext<string | undefined>(undefined)
 export const useCurrency = () => useContext(CurrencyContext)
 
 /**
+ * Currency of the PARENT record whose related rows are being listed (an order's
+ * lines are priced in the order's currency, not the organization's). Provided
+ * by `<DynamicRelations>`; `undefined` outside a parent → the scope currency.
+ */
+export const RowCurrencyContext = createContext<string | undefined>(undefined)
+
+/** Reads the nearest parent-record currency (undefined outside a parent). */
+export const useRowCurrency = () => useContext(RowCurrencyContext)
+
+/**
  * Org default tax rate as a fraction (e.g. `0.16`), from the org's fiscal
  * config. Document line editors use it when the picked product carries no rate
  * of its own. `undefined` outside a provider → lines start at 0.

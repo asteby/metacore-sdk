@@ -61,6 +61,8 @@ import { isSearchableSelect } from '../searchable-select'
 import { DynamicMultiSelectField } from '../dynamic-multi-select-field'
 import { UploadField, validateUploadFile } from '../upload-field'
 import { DynamicRelations } from '../dynamic-relations'
+import { getNestedValue, styleCfg } from '../dynamic-columns-helpers'
+import { formatMoney, rowCurrency } from '../money'
 import { AuditInfo, readAuditMeta } from '../audit-info'
 import type { AuditMeta } from '../types'
 import { useOptionsResolver, type ResolvedOption } from '../use-options-resolver'
@@ -289,6 +291,8 @@ export function pickDeclaredFieldValues(
 // optional on legacy backends). Keep field types loose so a host-supplied
 // `ModelSchema` (see ./types.ts) is structurally assignable here.
 interface ModalMetadata {
+    /** Column holding each record's ISO currency (served by the kernel); lets the relation panels inherit the parent's currency. */
+    currency_field?: string
     title?: string
     /**
      * i18n key for the model name (e.g. "accounting.model.account"). The backend
@@ -1800,6 +1804,7 @@ function DynamicRecordDialogImpl({
                                 <div className="mt-6">
                                     <DynamicRelations
                                         record={record}
+                                        currencyField={modalMeta.currency_field}
                                         relations={panelRelations}
                                         lineSubtable
                                         embedOnly
@@ -2402,18 +2407,15 @@ export function ViewValue({
     // stamp or a numeric value whose key matches the money heuristic (fallback
     // mirroring the table cell + backend `inferDisplayCellStyle`).
     if (isMoneyField(field, value)) {
-        const num = typeof value === 'number' ? value : Number(value)
-        if (!isNaN(num)) {
-            const resolvedCurrency = field.styleConfig?.currency || currency || 'USD'
-            const localeTag = numberLocale || 'es'
-            const formatted = new Intl.NumberFormat(localeTag, {
-                style: 'currency',
-                currency: resolvedCurrency,
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-            }).format(num)
-            return <p className="text-sm py-1 tabular-nums">{formatted}</p>
-        }
+        // Currency of THIS record (`currency_field`, stamped by the kernel), else the
+        // field's fixed currency, else the scope currency; honours `minor_units`/`decimals`
+        // and never throws on an invalid code.
+        const formatted = formatMoney(value, rowCurrency(field, record, currency), {
+            decimals: styleCfg(field, 'decimals') ?? 2,
+            minorUnits: styleCfg(field, 'minor_units', 'minorUnits') === true,
+            locale: numberLocale || 'es',
+        })
+        if (formatted) return <p className="text-sm py-1 tabular-nums">{formatted}</p>
     }
 
     // Date/datetime/timestamp → tz-aware format. `date` pins to UTC (calendar

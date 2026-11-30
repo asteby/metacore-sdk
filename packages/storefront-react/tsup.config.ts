@@ -33,6 +33,11 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   target: 'es2022',
-  external: ['react', 'react/jsx-runtime', '@asteby/storefront', '@asteby/storefront/geo', '@asteby/storefront/mockup', /^@asteby\/metacore-ui(\/|$)/],
+  // The ONLY piece of metacore-ui that ships is its unstyled native-select-base (~1.4 KB), bundled so `./ui` has no
+  // runtime dependency on @asteby/metacore-ui (a required peer would drag its own peers: tailwind >= 4, react-i18next...).
+  // The code still comes from metacore-ui (single source); its lucide icon is bundled with it (tree-shaken to one icon).
+  // Any other metacore-ui import stays external and is rejected by src/metacore-ui-budget.test.ts.
+  noExternal: ['@asteby/metacore-ui/primitives/native-select-base', 'lucide-react'],
+  external: ['react','react/jsx-runtime', '@asteby/storefront', '@asteby/storefront/geo', '@asteby/storefront/mockup', /^@asteby\/metacore-ui(\/|$)/],
   treeshake: true,
 })

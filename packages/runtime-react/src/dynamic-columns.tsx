@@ -42,7 +42,8 @@ import { Progress } from './dialogs/_primitives'
 import { RelativeDateCell, brandAvatarColors } from './relative-date'
 import { useSystemActor } from './org-runtime-context'
 import { AuthorshipCell, hasSpecialAuthorship } from './provenance'
-import { humanizeToken, resolveColumnOptions, translateMetadataLabel } from './dynamic-columns-helpers'
+import { getNestedValue, humanizeToken, resolveColumnOptions, styleCfg, translateMetadataLabel } from './dynamic-columns-helpers'
+import { columnMoneyOptions, currencyTotalLines, formatMoney, rowCurrency } from './money'
 import { objectLabel } from './dynamic-relation-helpers'
 import {
     OptionBadge,
@@ -94,26 +95,6 @@ export interface DynamicColumnsHelpers {
 
 const defaultGetImageUrl = (path: string) => path
 
-const getNestedValue = (obj: any, path: string) =>
-    path.split('.').reduce((acc, part) => acc && acc[part], obj)
-
-/**
- * Reads a styleConfig key tolerating both snake_case (emitted by the kernel)
- * and camelCase (sometimes produced by compiled models). Returns the first
- * defined match, e.g. `cfg('label_field', 'labelField')`.
- */
-const styleCfg = (
-    col: ColumnDefinition,
-    ...keys: string[]
-): any => {
-    const cfg = col.styleConfig
-    if (!cfg) return undefined
-    for (const k of keys) {
-        if (cfg[k] !== undefined && cfg[k] !== null) return cfg[k]
-    }
-    return undefined
-}
-
 const EmptyCell = () => <span className="text-muted-foreground">-</span>
 
 /**
@@ -143,31 +124,26 @@ export const aggregateOf = (col: ColumnDefinition): string | undefined => {
 
 /**
  * Formats a footer aggregate total with the SAME rules the body cells use:
- * currency columns render as the org currency (resolveCurrency), number
- * columns honour `styleConfig.decimals`, everything else falls back to a
+ * currency columns render through the shared `formatMoney` primitive (so
+ * `minor_units` is honoured and an invalid code never throws), number columns
+ * honour `styleConfig.decimals`, everything else falls back to a
  * locale-formatted number. Non-numeric/empty totals render as a dash so an
- * empty filtered set reads cleanly.
+ * empty filtered set reads cleanly. `code` is the currency of THIS figure
+ * (a per-currency total line); without it the column/scope currency applies.
  */
 export const formatAggregateTotal = (
     col: ColumnDefinition,
     value: unknown,
     currency?: string,
     locale?: string,
+    code?: string,
 ): string => {
     const num = typeof value === 'number' ? value : Number(value)
     if (value === null || value === undefined || isNaN(num)) return '—'
     const renderAs = col.cellStyle ?? col.type
     if (renderAs === 'currency') {
-        const decimals = styleCfg(col, 'decimals') ?? 2
-        return formatNumber(
-            num,
-            {
-                style: 'currency',
-                currency: resolveCurrency(col, currency),
-                minimumFractionDigits: decimals,
-                maximumFractionDigits: decimals,
-            },
-            locale,
+        return (
+            formatMoney(num, code || resolveCurrency(col, currency), columnMoneyOptions(col, locale)) || '—'
         )
     }
     const decimals = styleCfg(col, 'decimals')
@@ -179,6 +155,35 @@ export const formatAggregateTotal = (
         locale,
     )
 }
+
+/**
+ * The footer/lane lines of a column whose rows carry their own currency: one
+ * formatted figure per currency (`meta.by_currency[col]`), the scope currency
+ * first, the '' group joined to it. Returns null when the column has no
+ * per-currency breakdown (old server, single-currency column) so the caller
+ * keeps the plain total. Never converts: each line is in its own currency.
+ */
+export const formatAggregateLines = (
+    col: ColumnDefinition,
+    groups: Record<string, unknown> | null | undefined,
+    currency?: string,
+    locale?: string,
+): Array<{ code: string; text: string }> | null => {
+    const lines = currencyTotalLines(groups, resolveCurrency(col, currency))
+    if (lines.length === 0) return null
+    return lines.map((l) => ({
+        code: l.code,
+        text: formatAggregateTotal(col, l.value, currency, locale, l.code),
+    }))
+}
+
+/** Same lines as plain strings (lane header, text-only callers). */
+export const formatAggregateByCurrency = (
+    col: ColumnDefinition,
+    groups: Record<string, unknown> | null | undefined,
+    currency?: string,
+    locale?: string,
+): string[] | null => formatAggregateLines(col, groups, currency, locale)?.map((l) => l.text) ?? null
 
 /** Copyable monospaced text cell (code/IDs/hashes). */
 const CodeCell: React.FC<{ text: string; maxLength?: number }> = ({ text, maxLength }) => {
@@ -1458,51 +1463,15 @@ export function makeDefaultGetDynamicColumns(
                                         <EmptyCell />
                                     </div>
                                 )
-                            const decimals = styleCfg(col, 'decimals') ?? 2
-                            // `display_config.minor_units: true` — the column stores the amount in minor units
-                            // (cents: `est_cents`, `price_cents`), so it is divided by 10^decimals before formatting.
-                            const num =
-                                styleCfg(col, 'minor_units', 'minorUnits') === true
-                                    ? rawNum / Math.pow(10, Number(decimals))
-                                    : rawNum
-                            // Per-row currency: `display_config.currency_field`
-                            // names a sibling column carrying the ISO code of
-                            // THIS row's amount (multi-currency tables: a Bs
-                            // tender must not render as the org's USD). Falls
-                            // back to the column/org currency; if the code is
-                            // not a valid ISO 4217 code, prefix it verbatim.
-                            const currencyField = styleCfg(col, 'currency_field')
-                            const rowCode =
-                                typeof currencyField === 'string' && currencyField
-                                    ? String(
-                                          getNestedValue(row.original, currencyField) ?? '',
-                                      ).trim()
-                                    : ''
-                            const activeCode = rowCode || resolveCurrency(col, currency)
-                            let formatted: string
-                            try {
-                                formatted = formatNumber(
-                                    num,
-                                    {
-                                        style: 'currency',
-                                        currency: activeCode,
-                                        minimumFractionDigits: decimals,
-                                        maximumFractionDigits: decimals,
-                                    },
-                                    currentLanguage,
-                                )
-                            } catch {
-                                // Non-ISO code (e.g. a custom tender label):
-                                // render "<code> 1,234.56" instead of crashing.
-                                formatted = `${activeCode} ${formatNumber(
-                                    num,
-                                    {
-                                        minimumFractionDigits: decimals,
-                                        maximumFractionDigits: decimals,
-                                    },
-                                    currentLanguage,
-                                )}`
-                            }
+                            // Amount in the currency of THIS row (`styleConfig.currency_field`,
+                            // stamped by the kernel), else the column / scope currency.
+                            // `minor_units` (cents) and invalid codes (`Bs 1,234.56`)
+                            // are handled by the shared money primitive.
+                            const formatted = formatMoney(
+                                rawNum,
+                                rowCurrency(col, row.original, currency),
+                                columnMoneyOptions(col, currentLanguage),
+                            )
                             return (
                                 <span className="block text-right font-medium tabular-nums">
                                     {formatted}

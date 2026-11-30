@@ -291,6 +291,11 @@
     "react": "^19.0.0",
     "@asteby/metacore-ui": ">=2.41.0"
   },
+  "peerDependenciesMeta": {
+    "@asteby/metacore-ui": {
+      "optional": true
+    }
+  },
   "dependencies": {
     "@asteby/storefront": "workspace:*"
   },

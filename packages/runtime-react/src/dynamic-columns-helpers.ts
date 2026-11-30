@@ -3,6 +3,26 @@
 // metacore-ui primitives) and the same logic is shared across every cell
 // renderer.
 
+import type { ColumnDefinition } from './types'
+
+/**
+ * Reads a styleConfig key tolerating both snake_case (emitted by the kernel)
+ * and camelCase (sometimes produced by compiled models). Returns the first
+ * defined match, e.g. `styleCfg(col, 'label_field', 'labelField')`.
+ */
+export const styleCfg = (col: Pick<ColumnDefinition, 'styleConfig'>, ...keys: string[]): any => {
+    const cfg = col.styleConfig
+    if (!cfg) return undefined
+    for (const k of keys) {
+        if (cfg[k] !== undefined && cfg[k] !== null) return cfg[k]
+    }
+    return undefined
+}
+
+/** Reads a dotted path (`customer.currency_code`) off a row; undefined when any hop is missing. */
+export const getNestedValue = (obj: any, path: string) =>
+    path.split('.').reduce((acc, part) => acc && acc[part], obj)
+
 // Short, case-insensitive list of tokens that read better fully capitalized
 // than Title-Cased. Intentionally tiny: this is a last-resort fallback, not a
 // dictionary. Addons localize real labels via the column `options`.

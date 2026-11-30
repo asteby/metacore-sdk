@@ -1,6 +1,8 @@
 /**
  * Scope of every client-side cache that holds server answers shaped by who is
- * asking: `org:user:lang` plus opt-in branch and catalog market dimensions.
+ * asking: `org:user:lang` plus opt-in branch and catalog market dimensions
+ * (branch via {@link setCacheScopeBranchProvider} or the `branch` part of
+ * {@link setCacheScopeProvider}).
  *
  * Metadata carries the user's permissions (`actions[]`, `can*` flags) and the
  * operator's language, and rows depend on the organization. On a shared
@@ -18,6 +20,7 @@ type ScopeListener = (next: string | null, prev: string | null) => void
 
 let languageProvider: (() => string | null | undefined) | null = null
 let scopeProvider: (() => CacheScopeParts | null | undefined) | null = null
+let branchProvider: (() => string | number | null | undefined) | null = null
 
 export interface CacheScopeParts {
     org?: string | null
@@ -34,6 +37,36 @@ let lastScope: string | null | undefined
 /** Lets a host with its own language source (not i18next / `<html lang>`) feed the scope. */
 export function setCacheScopeLanguageProvider(fn: (() => string | null | undefined) | null): void {
     languageProvider = fn
+}
+
+/**
+ * Lets the host feed the active branch (sucursal) into the scope, whichever
+ * way the rest of the scope is read (`localStorage` or
+ * {@link setCacheScopeProvider}). A non-empty value becomes a first-class part
+ * of the scope, so every cache keyed by it (metadata, options, `mm:` batches,
+ * tables) is isolated per branch by construction (fitment is isolated per
+ * client, not by scope).
+ *
+ * Semantics of "no branch": here `null`, `undefined`, `''` or whitespace mean
+ * "no branch segment" (the scope is EXACTLY what it was before). This differs
+ * from `branch: null` in {@link setCacheScopeProvider}, where `null` means
+ * "all branches" and yields the `branch=all` segment.
+ *
+ * Accepts only a string or a finite number; anything else (object, boolean,
+ * NaN, Infinity, array, function, symbol, bigint) throws and the scope is
+ * unknown (fails closed), because it would otherwise collapse distinct
+ * branches into one key. Strings are trimmed (`' b1 '` equals `'b1'`); an
+ * explicit `branch` returned by {@link setCacheScopeProvider} is NOT trimmed,
+ * to keep existing keys unchanged. The provider must read the SAME source that
+ * feeds the `X-Branch-ID` header.
+ *
+ * Backwards compatible: with no provider the scope is unchanged. An explicit `branch` in the object returned
+ * by {@link setCacheScopeProvider} wins over this provider. A provider that
+ * throws makes the scope unknown (fails closed). After a branch switch call
+ * {@link syncCacheScope} so the caches drop what they hold for the old branch.
+ */
+export function setCacheScopeBranchProvider(fn: (() => string | number | null | undefined) | null): void {
+    branchProvider = fn
 }
 
 /**
@@ -56,6 +89,28 @@ function scopedDimension(value: string | number | null | undefined): string {
     if (value === undefined) return 'legacy'
     if (value === null) return 'all'
     return `id=${encodeURIComponent(String(value))}`
+}
+
+/**
+ * Branch from the branch provider: `undefined` = no branch part. Throws when
+ * the provider does, or when it returns anything but a string or a finite
+ * number (an object, boolean, NaN, array... would stringify to a value shared
+ * by different branches), so callers fail closed. Strings are trimmed here;
+ * an explicit `branch` of {@link setCacheScopeProvider} is used as given.
+ */
+function readBranch(): string | undefined {
+    if (!branchProvider) return undefined
+    const v = branchProvider()
+    if (v === undefined || v === null) return undefined
+    if (typeof v === 'string') return v.trim() || undefined
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v)
+    throw new Error('cache scope branch provider must return a string, a finite number, null or undefined')
+}
+
+/** Joins the account part with the optional branch/market parts; one place, no per-path format. */
+function composeScope(account: string, branch: CacheScopeParts['branch'], market: CacheScopeParts['market']): string {
+    if (branch === undefined && market === undefined) return account
+    return `${account}:branch=${scopedDimension(branch)}:market=${scopedDimension(market)}`
 }
 
 // One-entry memo: peekCacheScope runs on every render (inScope) and the token
@@ -151,8 +206,7 @@ export function peekCacheScope(): string | null {
             const lang = String(p.lang ?? '').trim() || readLang()
             if (!org || !user || !lang) return null
             const account = [org, user, lang].map(encodeURIComponent).join(':')
-            if (p.branch === undefined && p.market === undefined) return account
-            return `${account}:branch=${scopedDimension(p.branch)}:market=${scopedDimension(p.market)}`
+            return composeScope(account, p.branch === undefined ? readBranch() : p.branch, p.market)
         } catch {
             return null
         }
@@ -172,7 +226,11 @@ export function peekCacheScope(): string | null {
     const lang = readLang()
     if (!org || !user || !lang) return null
     if (!tokenMatches(org, user)) return null
-    return [org, user, lang].map(encodeURIComponent).join(':')
+    try {
+        return composeScope([org, user, lang].map(encodeURIComponent).join(':'), readBranch(), undefined)
+    } catch {
+        return null
+    }
 }
 
 /**

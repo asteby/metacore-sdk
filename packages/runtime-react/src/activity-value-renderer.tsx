@@ -22,6 +22,7 @@ import {
 import { generateBadgeStyles, getInitials, optionColor, relationChipStyles } from '@asteby/metacore-ui/lib'
 import type { ColumnDefinition } from './types'
 import { formatDateCell } from './dynamic-columns'
+import { columnMoneyOptions, formatMoney, rowCurrency } from './money'
 import { humanizeToken } from './dynamic-columns-helpers'
 import { CollectionCell, type ItemField } from './collection-cell'
 
@@ -128,8 +129,14 @@ export interface ActivityValueRendererProps {
     col?: ColumnDefinition
     /** IANA timezone (org config) for datetime cells. */
     timeZone?: string
-    /** ISO 4217 currency for money cells. */
+    /** ISO 4217 currency for money cells (scope fallback). */
     currency?: string
+    /**
+     * The record this value belongs to (kanban card, activity before/after).
+     * A money column that names `styleConfig.currency_field` prints in the
+     * currency this row carries; without it the scope `currency` applies.
+     */
+    row?: unknown
     /** BCP-47 locale tag (e.g. 'es', 'en'). Defaults to 'es'. */
     locale?: string
 }
@@ -145,6 +152,7 @@ export const ActivityValueRenderer: React.FC<ActivityValueRendererProps> = ({
     col,
     timeZone,
     currency,
+    row,
     locale = 'es',
 }) => {
     const isDark = useIsDarkTheme()
@@ -261,11 +269,10 @@ export const ActivityValueRenderer: React.FC<ActivityValueRendererProps> = ({
     if (renderAs === 'currency') {
         const num = typeof value === 'number' ? value : Number(value)
         if (isNaN(num)) return <span className="text-muted-foreground">—</span>
-        const decimals = styleCfg(col, 'decimals') ?? 2
-        const curr = styleCfg(col, 'currency') || currency || 'USD'
+        // Shared money primitive: currency of THIS row, never throws.
         return (
             <span className="font-medium tabular-nums text-sm">
-                {formatNumber(num, { style: 'currency', currency: curr, minimumFractionDigits: decimals, maximumFractionDigits: decimals }, locale)}
+                {formatMoney(num, rowCurrency(col, row, currency), columnMoneyOptions(col, locale))}
             </span>
         )
     }

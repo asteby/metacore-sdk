@@ -721,3 +721,22 @@ JSON-LD builders live in `@asteby/storefront-react`: `websiteJsonLd`, `articleJs
 ## Reseñas de producto (`sf.reviews`)
 
 Addon `product_reviews` de OPS. `sf.reviews.list(handle, {first, after, rating, sort, market})` → `{summary: {count, average, distribution}, nodes, page_info, total_count}` (solo aprobadas; público y cacheable; `null` si el producto o el addon no existen). Escribir exige compra verificada: sesión del comprador (`customerToken`) con un pedido pagado del producto, o `reviewGrant` (`sf.reviews.grant({order_number, email})`, solo servidor). `eligibility(handle)` dice `ok | login_required | not_purchased | already_reviewed`; `create(handle, input)` → `201 {id, status: 'pending'}` (`401 login_required`, `403 not_purchased`, `409 already_reviewed`, `422` con `field`, `429` con `retryAfter`); `mine()`, `update(id, patch)` (vuelve a moderación) y `delete(id)` son del autor. `import(...)` carga reseñas de otra tienda (alcance `reviews:admin`, idempotente por `external_ref`). El mock (`createMockStorefront({ reviews: { seed, purchased } })`) ensaya todo.
+
+## Migration parity (CI)
+
+`storefront parity` proves a store migration changed nothing observable:
+
+```sh
+npx @asteby/storefront parity snapshot https://prod.example.com --out parity.base.json
+npx @asteby/storefront parity diff parity.base.json https://staging.example.com \
+  --alias-origin https://prod.example.com   # exit 0 = intact, 1 = something changed, 2 = error
+```
+
+The snapshot has the sitemap's URL set and, per URL, status, redirect target, headers (default: cache-control,
+content-language, content-security-policy, content-type, link, vary, x-robots-tag; change with `--header`),
+`Set-Cookie` names and attributes (never values), `<title>`, canonical, hreflang, meta robots and JSON-LD `@type`s.
+It is deterministic and host-free (same-origin URLs become paths, CSP nonces are masked), so snapshots of two
+environments compare directly. `diff` against a URL reuses the baseline's configuration and re-probes every URL it
+contained, so a removed page shows up as a 404, not as silence. Use `--request-header 'Accept-Language: en-US'` to
+probe a variant (only the header name is stored), `--url`/`--urls-file` for URLs not in the sitemap, `--no-sitemap`,
+`--limit`, `--concurrency`, `--timeout`. The core (`paritySnapshot`, `parityDiff`) lives in `src/parity.ts`.
