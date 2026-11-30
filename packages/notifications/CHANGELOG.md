@@ -1,5 +1,11 @@
 # @asteby/metacore-notifications
 
+## 42.4.0
+
+### Minor Changes
+
+- 52793aa: Add `./preferences` and `./selection` subpath exports so hosts can import the notification preferences panel and selection helpers without pulling the whole index into shared chunks. The root index is unchanged.
+
 ## 42.3.0
 
 ### Minor Changes

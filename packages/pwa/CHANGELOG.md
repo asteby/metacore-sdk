@@ -1,5 +1,12 @@
 # @asteby/metacore-pwa
 
+## 0.9.9
+
+### Patch Changes
+
+- Updated dependencies [52793aa]
+  - @asteby/metacore-notifications@42.4.0
+
 ## 0.9.8
 
 ### Patch Changes
