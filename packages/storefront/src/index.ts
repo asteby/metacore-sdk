@@ -234,3 +234,38 @@ export type { ListPageState, ListQuery, ListUrlNames } from './account-lists.js'
 
 export { normalizeTitleText, normalizeName, productTitle, productPartNumber, distinctProductTitles, PART_TITLE_KEYS } from './product-title.js'
 export type { NormalizeTitleOptions, PartTitleKeys, ProductTitleOptions, TitleLocale } from './product-title.js'
+
+export {
+  ALREADY_PAID_CODE,
+  BUYER_CANCELLED,
+  CONVERTED_CART_PATTERN,
+  DECLINED_ATTEMPT_STATUSES,
+  OPEN_ATTEMPT_STATUSES,
+  PAID_CHECKOUT_STATUSES,
+  cartFate,
+  carryOverCart,
+  handleConvertedCart,
+  isConvertedCart,
+  isConvertedCartError,
+  isConvertedCartMessage,
+  isConvertedRejection,
+  recoverConvertedCart,
+  reopenForEdit,
+  resolvePayingCart,
+  wasPaymentDeclined,
+} from './cart-lifecycle.js'
+export type {
+  CartChange,
+  CartFate,
+  CartLifecycleClient,
+  CartLike,
+  CartPayingClient,
+  CartsPort,
+  ConvertedCartOutcome,
+  ConvertedRecovery,
+  EditableCart,
+  HandleConvertedCartOptions,
+  PayingCartState,
+  PayingResolution,
+  RefundNotice,
+} from './cart-lifecycle.js'
