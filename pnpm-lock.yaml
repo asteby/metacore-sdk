@@ -948,6 +948,10 @@ importers:
         version: 4.1.12(@types/node@22.20.7)(happy-dom@20.14.6)(vite@8.3.8(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15))
 
   packages/notifications:
+    dependencies:
+      '@asteby/metacore-lib':
+        specifier: workspace:^
+        version: link:../lib
     devDependencies:
       '@asteby/metacore-ui':
         specifier: workspace:*

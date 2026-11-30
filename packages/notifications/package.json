@@ -58,6 +58,9 @@
     "lucide-react": ">=0.460",
     "sonner": ">=1.7"
   },
+  "dependencies": {
+    "@asteby/metacore-lib": "workspace:^"
+  },
   "devDependencies": {
     "@asteby/metacore-ui": "workspace:*",
     "@asteby/metacore-websocket": "workspace:*",
