@@ -233,3 +233,24 @@ describe('session manager: stop, backoff and timeout', () => {
     expect(seen[1].auth).toBe(`Bearer ${legacy}`)
   })
 })
+
+describe('session manager: dead-end 4xx', () => {
+  it('ends the session on a non-retryable 4xx when the token already expired', async () => {
+    const h = harness(async () => ({ kind: 'error', status: 403 }), jwt(inMinutes(-1)))
+    expect(await h.mgr.refreshNow()).toBeNull()
+    expect(h.ended).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the session on 409/429/5xx or while the token is still valid', async () => {
+    for (const status of [409, 429, 500, 503]) {
+      const h = harness(async () => ({ kind: 'error', status }), jwt(inMinutes(-1)))
+      await h.mgr.refreshNow()
+      expect(h.ended).not.toHaveBeenCalled()
+      h.mgr.stop()
+    }
+    const valid = harness(async () => ({ kind: 'error', status: 403 }), jwt(inMinutes(10)))
+    await valid.mgr.refreshNow()
+    expect(valid.ended).not.toHaveBeenCalled()
+    valid.mgr.stop()
+  })
+})

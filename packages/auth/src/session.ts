@@ -24,7 +24,7 @@ export type RefreshResult =
   | { kind: 'ok'; token: string }
   | { kind: 'ended' }
   | { kind: 'retry' }
-  | { kind: 'error' }
+  | { kind: 'error'; status?: number }
 
 export interface SessionManagerOptions {
   /** Performs one refresh round trip (see `createCookieRefresher`). */
@@ -151,12 +151,24 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
           // broadcast its token, with jitter, then look again.
           await sleep(250 + Math.random() * 500 * (attempt + 1))
           continue
-        default:
+        default: {
+          // A 4xx other than a rotation conflict (409) or rate limit (429) while
+          // the access token is ALREADY expired cannot be retried into health
+          // (bad origin, forbidden, gone): end the session instead of leaving a
+          // broken app. Network errors and 5xx stay transient.
+          const status = res.kind === 'error' ? res.status : undefined
+          const expired = (jwtExpiryMs(opts.getToken()) ?? 0) <= now()
+          if (status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 429 && expired) {
+            post({ type: 'ended' })
+            opts.onSessionEnded()
+            return null
+          }
           // Transient: keep the session and retry later with backoff (30 s,
           // 60 s ... capped at 5 min) instead of waiting for the next wake-up.
           failures++
           scheduleRetry()
           return null
+        }
       }
     }
     return null
@@ -289,7 +301,9 @@ export function createCookieRefresher(o: CookieRefresherOptions): () => Promise<
   const pick = o.pickToken ?? defaultPick
   return async () => {
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      // X-Requested-With is a non-simple header: it forces a CORS preflight for any
+      // cross-site caller, which the server uses as CSRF protection for the cookie.
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
       // The legacy bearer is only for the one-time upgrade of a pre-sessions token:
       // a token that already carries a session must refresh through its cookie.
       const legacy = o.getLegacyBearer?.()
@@ -306,7 +320,7 @@ export function createCookieRefresher(o: CookieRefresherOptions): () => Promise<
       }
       if (res.status === 401) return { kind: 'ended' }
       if (res.status === 409) return { kind: 'retry' }
-      return { kind: 'error' }
+      return { kind: 'error', status: res.status }
     } catch {
       return { kind: 'error' }
     }
