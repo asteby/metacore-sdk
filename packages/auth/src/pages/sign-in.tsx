@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2 } from 'lucide-react'
 import {
   Button,
+  Checkbox,
   Form,
   FormControl,
   FormField,
@@ -26,6 +27,8 @@ const formSchema = z.object({
     .string()
     .min(1, 'Por favor, ingresa tu contraseña')
     .min(7, 'La contraseña debe tener al menos 7 caracteres'),
+  /** "Recuérdame": ask the server for a persistent session. */
+  remember: z.boolean().optional(),
 })
 
 export type SignInValues = z.infer<typeof formSchema>
@@ -67,6 +70,12 @@ export interface SignInPageProps {
   passwordLabel?: string
   /** Extra className on the form element. */
   className?: string
+  /**
+   * Show the "Recuérdame" checkbox. The value travels as `remember` in the
+   * submitted values; the server (organization policy) decides whether it is
+   * honoured. Off by default so existing hosts are unchanged.
+   */
+  rememberMe?: boolean | { label?: string; defaultChecked?: boolean }
 }
 
 /**
@@ -88,12 +97,14 @@ export function SignInPage({
   emailLabel = 'Correo electrónico',
   passwordLabel = 'Contraseña',
   className,
+  rememberMe,
 }: SignInPageProps) {
+  const remember = rememberMe ? (typeof rememberMe === 'object' ? rememberMe : {}) : null
   const [isLoading, setIsLoading] = useState(false)
 
   const form = useForm<SignInValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { email: '', password: '', remember: remember?.defaultChecked ?? false },
   })
 
   async function handleSubmit(data: SignInValues) {
@@ -179,6 +190,22 @@ export function SignInPage({
                   </FormItem>
                 )}
               />
+              {remember && (
+                <FormField
+                  control={form.control}
+                  name='remember'
+                  render={({ field }) => (
+                    <FormItem className='flex items-center gap-2 space-y-0'>
+                      <FormControl>
+                        <Checkbox checked={!!field.value} onCheckedChange={(v) => field.onChange(v === true)} />
+                      </FormControl>
+                      <FormLabel className='text-xs font-normal cursor-pointer'>
+                        {remember.label ?? 'Recuérdame'}
+                      </FormLabel>
+                    </FormItem>
+                  )}
+                />
+              )}
               <Button className='w-full h-10' disabled={isLoading}>
                 {isLoading ? <Loader2 className='animate-spin' /> : submitLabel}
               </Button>

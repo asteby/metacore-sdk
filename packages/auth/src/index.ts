@@ -20,3 +20,13 @@ export * from './pages'
 
 // Components
 export * from './components'
+
+// Persistent sessions: silent refresh (single flight, cross-tab) for the
+// kernel auth/session cookie flow.
+export { createSessionManager, createCookieRefresher, jwtExpiryMs } from './session'
+export type {
+  SessionManager,
+  SessionManagerOptions,
+  RefreshResult,
+  CookieRefresherOptions,
+} from './session'

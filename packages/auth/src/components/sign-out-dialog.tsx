@@ -15,6 +15,12 @@ export interface SignOutDialogProps {
   desc?: string
   /** Confirm button text. */
   confirmText?: string
+  /**
+   * Ends the server-side session (revokes the refresh cookie), e.g.
+   * `() => api.post('/auth/logout')`. Without it a persistent session would
+   * survive "Cerrar sesión". Failures never block the local sign-out.
+   */
+  onServerSignOut?: () => Promise<unknown> | void
 }
 
 export function SignOutDialog({
@@ -24,12 +30,18 @@ export function SignOutDialog({
   title = 'Cerrar sesión',
   desc = '¿Estás seguro de que deseas cerrar sesión? Tendrás que iniciar sesión nuevamente para acceder a tu cuenta.',
   confirmText = 'Cerrar sesión',
+  onServerSignOut,
 }: SignOutDialogProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const { auth } = useAuthStore()
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
+    try {
+      await onServerSignOut?.()
+    } catch {
+      /* the local sign-out must never depend on the network */
+    }
     auth.reset()
     const currentPath = location.href
     navigate({

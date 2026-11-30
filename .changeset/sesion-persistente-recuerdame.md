@@ -1,0 +1,11 @@
+---
+'@asteby/metacore-auth': minor
+---
+
+Sesion persistente ("Recuerdame"), aditivo y opt-in.
+
+- `createSessionManager` + `createCookieRefresher` (`@asteby/metacore-auth/session`): refresh silencioso ANTES de caducar, un solo refresh en vuelo por navegador (Web Locks + BroadcastChannel entre pestanas y ventanas PWA), reintento con jitter ante conflicto de rotacion, y solo un 401 definitivo del refresh cierra la sesion (un fallo de red o un 5xx no).
+- `createApiClient({ refreshToken })`: ante un 401 intenta el refresh y repite la peticion UNA vez; `onUnauthorized` solo corre si no hay token nuevo. Sin la opcion, el comportamiento no cambia.
+- `SignInPage` acepta `rememberMe` (casilla shadcn de `@asteby/metacore-ui`; el valor viaja como `remember`). Apagado por defecto.
+- `SessionsPanel` + `createSessionsApi`: lista de dispositivos con cerrar uno o todos los demas (textos por `labels`, espanol por defecto).
+- `SignOutDialog` acepta `onServerSignOut` para revocar la sesion del servidor al cerrar sesion.
