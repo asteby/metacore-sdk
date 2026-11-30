@@ -1345,3 +1345,22 @@ const ld = reviewsJsonLdInput(reviews) // → productReviewsJsonLd(ld.items, ld.
 ```
 
 El botón consulta `eligibility`: sin sesión pide iniciar sesión, sin compra dice «Compra este producto para dejar tu reseña», con compra abre el formulario; al enviar muestra «Gracias, tu reseña será revisada» (nada se publica sin aprobar).
+
+## Dependencia de `@asteby/metacore-ui` (empaquetada, sin peer)
+
+`@asteby/storefront-react` **no declara `@asteby/metacore-ui` como dependencia ni como peer**: no hay que instalarla. El único archivo
+que usa, `@asteby/metacore-ui/primitives/native-select-base` (el marcado de `NativeSelect` sin estilos ni `tailwind-merge`, ~1,4 KB),
+se empaqueta dentro de `dist/ui.js` / `dist/ui.cjs` (tsup `noExternal`, con su ícono de lucide recortado a uno solo). El código sigue
+viniendo de metacore-ui (única fuente, sin copia a mano; es devDependency del workspace), y `ThemeToggle`, `Swatch` y el resto de `./ui`
+funcionan en una tienda sin metacore-ui, sin Tailwind 4 ni `react-i18next`. Nada más de metacore-ui se importa: ni el barril
+(`@asteby/metacore-ui`, `.../primitives`), que arrastra `react-i18next` y `react-hook-form`, ni otros archivos.
+
+`Select` usa `NativeSelectBase` para su `<select>` sin JS; con él crece ~1,8 KB gzip sobre su tamaño anterior (con el `NativeSelect` con
+estilos crecía ~11 KB). `src/metacore-ui-budget.test.ts` lo vigila: falla si queda un import de `@asteby/metacore-ui` (o de
+`lucide-react`, `react-i18next`, `react-hook-form`, `tailwind-merge`, `clsx`) en cualquier entrada publicada, si reaparece el peer, o si el
+crecimiento de `Select` pasa de 2 KB (con controles negativos).
+
+### CSS de la tienda
+
+`Select` **no necesita** que Tailwind escanee metacore-ui ni ninguna línea `@source`: su aspecto sale por completo de `ui.css`
+(`@asteby/storefront-react/ui.css`), que fija el `<select>`, la flecha (`[data-select-chevron="floating"]`, 18 px) y el listbox.

@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
+// Per-file import (never the barrel). `native-select-base` is the unstyled markup: no tailwind-merge / clsx, no Tailwind utilities
+// (see metacore-ui-budget.test.ts). The look comes from ui.css.
+import { NativeSelectBase, NativeSelectOption } from '@asteby/metacore-ui/primitives/native-select-base'
 
 export type SelectOption = { value: string; label: string }
 
-const Chevron = ({ open = false, floating = false }: { open?: boolean; floating?: boolean }) => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-select-chevron={floating ? 'floating' : ''} data-open={open || undefined}>
+const Chevron = ({ open = false }: { open?: boolean }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-select-chevron="" data-open={open || undefined}>
     <path d="m6 9 6 6 6-6" />
   </svg>
 )
@@ -100,25 +103,25 @@ export function Select({ id, name, options, defaultValue, label, className = '' 
 
   return (
     <div ref={root} data-select="" className={className || undefined}>
-      <div data-select-native={enhanced ? 'hidden' : ''}>
-        <select
-          ref={native}
-          id={enhanced ? undefined : id}
-          name={name}
-          defaultValue={defaultValue}
-          tabIndex={enhanced ? -1 : undefined}
-          aria-hidden={enhanced || undefined}
-          aria-label={enhanced ? label : undefined}
-          className="select"
-        >
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        {!enhanced ? <Chevron floating /> : null}
-      </div>
+      <NativeSelectBase
+        ref={native}
+        id={enhanced ? undefined : id}
+        name={name}
+        defaultValue={defaultValue}
+        tabIndex={enhanced ? -1 : undefined}
+        aria-hidden={enhanced || undefined}
+        aria-label={enhanced ? label : undefined}
+        className="select"
+        // Same hooks as before the migration: [data-select-native] wraps the <select>, [data-select-chevron="floating"] is the arrow.
+        wrapperProps={{ 'data-select-native': enhanced ? 'hidden' : '' } as object}
+        iconProps={{ 'data-select-chevron': 'floating' } as object}
+      >
+        {options.map((o) => (
+          <NativeSelectOption key={o.value} value={o.value}>
+            {o.label}
+          </NativeSelectOption>
+        ))}
+      </NativeSelectBase>
 
       {enhanced ? (
         <>
