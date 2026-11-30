@@ -229,7 +229,7 @@ describe('session manager: stop, backoff and timeout', () => {
     await createCookieRefresher({ baseURL: '/api', client: client as never, getLegacyBearer: () => withSid, timeoutMs: 5000 })()
     await createCookieRefresher({ baseURL: '/api', client: client as never, getLegacyBearer: () => legacy })()
     expect(seen[0]).toEqual({ timeout: 5000, auth: undefined })
-    expect(seen[1].timeout).toBe(12_000)
+    expect(seen[1].timeout).toBe(8_000)
     expect(seen[1].auth).toBe(`Bearer ${legacy}`)
   })
 })

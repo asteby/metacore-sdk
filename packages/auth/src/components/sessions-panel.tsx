@@ -3,6 +3,7 @@ import { Loader2, Monitor, Smartphone } from 'lucide-react'
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@asteby/metacore-ui/primitives'
 import { ConfirmDialog } from '@asteby/metacore-ui/dialogs'
 import type { AxiosInstance } from 'axios'
+import { unwrapResponse } from '@asteby/metacore-lib/envelope'
 
 /** One signed-in device, as returned by `GET /auth/sessions`. */
 export interface SessionDevice {
@@ -26,7 +27,7 @@ export interface SessionsApi {
 /** Default API over an axios client already pointing at the host `/api`. */
 export function createSessionsApi(client: AxiosInstance, base = '/auth/sessions'): SessionsApi {
   return {
-    list: async () => (await client.get(base)).data?.data ?? [],
+    list: async () => unwrapResponse<SessionDevice[]>(await client.get(base)) ?? [],
     revoke: async (id) => {
       await client.delete(`${base}/${encodeURIComponent(id)}`)
     },

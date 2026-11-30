@@ -29,6 +29,8 @@ const formSchema = z.object({
     .min(7, 'La contraseña debe tener al menos 7 caracteres'),
   /** "Recuérdame": ask the server for a persistent session. */
   remember: z.boolean().optional(),
+  /** Always true from this page: asks for a persistent session (see SESSION_REQUEST_HEADERS). */
+  session: z.boolean().optional(),
 })
 
 export type SignInValues = z.infer<typeof formSchema>
@@ -110,7 +112,9 @@ export function SignInPage({
   async function handleSubmit(data: SignInValues) {
     setIsLoading(true)
     try {
-      await onSubmit({ ...data, redirectTo })
+      // `session: true` asks the server for a persistent session (short access
+      // token + refresh cookie). Clients that do not send it keep the 24h token.
+      await onSubmit({ ...data, session: true, redirectTo })
     } finally {
       setIsLoading(false)
     }

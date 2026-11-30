@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { unwrapEnvelope } from '@asteby/metacore-lib/envelope'
 import type { AxiosInstance } from 'axios'
 
 /**
@@ -74,6 +75,13 @@ export function tokenHasSession(token: string | null | undefined): boolean {
     return false
   }
 }
+
+/**
+ * Headers (or send `session: true` in the login body) that ask the server for a
+ * persistent session. Only clients that can refresh silently may send them: any
+ * other client keeps the long-lived token it always had.
+ */
+export const SESSION_REQUEST_HEADERS = { 'X-Metacore-Session': '1' } as const
 
 /** Decode the `exp` claim (ms epoch) of a JWT without verifying it. */
 export function jwtExpiryMs(token: string | null | undefined): number | null {
@@ -217,7 +225,9 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
   function scheduleRetry() {
     if (stopped) return
     if (timer) clearTimeout(timer)
-    const delay = Math.min(30_000 * 2 ** Math.max(0, failures - 1), 300_000)
+    // First retry IMMEDIATE (a lost response must be retried well inside the
+    // server's grace window), then 30 s, 60 s ... capped at 5 min.
+    const delay = failures <= 1 ? 0 : Math.min(30_000 * 2 ** (failures - 2), 300_000)
     timer = setTimeout(() => void refreshNow(), delay)
   }
 
@@ -295,14 +305,21 @@ export interface CookieRefresherOptions {
   /** A bare axios instance (no interceptors), to avoid refresh loops. */
   client?: AxiosInstance
   /**
-   * Hard timeout of the refresh request in ms (default 12 000). The refresh runs
+   * Hard timeout of the refresh request in ms (default 8 000). The refresh runs
    * inside a cross-tab Web Lock: a hung request must not hold every tab hostage.
+   * Keep it BELOW the server's reuse-grace window (60 s by default): a response
+   * lost in flight must be retried while the retry is still a retry.
    */
   timeoutMs?: number
 }
 
 const defaultPick = (body: unknown): string | undefined => {
-  const t = (body as { data?: { token?: unknown } } | null)?.data?.token
+  let t: unknown
+  try {
+    t = (unwrapEnvelope<{ token?: unknown } | null>(body) ?? {}).token
+  } catch {
+    return undefined
+  }
   return typeof t === 'string' && t ? t : undefined
 }
 
@@ -328,7 +345,7 @@ export function createCookieRefresher(o: CookieRefresherOptions): () => Promise<
         withCredentials: true,
         headers,
         validateStatus: () => true,
-        timeout: o.timeoutMs ?? 12_000,
+        timeout: o.timeoutMs ?? 8_000,
       })
       if (res.status === 200) {
         const token = pick(res.data)
