@@ -57,7 +57,7 @@ describe('formatMoney', () => {
     it("an empty code takes the scope currency (never throws)", () => {
         expect(formatMoney(10, '', { locale: 'en-US', fallback: 'MXN' })).toBe('MX$10.00')
         expect(formatMoney(10, '  ', { locale: 'en-US', fallback: 'MXN' })).toBe('MX$10.00')
-        expect(formatMoney(10, undefined, { locale: 'en-US' })).toBe('$10.00')
+        expect(formatMoney(10, undefined, { locale: 'en-US' })).toBe('10.00 sin moneda')
     })
 
     it("an invalid code renders '<code> 1,234.56' instead of throwing", () => {
@@ -89,15 +89,16 @@ describe('rowCurrency', () => {
         expect(rowCurrency(col(), { currency_code: 'USD' }, 'MXN')).toBe('USD')
         expect(rowCurrency(col({ currency_field: 'cur.code' }), { cur: { code: 'EUR' } }, 'MXN')).toBe('EUR')
     })
-    it('falls back to the column currency, then the scope, then USD', () => {
+    it('falls back to the column currency, then the scope, then nothing (never a guessed currency)', () => {
         expect(rowCurrency(col({ currency: 'CAD' }), { currency_code: '' }, 'MXN')).toBe('CAD')
         expect(rowCurrency(col(), { currency_code: null }, 'MXN')).toBe('MXN')
-        expect(rowCurrency(col(), {}, undefined)).toBe('USD')
+        expect(rowCurrency(col(), {}, undefined)).toBe('')
     })
-    it('a column without currency_field ignores the row', () => {
+    it('a column without currency_field reads the conventional row column', () => {
         const plain: ColumnDefinition = { ...col(), styleConfig: {} }
         expect(columnCurrencyField(plain)).toBe('')
-        expect(rowCurrency(plain, { currency_code: 'EUR' }, 'MXN')).toBe('MXN')
+        expect(rowCurrency(plain, { currency_code: 'EUR' }, 'MXN')).toBe('EUR')
+        expect(rowCurrency(plain, { name: 'x' }, 'MXN')).toBe('MXN')
     })
 })
 
@@ -360,10 +361,16 @@ describe('ActivityValueRenderer money (kanban card / activity diff)', () => {
     })
 
     it('single currency (no row currency): identical to the scope output', () => {
+        // The row carries its own code by convention: it wins over the scope even without a declared field.
         const { container } = render(
             <ActivityValueRenderer value={40} col={col({ currency_field: undefined })} row={{ currency_code: 'USD' }} currency="MXN" locale="en-US" />,
         )
-        expect(container.textContent).toBe('MX$40.00')
+        expect(container.textContent).toBe('$40.00')
+        cleanup()
+        const r1 = render(
+            <ActivityValueRenderer value={40} col={col({ currency_field: undefined })} row={{ name: 'x' }} currency="MXN" locale="en-US" />,
+        )
+        expect(r1.container.textContent).toBe('MX$40.00')
         cleanup()
         const r2 = render(<ActivityValueRenderer value={40} col={col()} currency="MXN" locale="en-US" />)
         expect(r2.container.textContent).toBe('MX$40.00')
