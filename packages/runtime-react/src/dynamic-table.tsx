@@ -10,6 +10,8 @@
 //   * `@/components/dynamic/dynamic-columns` → host-injected via the
 //     `getDynamicColumns` prop (hosts retain ownership because the rendered
 //     column cells are tightly coupled to their design system).
+import { MobileRecordCardBody } from './mobile-record-card'
+import { columnCardRole, orderColumnsByCardRole } from './card-roles'
 import { useEffect, useState, useMemo, useCallback, useRef, type MouseEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTimeZone, useCurrency, useNumberLocale } from './org-runtime-context'
@@ -1570,7 +1572,12 @@ export function DynamicTable({
         const filteredBase = baseColumns.filter((col: ColumnDef<any>) => !effectiveHiddenColumns.includes(col.id as string))
         const actionsCol = filteredBase.find((c: ColumnDef<any>) => c.id === 'actions')
         const otherCols = filteredBase.filter((c: ColumnDef<any>) => c.id !== 'actions')
-        return [...otherCols, ...extraColumns, ...(actionsCol ? [actionsCol] : [])]
+        // Columns that declare a card role (title/subtitle first, status and
+        // figures last) lead the list in that order; without roles nothing moves.
+        const roleByKey = new Map<string, ReturnType<typeof columnCardRole>>()
+        for (const c of (viewMetadata.columns ?? []) as ColumnDefinition[]) roleByKey.set(c.key, columnCardRole(c))
+        const ordered = orderColumnsByCardRole(otherCols, (c: ColumnDef<any>) => roleByKey.get(c.id as string))
+        return [...ordered, ...extraColumns, ...(actionsCol ? [actionsCol] : [])]
     }, [viewMetadata, handleInternalAction, effectiveHiddenColumns, allowedActionKeys, extraColumns, t, numberLocale, columnFilterConfigs, getDynamicColumns, timeZone, currency, rowActionPredicate])
 
     const filters = useMemo(() => [], [])
@@ -1974,10 +1981,6 @@ export function DynamicTable({
                                     const row = tableRows[virtualRow.index]
                                     if (!row) return null
                                     const cells = row.getVisibleCells()
-                                    const actionsCell = cells.find((c: Cell<any, unknown>) => c.column.id === 'actions')
-                                    const dataCells = cells.filter(
-                                        (c: Cell<any, unknown>) => c.column.id !== 'actions' && c.column.id !== 'select',
-                                    )
                                     return (
                                         <div
                                             key={row.id}
@@ -1991,31 +1994,7 @@ export function DynamicTable({
                                             style={{ transform: `translateY(${virtualRow.start}px)` }}
                                             onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                                         >
-                                            {dataCells.map((cell: Cell<any, unknown>) => {
-                                                const cellMeta = cell.column.columnDef.meta as
-                                                    | { label?: string }
-                                                    | undefined
-                                                const header = cell.column.columnDef.header
-                                                const label =
-                                                    cellMeta?.label ??
-                                                    (typeof header === 'string' ? header : cell.column.id)
-                                                return (
-                                                    <div key={cell.id} className='flex items-start justify-between gap-3 text-sm'>
-                                                        <span className='shrink-0 text-muted-foreground'>{label}</span>
-                                                        <span className='min-w-0 overflow-hidden break-words text-right font-medium [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:whitespace-normal [&_[data-slot=badge]]:text-start'>
-                                                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                                                        </span>
-                                                    </div>
-                                                )
-                                            })}
-                                            {actionsCell && (
-                                                <div
-                                                    className='flex justify-end border-t pt-2'
-                                                    onClick={onRowClick ? (e: MouseEvent) => e.stopPropagation() : undefined}
-                                                >
-                                                    {flexRender(actionsCell.column.columnDef.cell, actionsCell.getContext())}
-                                                </div>
-                                            )}
+                                            <MobileRecordCardBody cells={cells} clickable={!!onRowClick} />
                                         </div>
                                     )
                                 })}
@@ -2023,10 +2002,6 @@ export function DynamicTable({
                         ) : (
                         tableRows.map((row: Row<any>) => {
                             const cells = row.getVisibleCells()
-                            const actionsCell = cells.find((c: Cell<any, unknown>) => c.column.id === 'actions')
-                            const dataCells = cells.filter(
-                                (c: Cell<any, unknown>) => c.column.id !== 'actions' && c.column.id !== 'select',
-                            )
                             return (
                                 <div
                                     key={row.id}
@@ -2034,40 +2009,7 @@ export function DynamicTable({
                                     className={cn('flex flex-col gap-1.5 rounded-lg border bg-card p-3 data-[state=selected]:border-primary/40', onRowClick && 'cursor-pointer')}
                                     onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                                 >
-                                    {dataCells.map((cell: Cell<any, unknown>) => {
-                                        // El label humano vive en columnDef.meta.label (lo
-                                        // adjunta la fábrica de columnas); el header casi
-                                        // nunca es string (es un componente), así que caer a
-                                        // column.id mostraba keys crudas ('user.avatar',
-                                        // 'created_at') en las cards móviles.
-                                        const cellMeta = cell.column.columnDef.meta as
-                                            | { label?: string }
-                                            | undefined
-                                        const header = cell.column.columnDef.header
-                                        const label =
-                                            cellMeta?.label ??
-                                            (typeof header === 'string' ? header : cell.column.id)
-                                        return (
-                                            <div key={cell.id} className='flex items-start justify-between gap-3 text-sm'>
-                                                <span className='shrink-0 text-muted-foreground'>{label}</span>
-                                                {/* overflow-hidden + badges envueltos: un badge largo
-                                                    (whitespace-nowrap por defecto) no puede encoger y
-                                                    empuja el ancho de TODA la página en móvil. Dentro
-                                                    de la card se le permite multilínea y max-w-full. */}
-                                                <span className='min-w-0 overflow-hidden break-words text-right font-medium [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:whitespace-normal [&_[data-slot=badge]]:text-start'>
-                                                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                                                </span>
-                                            </div>
-                                        )
-                                    })}
-                                    {actionsCell && (
-                                        <div
-                                            className='flex justify-end border-t pt-2'
-                                            onClick={onRowClick ? (e: MouseEvent) => e.stopPropagation() : undefined}
-                                        >
-                                            {flexRender(actionsCell.column.columnDef.cell, actionsCell.getContext())}
-                                        </div>
-                                    )}
+                                    <MobileRecordCardBody cells={cells} clickable={!!onRowClick} />
                                 </div>
                             )
                         })

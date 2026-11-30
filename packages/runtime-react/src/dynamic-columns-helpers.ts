@@ -168,3 +168,36 @@ export function resolveColumnOptions(args: {
         return source === label && !opt.labelKey ? opt : { ...opt, label }
     })
 }
+
+/**
+ * A postal address stored as jsonb (the checkout's `shipping_address`, or the
+ * `{ text }` a free-form one is wrapped in) as ONE readable line: street,
+ * neighborhood, «zip city», state, country. A plain string passes through.
+ * Returns '' when there is nothing to show. Never includes phone or recipient:
+ * a list cell says where it goes, not how to reach the buyer.
+ */
+export function formatAddressLine(value: unknown): string {
+    if (typeof value === 'string') return value.trim()
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return ''
+    const a = value as Record<string, unknown>
+    const pick = (...keys: string[]) => {
+        for (const k of keys) {
+            const v = a[k]
+            if (typeof v === 'string' && v.trim()) return v.trim()
+        }
+        return ''
+    }
+    const text = pick('text', 'full', 'formatted')
+    if (text) return text
+    const place = [pick('zip', 'postal_code'), pick('city')].filter(Boolean).join(' ')
+    return [
+        pick('address1', 'address', 'street'),
+        pick('address2'),
+        pick('neighborhood'),
+        place,
+        pick('province', 'state'),
+        pick('country_code', 'country'),
+    ]
+        .filter(Boolean)
+        .join(', ')
+}
