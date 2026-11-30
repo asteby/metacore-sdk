@@ -75,6 +75,7 @@ import { AssistInterview } from '../assist-interview'
 import { RecordPrefillBar } from '../record-prefill-bar'
 import { FieldCell } from '../field-grid'
 import { isNullableBooleanField, omitUntouchedNullBooleans, usesTriState } from '../nullable-boolean'
+import { isUnreadableColumn, omitUnreadableUntouched } from '../unreadable-fields'
 import { NullBooleanMark, TriStateBooleanField } from '../tri-state-boolean'
 import { isNilUuid, normalizeNilUuid } from '../nil-uuid'
 import { normalizeRefFieldsForSubmit, withInlineChildren } from './normalize-submit'
@@ -928,6 +929,9 @@ function DynamicRecordDialogImpl({
     const [formValues, setFormValues] = useState<Record<string, any>>({})
     // Derived fields (`deriveFrom`) the user has typed in by hand: no longer derived.
     const manualDerived = useRef<Set<string>>(new Set())
+    // Valores con los que se sembro el formulario de edicion: base para saber que
+    // columnas no legibles (ausentes del registro) el usuario NO toco.
+    const seededValues = useRef<Record<string, any>>({})
     // Classes of the record's category (plus those its saved data carries), for
     // `visible_when.class` fields.
     const attributeClasses = useAttributeClasses(api, modalMeta, formValues, record)
@@ -1194,6 +1198,7 @@ function DynamicRecordDialogImpl({
                     }
                 }
             }
+            seededValues.current = initial
             setFormValues(initial)
         }
 
@@ -1469,6 +1474,9 @@ function DynamicRecordDialogImpl({
         // Edición: un booleano NULL que nadie tocó no viaja (conserva el NULL).
         if (mode === 'edit' && record) {
             payload = omitUntouchedNullBooleans(payload, modalMeta.fields, (k) => resolvePath(record, k))
+            // Columna que el rol escribe pero no lee (no vino en el registro): si no la
+            // toco, no viaja vacia ni pisa el valor guardado.
+            payload = omitUnreadableUntouched(payload, modalMeta.fields, (k) => resolvePath(record, k), seededValues.current)
         }
 
         if (
@@ -2021,6 +2029,14 @@ function FieldRow({ field, record, value, mode, onChange, setValues, error, lock
 
             {error && mode !== 'view' && (
                 <p className="text-destructive text-xs mt-1">{error}</p>
+            )}
+
+            {mode === 'edit' && !isEditReadonly && record && isUnreadableColumn(field, (k) => resolvePath(record, k)) && (
+                <p className="text-muted-foreground text-xs mt-1" data-aby-unreadable={field.key}>
+                    {t('dynamic.field_unreadable', {
+                        defaultValue: 'No tienes permiso para ver este campo. Déjalo vacío para conservar el valor actual.',
+                    })}
+                </p>
             )}
         </div>
     )
