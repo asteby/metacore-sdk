@@ -103,11 +103,12 @@ describe('rowCurrency', () => {
 })
 
 describe('currencyTotalLines', () => {
-    it("scope first, then alphabetical; '' joins the scope currency", () => {
+    it("scope first, then alphabetical; '' is ALWAYS its own last line, even with a scope currency", () => {
         expect(currencyTotalLines({ USD: 2046.72, '': 10, MXN: 23067.3, EUR: 1 }, 'mxn')).toEqual([
-            { code: 'MXN', value: 23077.3 },
+            { code: 'MXN', value: 23067.3 },
             { code: 'EUR', value: 1 },
             { code: 'USD', value: 2046.72 },
+            { code: '', value: 10 },
         ])
     })
     it('accepts decimal strings and drops non-numeric entries', () => {

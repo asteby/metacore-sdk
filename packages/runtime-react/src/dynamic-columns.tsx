@@ -162,9 +162,11 @@ export const formatAggregateTotal = (
 /**
  * The footer/lane lines of a column whose rows carry their own currency: one
  * formatted figure per currency (`meta.by_currency[col]`), the scope currency
- * first, the '' group joined to it. Returns null when the column has no
- * per-currency breakdown (old server, single-currency column) so the caller
- * keeps the plain total. Never converts: each line is in its own currency.
+ * first, the '' group (rows with no currency) last and apart as its own
+ * "no currency" line. Returns null when the column has no per-currency
+ * breakdown (old server, single-currency column) so the caller keeps the plain
+ * total. A lone '' group is the whole column's figure and reads in the
+ * column/scope currency; next to other groups it is its own marked line. Never converts: each line is in its own currency.
  */
 export const formatAggregateLines = (
     col: ColumnDefinition,
@@ -176,7 +178,11 @@ export const formatAggregateLines = (
     if (lines.length === 0) return null
     return lines.map((l) => ({
         code: l.code,
-        text: formatAggregateTotal(col, l.value, currency, locale, l.code),
+        // Next to real currencies the '' group prints neutral + marker: it must not borrow the scope currency.
+        text:
+            l.code === '' && lines.length > 1
+                ? formatMoney(l.value, '', columnMoneyOptions(col, locale)) || '—'
+                : formatAggregateTotal(col, l.value, currency, locale, l.code),
     }))
 }
 
