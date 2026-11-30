@@ -265,6 +265,7 @@
     "inactive": "Inactivo",
     "select": "Seleccionar",
     "select_placeholder": "Seleccionar...",
+    "field_unreadable": "No tienes permiso para ver este campo. Déjalo vacío para conservar el valor actual.",
     "new": "Nuevo",
     "created": "Creado",
     "updated": "Actualizado",

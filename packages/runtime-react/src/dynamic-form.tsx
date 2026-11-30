@@ -1,6 +1,7 @@
 // Minimal standalone DynamicForm. Factored from the dynamic-record-dialog
 // pattern + ActionFieldDef renderer so callers can reuse the form layout
 // outside the full record-edit modal.
+import { isUnreadableColumn } from './unreadable-fields'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { groupFieldsBySection, type FormLayout } from './form-layout'
 import { FieldSection, WizardProgress } from './form-layout-ui'
@@ -240,6 +241,13 @@ export function DynamicForm({
             for (const f of visibleFields) {
                 if (!isBooleanField(f) || touched.current.has(f.key)) continue
                 if (data[f.key] == null) delete data[f.key]
+            }
+            // Columna que el rol escribe pero no lee (ausente del registro): si el
+            // usuario no la toco, no viaja vacia ni pisa el valor guardado.
+            for (const f of visibleFields) {
+                if (touched.current.has(f.key)) continue
+                if (data[f.key] !== '' && data[f.key] != null) continue // un default con valor no se toca
+                if (isUnreadableColumn(f, (k) => initialValues[k])) delete data[f.key]
             }
         }
         setSubmitting(true)
