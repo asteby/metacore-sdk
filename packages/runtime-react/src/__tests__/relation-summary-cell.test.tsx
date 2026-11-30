@@ -29,8 +29,7 @@ describe('RelationSummaryCell', () => {
         const list = screen.getByRole('list', { name: 'Productos' })
         expect(list.querySelectorAll('li')).toHaveLength(3)
         expect(screen.getByText('2 x Whey')).toBeTruthy()
-        expect(screen.getByText('+3 más')).toBeTruthy()
-        expect(list.getAttribute('title')).toBe('2 x Whey, 1 x Creatina')
+        expect(screen.getByText('y 3 más')).toBeTruthy()
     })
     it('uses the i18n label with the count', () => {
         const t = (k: string, o?: Record<string, unknown>) => (k === 'datatable.relation_summary_more' ? `${o?.count} more` : k)
@@ -40,6 +39,10 @@ describe('RelationSummaryCell', () => {
     it('shows no more-label when everything fits', () => {
         const { container } = render(<RelationSummaryCell value={{ items: ['a'], total: 1, more: 0, text: 'a' }} />)
         expect(container.querySelector('[data-relation-summary-more]')).toBeNull()
+    })
+    it('says «y N más» when nothing is shown but children exist, never a meaningless dash', () => {
+        const { container } = render(<RelationSummaryCell value={{ items: [], total: 4, more: 4, text: '' }} />)
+        expect(container.textContent).toBe('y 4 más')
     })
     it('renders a dash for no summary / empty / malformed values', () => {
         for (const v of [undefined, null, { items: [], total: 0, more: 0, text: '' }, 'oops']) {

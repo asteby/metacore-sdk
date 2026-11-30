@@ -1414,7 +1414,7 @@ export function makeDefaultGetDynamicColumns(
                             return renderRelationBadges(value, col)
 
                         case 'relation_summary':
-                            return <RelationSummaryCell value={value} t={t as any} label={col.label} />
+                            return <RelationSummaryCell value={value} t={t as any} label={translatedLabel} />
 
                         case 'address': {
                             const line = formatAddressLine(value)

@@ -73,7 +73,7 @@ describe('DynamicTable relation_summary column', () => {
         // Table row + mobile card both render the cell.
         expect(screen.getAllByText('2 x Whey').length).toBeGreaterThanOrEqual(2)
         expect(screen.getAllByText('1 x Creatina').length).toBeGreaterThanOrEqual(2)
-        expect(screen.getAllByText('+3 más').length).toBeGreaterThanOrEqual(2)
+        expect(screen.getAllByText('y 3 más').length).toBeGreaterThanOrEqual(2)
         expect(document.querySelectorAll('ul[data-relation-summary]').length).toBeGreaterThanOrEqual(2)
     })
 })

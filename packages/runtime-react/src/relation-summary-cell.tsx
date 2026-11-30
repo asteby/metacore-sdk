@@ -33,16 +33,17 @@ export interface RelationSummaryCellProps {
 
 export const RelationSummaryCell: React.FC<RelationSummaryCellProps> = ({ value, t, label }) => {
     const s = parseRelationSummary(value)
-    if (!s || s.items.length === 0) return <span className="text-muted-foreground">-</span>
+    // Nothing to show: no items and nothing beyond them. (items empty with more > 0 still says «y N más».)
+    if (!s || (s.items.length === 0 && s.more === 0)) return <span className="text-muted-foreground">-</span>
     const moreText = t
-        ? t('datatable.relation_summary_more', { count: s.more, defaultValue: '+{{count}} más' })
-        : `+${s.more} más`
-    // The full text stays reachable by keyboard and in the tooltip, not only through hover.
+        ? t('datatable.relation_summary_more', { count: s.more, defaultValue: 'y {{count}} más' })
+        : `y ${s.more} más`
+    // Every shown item is real text in the DOM (reachable by keyboard and screen readers); the list is named
+    // after the column header.
     return (
         <ul
             className="m-0 flex max-w-[320px] list-none flex-wrap items-center gap-1 p-0"
             aria-label={label}
-            title={s.text}
             data-relation-summary
         >
             {s.items.map((item, i) => (
@@ -53,7 +54,11 @@ export const RelationSummaryCell: React.FC<RelationSummaryCellProps> = ({ value,
                 </li>
             ))}
             {s.more > 0 && (
-                <li className="text-xs text-muted-foreground" data-relation-summary-more>
+                // Same overflow pill as ChipsCell.
+                <li
+                    className="rounded-full bg-muted px-1.5 py-0 text-[10px] font-medium text-muted-foreground"
+                    data-relation-summary-more
+                >
                     {moreText.includes('{{count}}') ? moreText.replace('{{count}}', String(s.more)) : moreText}
                 </li>
             )}
