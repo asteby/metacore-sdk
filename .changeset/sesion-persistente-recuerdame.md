@@ -14,3 +14,4 @@ Sesion persistente ("Recuerdame"), aditivo y opt-in.
 - `SessionsPanel` accesible (estado con `role=status`, error con `role=alert`, boton con `aria-label` del dispositivo).
 - El peer `@asteby/metacore-ui` se publica como `>=2.40.0 <3`.
 - El refresher envia `X-Requested-With` (fuerza preflight CORS: proteccion CSRF de la cookie) y un 4xx no reintentable (distinto de 409/429) con el token ya caducado termina la sesion en vez de dejar la app rota.
+- Un contador de generacion en el manager: tras `stop()`+`start()` (otro usuario inicia sesion) un refresh anterior no puede escribir su respuesta ni se reutiliza su promesa en vuelo. Los codigos `bad_origin`/`bad_request` del refresh (error de configuracion) nunca cierran la sesion. `runSignOut` exportado (orden: stop, servidor, reset).

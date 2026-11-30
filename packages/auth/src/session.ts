@@ -24,7 +24,7 @@ export type RefreshResult =
   | { kind: 'ok'; token: string }
   | { kind: 'ended' }
   | { kind: 'retry' }
-  | { kind: 'error'; status?: number }
+  | { kind: 'error'; status?: number; code?: string }
 
 export interface SessionManagerOptions {
   /** Performs one refresh round trip (see `createCookieRefresher`). */
@@ -90,6 +90,9 @@ export function jwtExpiryMs(token: string | null | undefined): number | null {
   }
 }
 
+/** Server codes that mean "this client is misconfigured", not "the session is over". */
+const CONFIG_ERROR_CODES = ['bad_origin', 'bad_request']
+
 type ChannelMessage = { type: 'token'; token: string } | { type: 'ended' }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
@@ -102,6 +105,10 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
   const now = opts.now ?? (() => Date.now())
 
   let stopped = false
+  // Bumped on every stop() and start(): a refresh that began under an older
+  // generation (a previous user's session) can never write its answer.
+  let generation = 0
+  let inflightGen = -1
   let failures = 0
   let inflight: Promise<string | null> | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -120,13 +127,13 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
     return !!token && exp !== null && exp - now() > leewayMs
   }
 
-  async function roundTrip(startedWith: string | null | undefined): Promise<string | null> {
+  async function roundTrip(startedWith: string | null | undefined, gen: number): Promise<string | null> {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       // Another tab may have refreshed while we waited for the lock / retried.
       const current = opts.getToken()
       if (current && current !== startedWith && isFresh(current)) return current
 
-      if (stopped) return null
+      if (stopped || gen !== generation) return null
       let res: RefreshResult
       try {
         res = await opts.refresh()
@@ -134,7 +141,7 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
         res = { kind: 'error' }
       }
       // Signed out while the request was in flight: drop the answer.
-      if (stopped) return null
+      if (stopped || gen !== generation) return null
       switch (res.kind) {
         case 'ok':
           failures = 0
@@ -156,9 +163,13 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
           // the access token is ALREADY expired cannot be retried into health
           // (bad origin, forbidden, gone): end the session instead of leaving a
           // broken app. Network errors and 5xx stay transient.
+          // Configuration errors (wrong origin, missing header) are NOT the user's
+          // credentials failing: they must never sign anyone out.
           const status = res.kind === 'error' ? res.status : undefined
+          const code = res.kind === 'error' ? res.code : undefined
           const expired = (jwtExpiryMs(opts.getToken()) ?? 0) <= now()
-          if (status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 429 && expired) {
+          const configError = code !== undefined && CONFIG_ERROR_CODES.includes(code)
+          if (status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 429 && expired && !configError) {
             post({ type: 'ended' })
             opts.onSessionEnded()
             return null
@@ -178,19 +189,22 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
     // No local session (signed out, or never signed in): nothing to refresh.
     // A refresh cookie alone must never sign anyone back in.
     if (stopped || !opts.getToken()) return Promise.resolve(null)
-    if (inflight) return inflight
+    if (inflight && inflightGen === generation) return inflight
     const startedWith = opts.getToken()
+    const gen = generation
     const run = async () => {
       const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined
       if (locks?.request) {
-        return locks.request(lockName, () => roundTrip(startedWith))
+        return locks.request(lockName, () => roundTrip(startedWith, gen))
       }
-      return roundTrip(startedWith)
+      return roundTrip(startedWith, gen)
     }
-    inflight = run().finally(() => {
-      inflight = null
+    const p: Promise<string | null> = run().finally(() => {
+      if (inflight === p) inflight = null
     })
-    return inflight
+    inflight = p
+    inflightGen = gen
+    return p
   }
 
   function ensureFresh(): Promise<string | null> {
@@ -221,6 +235,7 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
 
   function stop() {
     stopped = true
+    generation++
     if (timer) clearTimeout(timer)
     timer = null
     offWake?.()
@@ -232,6 +247,7 @@ export function createSessionManager(opts: SessionManagerOptions): SessionManage
   function start(): () => void {
     stop() // idempotent restart: never stack listeners
     stopped = false
+    generation++
     failures = 0
     schedule(opts.getToken())
     const onWake = () => {
@@ -320,7 +336,8 @@ export function createCookieRefresher(o: CookieRefresherOptions): () => Promise<
       }
       if (res.status === 401) return { kind: 'ended' }
       if (res.status === 409) return { kind: 'retry' }
-      return { kind: 'error', status: res.status }
+      const code = (res.data as { code?: unknown } | null)?.code
+      return { kind: 'error', status: res.status, code: typeof code === 'string' ? code : undefined }
     } catch {
       return { kind: 'error' }
     }

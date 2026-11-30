@@ -1,6 +1,7 @@
 import { useNavigate, useLocation } from '@tanstack/react-router'
 import { ConfirmDialog } from '@asteby/metacore-ui/dialogs'
 import { useAuthStore } from '../store'
+import { runSignOut } from './run-sign-out'
 
 export interface SignOutDialogProps {
   open: boolean
@@ -43,13 +44,7 @@ export function SignOutDialog({
   const { auth } = useAuthStore()
 
   const handleSignOut = async () => {
-    sessionManager?.stop()
-    try {
-      await onServerSignOut?.()
-    } catch {
-      /* the local sign-out must never depend on the network */
-    }
-    auth.reset()
+    await runSignOut({ sessionManager, onServerSignOut, reset: auth.reset })
     const currentPath = location.href
     navigate({
       to: signInPath as never,
