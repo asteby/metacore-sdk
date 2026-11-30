@@ -58,6 +58,7 @@ import { OptionsContext } from './options-context'
 import { DynamicIcon, Icon, isLucideIconName } from './dynamic-icon'
 import { CollectionCell } from './collection-cell'
 import { columnCardRole } from './card-roles'
+import { RelationSummaryCell } from './relation-summary-cell'
 import { ChipsCell, MeterCell, SwatchCell } from './rich-cells'
 import { isNilUuid, normalizeNilUuid } from './nil-uuid'
 import { useOptionsResolver } from './use-options-resolver'
@@ -1411,6 +1412,9 @@ export function makeDefaultGetDynamicColumns(
 
                         case 'relation-badge-list':
                             return renderRelationBadges(value, col)
+
+                        case 'relation_summary':
+                            return <RelationSummaryCell value={value} t={t as any} label={translatedLabel} />
 
                         case 'address': {
                             const line = formatAddressLine(value)

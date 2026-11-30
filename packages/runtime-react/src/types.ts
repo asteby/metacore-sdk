@@ -498,6 +498,7 @@ export interface ColumnDefinition {
         | 'select'
         | 'search'
         | 'relation-badge-list'
+        | 'relation_summary'
         | 'avatar'
         | 'boolean'
         | 'phone'

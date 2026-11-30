@@ -312,6 +312,7 @@
   },
   "datatable": {
     "search_placeholder": "Search...",
+    "relation_summary_more": "and {{count}} more",
     "filter_by_date": "Filter by date",
     "no_results_title": "No results found",
     "no_results_description": "There is no data to display right now.",
