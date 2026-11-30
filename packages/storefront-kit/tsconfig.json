@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "types": []
+  },
+  "include": [
+    "src/**/*"
+  ],
+  "exclude": [
+    "src/server/**/*",
+    "src/**/*.test.ts",
+    "src/bundle-guard.ts",
+    "src/__fixtures__/**/*"
+  ]
+}

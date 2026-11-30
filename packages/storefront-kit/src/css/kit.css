@@ -1,0 +1,8 @@
+/*
+ * @asteby/storefront-kit/css
+ *
+ * Skeleton: no rules yet. Once the kit ships UI it will add here the `@source` lines Tailwind needs to scan the
+ * installed SDK packages (Tailwind skips node_modules), so a store imports this one file instead of listing paths:
+ *
+ *   @import '@asteby/storefront-kit/css';
+ */
