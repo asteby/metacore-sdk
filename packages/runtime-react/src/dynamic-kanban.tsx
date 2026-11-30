@@ -158,7 +158,7 @@ import { PortalDragOverlay } from './portal-drag-overlay'
 import { objectLabel } from './dynamic-relation-helpers'
 import { useMetadataCache } from './metadata-cache'
 import { cacheScope } from './cache-scope'
-import { addToCurrencyGroup, columnCurrencyField, currencyCode, currencyKey } from './money'
+import { addToCurrencyGroup, columnCurrencyField, currencyCode, currencyKey, withRootCurrencyField } from './money'
 import { getNestedValue } from './dynamic-columns-helpers'
 import { useRecordMutationTick } from './use-record-mutation-tick'
 import { useOptionsResolver } from './use-options-resolver'
@@ -1085,7 +1085,10 @@ function DynamicKanbanBoard({
         enabled: !!laneSource,
     })
     const metadata = useMemo(
-        () => (routedMetadata && laneSource ? withRefLanes(routedMetadata, laneOptions) : routedMetadata),
+        () =>
+            withRootCurrencyField(
+                routedMetadata && laneSource ? withRefLanes(routedMetadata, laneOptions) : routedMetadata,
+            ),
         [routedMetadata, laneSource, laneOptions],
     )
     // The stage customisations belong to the stage column: off on another grouping.

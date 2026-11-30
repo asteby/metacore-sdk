@@ -100,12 +100,13 @@ const defaultGetImageUrl = (path: string) => path
 const EmptyCell = () => <span className="text-muted-foreground">-</span>
 
 /**
- * Resolves the active currency for a column: the column's explicit currency
- * style wins, then the org-level fallback (org config, like `timeZone`), then
- * 'USD' as a last resort.
+ * Resolves the currency of a column's FIGURES that carry no code of their own:
+ * the column's explicit currency style wins, then the scope currency the host
+ * names (a single branch). '' when neither exists: the figure then prints
+ * neutral with the "sin moneda" marker, never a guessed currency.
  */
-export const resolveCurrency = (col: ColumnDefinition, orgCurrency?: string): string =>
-    styleCfg(col, 'currency') || orgCurrency || 'USD'
+export const resolveCurrency = (col: ColumnDefinition, scopeCurrency?: string): string =>
+    styleCfg(col, 'currency') || scopeCurrency || ''
 
 const formatNumber = (
     value: number,

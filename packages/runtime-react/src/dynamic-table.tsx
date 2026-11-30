@@ -15,6 +15,7 @@ import { columnCardRole, orderColumnsByCardRole } from './card-roles'
 import { useEffect, useState, useMemo, useCallback, useRef, type MouseEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTimeZone, useCurrency, useNumberLocale } from './org-runtime-context'
+import { withRootCurrencyField } from './money'
 import { format } from 'date-fns'
 import type { DateRange } from 'react-day-picker'
 import { useVirtualizer } from '@tanstack/react-virtual'
@@ -459,7 +460,9 @@ export function DynamicTable({
     const { getMetadata, setMetadata: cacheMetadata } = useMetadataCache()
     const cachedMeta = getMetadata(model)
 
-    const [metadata, setMetadata] = useState<TableMetadata | null>(cachedMeta || null)
+    const [serverMetadata, setMetadata] = useState<TableMetadata | null>(cachedMeta || null)
+    // The model-level `currency_field` the server serves reaches every money column.
+    const metadata = useMemo(() => withRootCurrencyField(serverMetadata), [serverMetadata])
     // Read the row-data cache ONCE at mount (before the fetch effects run) so the
     // first paint uses the previous rows for this exact view instead of skeletons.
     const bootDataRef = useRef<TableDataCacheEntry | null | undefined>(undefined)
