@@ -45,3 +45,18 @@ export type {
   NotificationsDropdownLabels,
   NotificationsDropdownProps,
 } from './types'
+export {
+  NotificationPreferencesPanel,
+  RoleNotificationCeilingPanel,
+  useNotificationPreferences,
+  useRoleNotificationCeilings,
+  createNotificationPreferencesClient,
+  type NotificationPreferencesClient,
+  type NotificationPreferencesLabels,
+  type NotificationRuleInfo,
+  type NotificationRuleGroup,
+  type NotificationChoice,
+  type NotificationChoiceMode,
+  type MyNotificationCatalog,
+  type RoleCeilingData,
+} from './preferences'
