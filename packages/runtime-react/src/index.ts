@@ -560,6 +560,7 @@ export {
     rowCurrency,
     columnCurrencyField,
     currencyTotalLines,
+    noCurrencyLabelFor,
     currencyCode,
     currencyKey,
     toMoneyNumber,

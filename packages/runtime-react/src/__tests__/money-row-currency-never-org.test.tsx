@@ -112,6 +112,28 @@ describe('rowCurrency / formatMoney: nothing is invented', () => {
         expect(rowCurrency(money('t'), {}, 'MXN')).toBe('MXN')
         expect(rowCurrency(money('t'), {}, undefined)).toBe('')
     })
+    it('a column that DECLARES its source never borrows another column when the row leaves it empty', () => {
+        // change_amount is base money; its own code is empty, the sibling currency_code is another currency.
+        const row = { currency_code: 'USD', change_currency_code: '' }
+        const col = money('change_amount', { currency_field: 'change_currency_code' })
+        expect(rowCurrency(col, row, undefined)).toBe('')
+        expect(rowCurrency(col, row, 'MXN')).toBe('MXN')
+        expect(formatMoney(5, rowCurrency(col, row), { locale: 'en-US' })).toBe('5.00 sin moneda')
+        // the convention still serves a column that names no source (old server)
+        expect(rowCurrency(money('amount'), row, 'MXN')).toBe('USD')
+    })
+    it('the marker is translated (es/en) and noCurrencyLabel overrides it', () => {
+        expect(formatMoney(1, '', { locale: 'en-US', language: 'en' })).toBe('1.00 no currency')
+        expect(formatMoney(1, '', { locale: 'en-US', language: 'es-MX' })).toBe('1.00 sin moneda')
+        expect(formatMoney(1, '', { locale: 'en-US', language: 'fr' })).toBe('1.00 sin moneda')
+        expect(formatMoney(1, '', { locale: 'en-US', language: 'en', noCurrencyLabel: 'n/a' })).toBe('1.00 n/a')
+        expect((M as any).noCurrencyLabelFor('en')).toBe('no currency')
+    })
+    it('footer lines: the empty group stays apart even WITH a scope currency; alone it is the whole column figure', () => {
+        const col = money('total', { aggregate: 'sum', currency_field: 'currency' })
+        expect(formatAggregateByCurrency(col, { MXN: 5, '': 2 }, 'MXN', 'en-US')).toEqual(['MX$5.00', '2.00 sin moneda'])
+        expect(formatAggregateByCurrency(col, { '': 2 }, 'MXN', 'en-US')).toEqual(['MX$2.00'])
+    })
     it('no currency at all: neutral number + marker, never MXN or USD', () => {
         expect(formatMoney(119.98, '', { locale: 'en-US' })).toBe('119.98 sin moneda')
         expect(formatMoney(119.98, '', { locale: 'en-US', noCurrencyLabel: 'no currency' })).toBe('119.98 no currency')
@@ -181,6 +203,6 @@ describe('Gods: DynamicTable "Pedidos online" in an MXN organization', () => {
 describe('aggregate lines without a scope currency', () => {
     it("'' is its own marked line, never merged into USD/MXN", () => {
         const col = money('total', { aggregate: 'sum', currency_field: 'currency' })
-        expect(formatAggregateByCurrency(col, { USD: 1, '': 2 }, undefined, 'en-US')).toEqual(['2.00 sin moneda', '$1.00'])
+        expect(formatAggregateByCurrency(col, { USD: 1, '': 2 }, undefined, 'en-US')).toEqual(['$1.00', '2.00 sin moneda'])
     })
 })

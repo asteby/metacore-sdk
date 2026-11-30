@@ -5,16 +5,26 @@
 //   - An amount is printed in the currency OF ITS ROW: the column named by
 //     `styleConfig.currency_field` (stamped by the kernel), else the column's
 //     fixed currency, else by convention a `currency_code` / `currency` /
-//     `moneda` column of the row. Only a row that carries NO code falls back to
+//     `moneda` column of the row. The convention applies ONLY when the column
+//     names no source: a column that declares `currency_field` and whose row
+//     leaves it empty never borrows ANOTHER column's code (it may be a
+//     different currency, e.g. a base amount next to a source-currency code).
+//     Only a row that carries NO code falls back to
 //     the scope currency, and the scope currency is NEVER the organization's
 //     when the host could not name one (an "all branches" view): then the number
 //     prints neutral with a "sin moneda" marker. Nothing is ever invented
 //     (no MXN, no USD).
 //   - NEVER an implicit conversion: amounts of different currencies are never
-//     added together — a total is one figure per currency.
+//     added together — a total is one figure per currency. The group with NO
+//     currency is always its own line ("sin moneda" / "no currency"), never
+//     joined to a real currency, in the list footer and in the board lanes.
+//   - The "no currency" marker is translated (es/en) through the host's i18n
+//     (key `money.no_currency`) and `noCurrencyLabel` overrides it.
 //   - NEVER throws: an invalid / non-ISO / empty code renders `<code> 1,234.56`.
+import * as ReactI18next from 'react-i18next'
 import type { ColumnDefinition } from './types'
 import { getNestedValue, styleCfg } from './dynamic-columns-helpers'
+import { baseLanguage, bundledTranslator, type TranslationBundles } from './bundled-translation'
 
 /**
  * Row columns that, by convention, hold a row's ISO currency when the metadata
@@ -23,8 +33,55 @@ import { getNestedValue, styleCfg } from './dynamic-columns-helpers'
  */
 export const CONVENTION_CURRENCY_FIELDS = ['currency_code', 'currency', 'moneda'] as const
 
-/** Marker printed next to an amount whose currency cannot be known. */
-export const NO_CURRENCY_LABEL = 'sin moneda'
+/** Host i18n key of the marker; the host can override it per tenant. */
+export const NO_CURRENCY_KEY = 'money.no_currency'
+
+/** Marker printed next to an amount whose currency cannot be known, per language. */
+export const NO_CURRENCY_BUNDLES: TranslationBundles = {
+    es: { [NO_CURRENCY_KEY]: 'sin moneda' },
+    en: { [NO_CURRENCY_KEY]: 'no currency' },
+}
+
+/** Spanish text of the marker (the default language of the bundle). */
+export const NO_CURRENCY_LABEL = NO_CURRENCY_BUNDLES.es[NO_CURRENCY_KEY]
+
+interface HostI18nLike {
+    language?: string
+    isInitialized?: boolean
+    exists?: (key: string, opts?: Record<string, unknown>) => boolean
+    t?: (key: string, opts?: Record<string, unknown>) => unknown
+}
+
+/** The host's global i18next instance, or undefined when there is none (or react-i18next is stubbed). */
+function hostI18n(): HostI18nLike | undefined {
+    try {
+        return (ReactI18next.getI18n?.() as unknown as HostI18nLike | undefined) ?? undefined
+    } catch {
+        return undefined
+    }
+}
+
+/**
+ * The marker in the host's language (its i18next, else `<html lang>`, else
+ * Spanish), the host's own `money.no_currency` string winning when it has one.
+ * `language` forces the bundled text (tests, previews). Pure: usable outside React.
+ */
+export function noCurrencyLabelFor(language?: string): string {
+    const host = hostI18n()
+    const html = typeof document !== 'undefined' ? document.documentElement?.lang ?? '' : ''
+    const lang = baseLanguage(language || host?.language || html) || 'es'
+    if (
+        !language &&
+        host &&
+        host.isInitialized !== false &&
+        typeof host.t === 'function' &&
+        host.exists?.(NO_CURRENCY_KEY, { lng: lang })
+    ) {
+        const out = host.t(NO_CURRENCY_KEY, { lng: lang })
+        if (typeof out === 'string' && out !== '' && out !== NO_CURRENCY_KEY) return out
+    }
+    return bundledTranslator(NO_CURRENCY_BUNDLES, lang, 'es')(NO_CURRENCY_KEY)
+}
 
 const ISO_LIKE = /^[A-Za-z]{3}$/
 const DEFAULT_DECIMALS = 2
@@ -40,8 +97,10 @@ export interface FormatMoneyOptions {
     locale?: string
     /** Currency of the scope (single active branch) used when `code` is empty. */
     fallback?: string
-    /** Text next to an amount with no resolvable currency. Default "sin moneda". */
+    /** Text next to an amount with no resolvable currency. Default: translated "sin moneda" / "no currency". */
     noCurrencyLabel?: string
+    /** UI language for the default marker; default the host's. */
+    language?: string
 }
 
 function plainNumber(
@@ -101,7 +160,7 @@ export function formatMoney(amount: unknown, code: unknown, opts: FormatMoneyOpt
     const active = currencyCode(code) || currencyCode(opts.fallback)
     const locale = opts.locale || undefined
     const fraction = { minimumFractionDigits: decimals, maximumFractionDigits: decimals }
-    if (!active) return `${plainNumber(num, locale, fraction, decimals)} ${opts.noCurrencyLabel || NO_CURRENCY_LABEL}`
+    if (!active) return `${plainNumber(num, locale, fraction, decimals)} ${opts.noCurrencyLabel || noCurrencyLabelFor(opts.language)}`
     try {
         return new Intl.NumberFormat(locale, { style: 'currency', currency: active, ...fraction }).format(num)
     } catch {
@@ -143,10 +202,12 @@ export function conventionRowCurrency(row: unknown): string {
 /**
  * The currency of ONE row's amount, the single rule every surface shares:
  * the column the money column names in `styleConfig.currency_field`; else the
- * column's fixed `currency`; else the row's conventional currency column;
- * else `fallback` (the scope currency, only when the host could name one).
+ * column's fixed `currency`; else, ONLY when the column names no source, the
+ * row's conventional currency column; else `fallback` (the scope currency, only
+ * when the host could name one). A column that declares its source and finds it
+ * empty NEVER reads another column (it could hold a different currency).
  * Returns '' when none resolves: NEVER the organization's currency and never a
- * guessed one; `formatMoney` then prints the neutral "sin moneda" form.
+ * guessed one; `formatMoney` then prints the neutral "no currency" form.
  */
 export function rowCurrency(
     col: Pick<ColumnDefinition, 'styleConfig'>,
@@ -158,7 +219,7 @@ export function rowCurrency(
     return (
         fromRow ||
         currencyCode(styleCfg(col, 'currency')) ||
-        conventionRowCurrency(row) ||
+        (field ? '' : conventionRowCurrency(row)) ||
         currencyCode(fallback)
     )
 }
@@ -199,10 +260,10 @@ export interface CurrencyTotal {
 
 /**
  * Turns a `{ <code|''>: amount }` map (the aggregate endpoint's
- * `meta.by_currency[col]`) into display lines: the '' group (rows with no code)
- * joins the scope currency, the scope currency comes first, the rest
- * alphabetically. Non-numeric entries are dropped. Amounts of different
- * currencies are NEVER merged.
+ * `meta.by_currency[col]`) into display lines: the scope currency first, the
+ * rest alphabetically, and the '' group (rows with no code) ALWAYS last and
+ * apart: it never joins a real currency (not even the scope's). Non-numeric
+ * entries are dropped. Amounts of different currencies are NEVER merged.
  */
 export function currencyTotalLines(
     groups: Record<string, unknown> | null | undefined,
@@ -214,14 +275,24 @@ export function currencyTotalLines(
     for (const [rawCode, rawValue] of Object.entries(groups)) {
         const n = toMoneyNumber(rawValue)
         if (n === null) continue
-        const code = currencyKey(rawCode) || scopeKey
+        const code = currencyKey(rawCode)
         // Same-currency rounding noise (0.1 + 0.2) is trimmed; different codes never meet.
         merged.set(code, Number(((merged.get(code) ?? 0) + n).toFixed(10)))
     }
     return [...merged.entries()]
         .map(([code, value]) => ({ code, value }))
         .sort((a, b) =>
-            a.code === scopeKey ? -1 : b.code === scopeKey ? 1 : a.code.localeCompare(b.code),
+            a.code === b.code
+                ? 0
+                : a.code === ''
+                  ? 1
+                  : b.code === ''
+                    ? -1
+                    : a.code === scopeKey
+                      ? -1
+                      : b.code === scopeKey
+                        ? 1
+                        : a.code.localeCompare(b.code),
         )
 }
 
