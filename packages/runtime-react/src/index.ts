@@ -583,6 +583,9 @@ export {
     type DynamicColumnsHelpers,
 } from './dynamic-columns'
 export { humanizeToken, localizeFieldLabel, translateMetadataLabel } from './dynamic-columns-helpers'
+export { formatAddressLine } from './dynamic-columns-helpers'
+export { columnCardRole, orderColumnsByCardRole } from './card-roles'
+export type { CardRole } from './card-roles'
 export { ChipsCell, MeterCell, SwatchCell, chipItems, validSwatches } from './rich-cells'
 export type { ChipItem, ChipsCellProps, MeterCellProps } from './rich-cells'
 export type { MetadataTranslator } from './dynamic-columns-helpers'
