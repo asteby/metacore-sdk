@@ -437,6 +437,8 @@ export type Cart = {
    * Paying a cart of another market answers `409 cart_market_mismatch`: create a new cart.
    */
   market?: string | null
+  /** Code of the destination the cart was created in; absent without destinations or from older servers. */
+  destination?: string | null
   lines: CartLine[]
   total_quantity: number
   discount_codes: CartDiscountCode[]
@@ -514,8 +516,10 @@ export type PaymentMethod = {
 
 export type PaymentMethods = {
   methods: PaymentMethod[]
-  /** Market the request acted in; `null` when none. */
+  /** Market the request acted in; `null` when none. Servers with destinations send `destination` instead. */
   market: string | null
+  /** Code of the destination OPS served the methods for (`StorefrontDestination.code`); absent from older servers. */
+  destination?: string | null
 }
 
 export type DeliveryInput = { method: DeliveryMethod; rate_id?: string; branch_id?: string }
@@ -1258,6 +1262,8 @@ export type StorefrontErrorCode =
   | 'cart_market_mismatch'
   /** `422` (contract 1.22.0): the shipping address is outside the market's countries (`strict` pricing). */
   | 'address_outside_market'
+  /** The destination is not in the destination profile (client side) or OPS does not know it: there is no fallback. */
+  | 'unknown_destination'
   | (string & {})
 
 /** One affected line of a `409 insufficient_stock`. `line_id` is `null` when the line did not exist yet (add). */

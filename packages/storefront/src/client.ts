@@ -3,6 +3,7 @@ import { CANCEL_UNSUPPORTED, StorefrontError, defaultCodeForStatus } from './err
 import { isValidPoint, type GeoPoint } from './geo.js'
 import { isTokenPublishable } from './money.js'
 import { normalizeTrackingView } from './tracking.js'
+import type { StorefrontDestinationProfile } from './destination.js'
 import {
   accountListQuery,
   appendParams,
@@ -155,6 +156,13 @@ export type StorefrontClientOptions = {
    * Ignored without `domain`.
    */
   market?: string
+  /**
+   * Destination the request is for (`StorefrontDestination.code`, from `sf.destinations.profile()`), sent as
+   * `X-Storefront-Destination` next to `X-Storefront-Domain: <host>`. OPS resolves (organization, branch) with it and answers
+   * an error for one it does not know: there is no fallback. With `destination`, `market` is ignored (it stays only as the
+   * read alias `<host>#<market>` for stores that still use it).
+   */
+  destination?: string
   /** Extra headers on every request. */
   headers?: Record<string, string>
   /**
@@ -404,7 +412,9 @@ export function createStorefrontClient(config: StorefrontClientOptions) {
       headers.set('Accept-Language', callLocale)
       headers.set(LOCALE_HEADER, callLocale)
     }
-    if (config.domain) headers.set('X-Storefront-Domain', storefrontDomainHeader(config.domain, config.market))
+    const destination = config.destination?.trim()
+    if (config.domain) headers.set('X-Storefront-Domain', storefrontDomainHeader(config.domain, destination ? undefined : config.market))
+    if (destination) headers.set(DESTINATION_HEADER, destination)
     const customerToken = options.customerToken !== undefined ? options.customerToken : config.customerToken
     if (customerToken) headers.set('X-Customer-Token', customerToken)
     if (options.reviewGrant) headers.set('X-Review-Grant', options.reviewGrant)
@@ -525,6 +535,11 @@ export function createStorefrontClient(config: StorefrontClientOptions) {
 
     shop: {
       get: (options?: RequestOptions) => get<Shop>('/storefront/shop', undefined, options),
+    },
+
+    destinations: {
+      /** Destinations of the host (`GET /storefront/destinations`): domain, path prefix, country, currency, locales, analytics. Cacheable; key it by `revision`. */
+      profile: (options?: RequestOptions) => get<StorefrontDestinationProfile>('/storefront/destinations', undefined, options),
     },
 
     /**
@@ -1085,6 +1100,9 @@ async function legacyAccountList<N>(
 }
 
 export type StorefrontClient = ReturnType<typeof createStorefrontClient>
+
+/** Header that carries the destination code (see `StorefrontClientConfig.destination`). */
+export const DESTINATION_HEADER = 'X-Storefront-Destination'
 
 /** `X-Storefront-Domain` value: the host, plus `#<market>` when a valid market code is given. */
 export function storefrontDomainHeader(domain: string, market?: string | null): string {

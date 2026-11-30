@@ -11,6 +11,7 @@
  *   directo a internet: solo se leen con `trustProxy`).
  */
 
+/** @deprecated El contrato de mercado se retira como eje: usa `StorefrontDestination` (destination.ts). */
 export type MarketInfo = {
   /** Código del mercado en OPS ("mx", "us"). */
   code: string
@@ -69,13 +70,53 @@ export function negotiateLocale(acceptLanguage: string | null | undefined, avail
 
 export type MarketSuggestion = {
   market: MarketInfo
-  /** Qué disparó la sugerencia. El país manda; el idioma solo si el CDN no dio país. */
-  reason: 'country' | 'language'
+  reason: SuggestionReason
+}
+
+/** Qué disparó una sugerencia: el país manda; el idioma solo si el CDN no dio país. */
+export type SuggestionReason = 'country' | 'language'
+
+/**
+ * Núcleo de la sugerencia por visita, compartido por `suggestMarket` y `suggestDestination` (una sola regla). Elige entre
+ * `candidates` (cada uno con los países ISO a los que sirve) el que corresponde al visitante, o `null` si no conviene
+ * sugerir: ya eligió (`chosen`), hay menos de dos opciones, es un rastreador, ya está en el actual (`isCurrent`), o no hay otro.
+ */
+export function suggestByVisit<T extends { countries: readonly string[] }>({
+  headers,
+  candidates,
+  isCurrent,
+  chosen,
+  trustProxy = true,
+}: {
+  headers: Headers
+  candidates: readonly T[]
+  isCurrent: (candidate: T) => boolean
+  chosen?: string | null
+  trustProxy?: boolean
+}): { target: T; reason: SuggestionReason } | null {
+  if (chosen || candidates.length < 2) return null
+  if (BOT.test(headers.get('user-agent') ?? '')) return null
+
+  const country = visitorCountry(headers, { trustProxy })
+  if (country) {
+    const target = candidates.find((c) => c.countries.includes(country))
+    return target && !isCurrent(target) ? { target, reason: 'country' } : null
+  }
+  // Sin país del CDN: la región del idioma del navegador ("en-US" → US), solo como pista débil.
+  for (const tag of preferredLanguages(headers.get('accept-language'))) {
+    const region = tag.split('-')[1]?.toUpperCase()
+    if (!region) continue
+    const target = candidates.find((c) => c.countries.includes(region))
+    if (target) return !isCurrent(target) ? { target, reason: 'language' } : null
+  }
+  return null
 }
 
 /**
  * ¿Conviene sugerir otro mercado a esta visita? `null` si no (ya está en el correcto, rastreador, ya eligió, o no hay otro).
  * `chosen` es el código que el comprador guardó al elegir a mano ("market" en cookie): si existe, no se vuelve a sugerir.
+ *
+ * @deprecated El contrato de mercado se retira como eje: usa `suggestDestination` (destination.ts), que comparte este núcleo.
  */
 export function suggestMarket({
   headers,
@@ -90,26 +131,15 @@ export function suggestMarket({
   chosen?: string | null
   trustProxy?: boolean
 }): MarketSuggestion | null {
-  if (chosen || markets.length < 2) return null
-  if (BOT.test(headers.get('user-agent') ?? '')) return null
-
-  const country = visitorCountry(headers, { trustProxy })
-  if (country) {
-    const target = markets.find((m) => m.countries.includes(country))
-    return target && target.code !== current ? { market: target, reason: 'country' } : null
-  }
-  // Sin país del CDN: la región del idioma del navegador ("en-US" → US), solo como pista débil.
-  for (const tag of preferredLanguages(headers.get('accept-language'))) {
-    const region = tag.split('-')[1]?.toUpperCase()
-    if (!region) continue
-    const target = markets.find((m) => m.countries.includes(region))
-    if (target) return target.code !== current ? { market: target, reason: 'language' } : null
-  }
-  return null
+  const hit = suggestByVisit({ headers, candidates: markets, isCurrent: (m) => m.code === current, chosen, trustProxy })
+  return hit ? { market: hit.target, reason: hit.reason } : null
 }
 
 /**
  * Enlaces `hreflang` para <head>: un alterno por mercado con dominio propio, más x-default (el mercado por defecto).
+ *
+ * @deprecated Asume un dominio por mercado y no cubre prefijos de ruta: usa `alternateLinks` (destination.ts), que solo
+ * anuncia los alternos que Ops confirma.
  * `path` es la ruta con query actual ("/productos/x"). Es lo que permite a buscadores servir cada país en su idioma.
  */
 export function hreflangLinks(markets: MarketInfo[], path: string, defaultMarket: string, protocol = 'https'): { hrefLang: string; href: string }[] {

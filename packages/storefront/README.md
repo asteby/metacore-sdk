@@ -288,7 +288,57 @@ classifyPaymentError(error)                                       // { kind, ret
 - `promoProgressView(cart.promotions, locale)` and `rewardLabel(reward, locale)` only format what OPS sends (`remaining`, `percent`, `reached`); never subtract or divide in the shop.
 - The mock serves `POST /checkouts/:id/payment` with outcomes by token (`tok_APRO` paid, `tok_FUND`/`tok_SECU`/`tok_EXPI`/`tok_FORM`/`tok_CALL`/`tok_OTHE` rejected, `tok_CONT` in review, `tok_3DS` challenge, `method: 'cash'` voucher), idempotency, `price_mismatch` 422, attempts cap 429 and `409` while another attempt is paid/pending; plus `PUT /carts/:id/note`, `GET /carts/:id/recommendations` and `GET /promotions`.
 
-## Domain and market (single-customer storefront)
+## Destinations (one domain per branch, optional path prefixes)
+
+A **destination** is (organization, branch) with a country, currency, locales, domain, optional
+path prefix, theme and analytics. OPS resolves it; the store reads it from the profile and never
+hardcodes hosts, prefixes or currencies. It replaces the market contract (see the next section,
+kept for compatibility).
+
+```ts
+import { createStorefrontClient, resolveDestinationFromUrl } from '@asteby/storefront'
+
+const ops = createStorefrontClient({ baseUrl, token, domain: 'godsnutrition.com' })
+const profile = await ops.destinations.profile() // GET /storefront/destinations (cache it by `revision`)
+
+// Per request: which destination is this URL? Unknown host or prefix THROWS `unknown_destination`.
+const { destination, path } = resolveDestinationFromUrl(request.url, profile)
+
+const sf = createStorefrontClient({ baseUrl, token, domain: 'godsnutrition.com', destination: destination.code })
+// -> X-Storefront-Domain: godsnutrition.com   +   X-Storefront-Destination: us
+```
+
+Rules the helpers enforce (all pure, no DOM, no network):
+
+- **Resolution.** The host narrows the candidates; inside a host the path prefix (`/us`, a whole
+  segment) decides; with no prefix, the destination without prefix of that host or the profile's
+  `default_destination`. A destination the profile does not know is an error, never a silent
+  fallback to another one. Strip framework suffixes (`.data`) before calling.
+- **Same page elsewhere.** `destinationUrlFor(dest, url, routeMap?, profile?)` returns the absolute URL
+  of the page in `dest` (prefix or branch domain), or `null` when `routeMap` says it does not exist there.
+- **hreflang.** `alternateLinks(profile, url, confirmed?)` returns `{ canonical, links }`. Only the
+  alternates OPS confirms (`[{ destination: 'us', path?: '/products/x' }]`) are announced; without
+  confirmation you get only the page itself and the canonical, because with isolated catalogs the
+  handle may not exist in another destination. Works for prefixes and for per-branch domains.
+- **Suggestion.** `suggestDestination({ headers, destinations, current, chosen })` suggests (never
+  redirects) by CDN country then by language, skips crawlers and a saved choice. It shares its core
+  (`suggestByVisit`) with the deprecated `suggestMarket`.
+- **Payment.** `paymentBlock(paymentMethods, cart, destination)` returns `'destination' | 'none' |
+  'currency' | null`: refuse to charge with data OPS served for another destination, with no usable
+  method, or with a cart in a different currency than the destination. Nothing is converted: the
+  currency of the AMOUNT always wins (`formatMoney(money, locale)`), never the destination's.
+- **Typed rejections.** `matchDestinationError(err, { cart_mismatch, not_available, address_outside,
+  unknown_destination })` runs the handler of `cart_market_mismatch`, `not_available_in_market`,
+  `address_outside_market` or `unknown_destination` and rethrows anything else.
+
+Cookies (cart and `sf_customer`) per destination stay in the store: key them by `destination.code`
+and keep the current names for the default destination.
+
+Compatibility: without `destination` the client behaves as before, and `market` keeps sending
+`<host>#<market>`. If both are set the destination wins and `#market` is not sent. The mock serves
+the profile with `createMockStorefront({ destinations })`.
+
+## Domain and market (single-customer storefront, deprecated by destinations)
 
 A storefront that belongs to ONE organization sends its verified domain plus the
 market it is serving. OPS resolves the organization from the domain and honors
@@ -315,7 +365,7 @@ per request with that request's `market`, or build the header yourself with
 
 ### Market detection and hreflang
 
-Pure helpers, no DOM: `visitorCountry(headers)` (CDN country headers),
+Pure helpers, no DOM (`suggestMarket` and `hreflangLinks` are deprecated: use `suggestDestination` and `alternateLinks`): `visitorCountry(headers)` (CDN country headers),
 `preferredLanguages` / `negotiateLocale` (Accept-Language), `suggestMarket`
 (suggests, never redirects; respects crawlers and a saved choice; country wins
 over language) and `hreflangLinks` for per-market SEO.
