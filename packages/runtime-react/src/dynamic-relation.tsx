@@ -47,7 +47,7 @@ import { cacheScope } from './cache-scope'
 import { OptionsContext } from './options-context'
 import { DynamicForm } from './dynamic-form'
 import { useImageUrl } from './image-url-context'
-import { useTimeZone, useCurrency } from './org-runtime-context'
+import { useTimeZone, useCurrency, useRowCurrency } from './org-runtime-context'
 import { makeDefaultGetDynamicColumns } from './dynamic-columns'
 import { isColumnVisibleInLineSubtable } from './column-visibility'
 import { useOptionsResolver } from './use-options-resolver'
@@ -274,7 +274,11 @@ function OneToManyRelation({
     const api = useApi()
     const getImageUrl = useImageUrl()
     const timeZone = useTimeZone()
-    const currency = useCurrency()
+    // The parent record's currency (an order's lines) beats the scope currency;
+    // a row that carries its own `currency_field` still wins per cell.
+    const scopeCurrency = useCurrency()
+    const parentCurrency = useRowCurrency()
+    const currency = parentCurrency || scopeCurrency
     const { i18n } = useTranslation()
     const { getMetadata, setMetadata: cacheMetadata } = useMetadataCache()
     const cachedMeta = getMetadata(model)

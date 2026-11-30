@@ -198,6 +198,13 @@ export interface AuditMeta {
 }
 
 export interface TableMetadata {
+    /**
+     * Column holding each row's ISO-4217 currency (served by the kernel; the
+     * rule lives only there). Money columns carry it stamped as
+     * `styleConfig.currency_field`; the SDK never re-derives it. Omitted by an
+     * older kernel → money renders in the scope currency, as before.
+     */
+    currency_field?: string
     /** i18n key for `title` (host resources win over the raw backend text). */
     titleKey?: string
     title_key?: string
