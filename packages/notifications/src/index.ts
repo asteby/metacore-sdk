@@ -49,7 +49,7 @@ export {
   NotificationPreferencesPanel,
   RoleNotificationCeilingPanel,
   useNotificationPreferences,
-  useRoleNotificationCeilings,
+  useRoleNotificationCapabilities,
   createNotificationPreferencesClient,
   type NotificationPreferencesClient,
   type NotificationPreferencesLabels,
@@ -58,5 +58,16 @@ export {
   type NotificationChoice,
   type NotificationChoiceMode,
   type MyNotificationCatalog,
-  type RoleCeilingData,
+  type RoleNotificationCapabilities,
+  type RoleNotificationCeilingLabels,
 } from './preferences'
+export {
+  addonWildcard,
+  isRuleSelected,
+  isAddonSelected,
+  isAddonPartial,
+  removeRule,
+  addRule,
+  setAddon,
+  sameSelection,
+} from './selection'
