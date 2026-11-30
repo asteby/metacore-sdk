@@ -195,6 +195,16 @@
         "default": "./dist/promotions.cjs"
       }
     },
+    "./destination": {
+      "import": {
+        "types": "./dist/destination.d.ts",
+        "default": "./dist/destination.js"
+      },
+      "require": {
+        "types": "./dist/destination.d.cts",
+        "default": "./dist/destination.cjs"
+      }
+    },
     "./ui": {
       "import": {
         "types": "./dist/ui.d.ts",
@@ -278,7 +288,13 @@
     "clean": "rm -rf dist"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "@asteby/metacore-ui": ">=2.41.0"
+  },
+  "peerDependenciesMeta": {
+    "@asteby/metacore-ui": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@asteby/storefront": "workspace:*"

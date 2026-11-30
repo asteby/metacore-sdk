@@ -25,6 +25,7 @@ export default defineConfig({
     reviews: 'src/reviews/index.ts',
     hero: 'src/hero/index.ts',
     ui: 'src/ui/index.ts',
+    destination: 'src/destination/index.ts',
   },
   format: ['esm', 'cjs'],
   // tsup's dts worker sets `baseUrl`, deprecated in TypeScript 6.

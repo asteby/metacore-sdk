@@ -1,6 +1,7 @@
 import { createElement, type ComponentPropsWithoutRef, type ElementType, type ReactNode } from 'react'
 import { parseMoney, type FormatMoneyOptions, type Image as ImageData, type Money as MoneyData, type Product, type ProductVariant } from '@asteby/storefront'
 import { useOptionalStorefront } from './context.js'
+import { useOptionalDestination } from './destination/context.js'
 import { formatMoneyDisplay, type MoneyCurrencyDisplay } from './money-format.js'
 
 // ---------------------------------------------------------------------------
@@ -39,8 +40,10 @@ export function Money<As extends ElementType = 'span'>({
   ...rest
 }: MoneyProps<As>) {
   const sf = useOptionalStorefront()
+  // Locale of the destination page when there is one; the CURRENCY is always the amount's own.
+  const destination = useOptionalDestination()
   if (freeLabel != null && freeLabel !== false && parseMoney(data) === 0) return createElement(as ?? 'span', rest, freeLabel)
-  const text = formatMoneyDisplay(data, locale ?? sf?.locale, {
+  const text = formatMoneyDisplay(data, locale ?? destination?.locale ?? sf?.locale, {
     ...(withoutTrailingZeros !== undefined ? { withoutTrailingZeros } : {}),
     ...(withoutCurrency !== undefined ? { withoutCurrency } : {}),
     ...(currencyDisplay !== undefined ? { currencyDisplay } : {}),

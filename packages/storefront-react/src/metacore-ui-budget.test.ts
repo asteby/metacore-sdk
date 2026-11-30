@@ -98,9 +98,12 @@ async function publishedImports(entries: Record<string, string>) {
   }
 }
 
+// Every entry except `destination`, the only one that imports metacore-ui as a (real, external) peer.
 const allEntries = () =>
   Object.fromEntries(
-    Object.entries(tsupConfig.entry as Record<string, string>).map(([k, v]) => [k, join(here, '..', v)]),
+    Object.entries(tsupConfig.entry as Record<string, string>)
+      .filter(([k]) => k !== 'destination')
+      .map(([k, v]) => [k, join(here, '..', v)]),
   )
 const isMetacoreUi = (spec: string) => spec === '@asteby/metacore-ui' || spec.startsWith('@asteby/metacore-ui/')
 const FORBIDDEN_IN_DIST = ['react-i18next', 'react-hook-form', 'tailwind-merge', 'clsx', 'lucide-react']
@@ -120,11 +123,15 @@ const MCUI = '@asteby/metacore-ui'
 const SELECT_BASE_GZ = 1250
 const SELECT_MAX_GROWTH_GZ = 2 * 1024
 
+// Destination pieces (switcher = DropdownMenu + Sheet, toggle = SegmentedControl, banner = Alert + Button). Measured with metacore-ui and
+// its Radix packages INLINED; a consumer's bundler dedupes them against the rest of the store.
+const DESTINATION_BUDGET_GZ = 60 * 1024
+
 describe('metacore-ui is consumed per file only', () => {
-  it('does not declare @asteby/metacore-ui as a peer or runtime dependency (it is a workspace devDependency only)', () => {
+  it('declares @asteby/metacore-ui only as an OPTIONAL peer (needed by ./destination alone) plus a workspace devDependency', () => {
     const pkg = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'))
-    expect(pkg.peerDependencies?.[MCUI]).toBeUndefined()
-    expect(pkg.peerDependenciesMeta?.[MCUI]).toBeUndefined()
+    expect(pkg.peerDependencies?.[MCUI]).toBe('>=2.41.0')
+    expect(pkg.peerDependenciesMeta?.[MCUI]).toEqual({ optional: true })
     expect(pkg.dependencies?.[MCUI]).toBeUndefined()
     expect(pkg.devDependencies?.[MCUI]).toBe('workspace:*')
   })
@@ -162,6 +169,22 @@ describe('metacore-ui is consumed per file only', () => {
     expect(gz - SELECT_BASE_GZ, `select: ${gz} B gzip, base ${SELECT_BASE_GZ} B`).toBeLessThanOrEqual(SELECT_MAX_GROWTH_GZ)
   }, 120_000)
 })
+
+it('the published destination entry keeps metacore-ui as per-file external imports (not bundled) and nothing heavy', async () => {
+  const { specifiers } = await publishedImports({ destination: join(here, 'destination', 'index.ts') })
+  const mcui = specifiers.filter(isMetacoreUi)
+  expect(mcui.length).toBeGreaterThan(0)
+  for (const s of mcui) expect(s).toMatch(/^@asteby\/metacore-ui\/primitives\/[a-z0-9-]+$/)
+  expect(specifiers.filter((s) => FORBIDDEN_IN_DIST.includes(s))).toEqual([])
+}, 240_000)
+
+it('the destination entry stays under its gzip budget with metacore-ui inlined and pulls neither i18n nor forms', async () => {
+  const { found, gz, code } = await bundleReport({ destination: join(here, 'destination', 'index.ts') })
+  expect(found).toEqual([])
+  expect(code).toContain('segmented-control')
+  console.info(`destination: ${gz} B gzip`)
+  expect(gz, `destination: ${gz} B gzip (budget ${DESTINATION_BUDGET_GZ})`).toBeLessThanOrEqual(DESTINATION_BUDGET_GZ)
+}, 240_000)
 
 // Negative controls: the guard must FAIL when it should (otherwise a green run proves nothing).
 describe('the guard detects what it forbids', () => {

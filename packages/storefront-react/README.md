@@ -1364,3 +1364,40 @@ crecimiento de `Select` pasa de 2 KB (con controles negativos).
 
 `Select` **no necesita** que Tailwind escanee metacore-ui ni ninguna línea `@source`: su aspecto sale por completo de `ui.css`
 (`@asteby/storefront-react/ui.css`), que fija el `<select>`, la flecha (`[data-select-chevron="floating"]`, 18 px) y el listbox.
+
+## Destinos (`@asteby/storefront-react/destination`)
+
+Piezas de React para el destino (organización + sucursal) que resuelve Ops por dominio o prefijo de ruta. La lógica pura (`resolveDestinationFromUrl`, `destinationUrlFor`, `alternateLinks`, `suggestDestination`, `paymentBlock`, la opción `destination` del cliente) vive en `@asteby/storefront`; aquí solo está la capa de UI y de estado. Nada de marca, moneda, idioma, prefijo ni cookie está escrito en el paquete: todo sale del perfil (`sf.destinations.profile()`), de props o de `messages`.
+
+```tsx
+import { DestinationProvider, DestinationSwitcher, LanguageToggle, DestinationSuggestionBanner, DestinationCartProvider, DestinationAnalytics } from '@asteby/storefront-react/destination'
+
+// root.tsx: el perfil, el destino y el idioma llegan del loader (resueltos en servidor).
+// Para <html lang> en el mismo componente que monta el provider, calcula el idioma en el loader:
+//   lang: resolveDestinationLocale(resolved.destination, requestedLocale).split('-')[0]
+<DestinationProvider profile={profile} destination={resolved.destination} locale={locale} url={request.url} routeMap={routeMap}>
+  …                                       {/* useDestination() solo dentro de hijos del provider: p. ej. <Shell/> pinta <html lang={useDestination().lang}> */}
+  <DestinationAnalytics nonce={nonce} />
+  <DestinationSuggestionBanner suggestion={suggestion} />   {/* suggestDestination(...) en el loader */}
+  <DestinationSwitcher />
+  <LanguageToggle href={(locale) => pathForLocale(locale)} />
+  <DestinationCartProvider initialCart={cart}>…</DestinationCartProvider>
+</DestinationProvider>
+```
+
+| Pieza | Qué hace |
+| --- | --- |
+| `DestinationProvider` / `useDestination()` | Fija destino, `locale` (siempre uno de `destination.locales`), `lang` y `currency` del destino. Un código que el perfil no conoce lanza `unknown_destination`: no hay respaldo. `Money` y `useResolvedLocale` usan su locale. |
+| `DestinationSwitcher` | `DropdownMenu` de metacore-ui (flechas, escritura rápida, Esc) y `Sheet` en pantallas pequeñas (`mobileQuery`). Cada opción es un enlace real (`destinationUrlFor`, misma página en el otro destino, o su portada si allí no existe) y también va en `<noscript>`. Agrupa por país cuando un país tiene varios destinos. Guarda la elección en la cookie `sf_destination` (`cookie`) para que `suggestDestination({ chosen: getChosenDestination(cookieHeader) })` deje de sugerir. Con carrito abierto avisa «Tienes N piezas en {destino}» (sin precios) y pide confirmar. |
+| `DestinationSuggestionBanner` | `Alert` con la sugerencia calculada en el servidor; solo sugiere, nunca redirige. |
+| `LanguageToggle` | `SegmentedControl`; solo aparece si el destino ofrece más de un idioma. El idioma va en la URL del destino (parámetro `lang` por omisión, o el segmento que devuelva `href`), nunca por `Accept-Language`. Cada idioma es también un enlace en `<noscript>`. |
+| `useCurrency()` | Formatea con el locale del destino y la moneda **del importe**, nunca la del destino; `cartCurrencyMismatch` indica un carrito en otra moneda. Sin conversión. |
+| `usePaymentBlock()` / `PaymentBlockAlert` | La política de bloqueo de cobro de `@asteby/storefront` (`paymentBlock`): otro destino, sin método o moneda distinta. |
+| `DestinationCartProvider` / `useDestinationCart()` | Cookie `sf_cart.<código>`; el destino por omisión del perfil conserva `sf_cart` (los carritos abiertos siguen). `destinationCartCookieName(destination, profile)` da el mismo nombre en los loaders. `cart_market_mismatch` se marca como `mismatch` y `rehome()` vuelve a crear las líneas (solo variante y cantidad) en un carrito nuevo, informando las que el destino no vende. `CartMismatchAlert` lo presenta. |
+| `DestinationAnalytics` / `useDestinationAnalytics()` | Lee `destination.analytics`: monta los contenedores GTM y GA4 **solo si no hay contenedor**. `track(event, params)` usa el contrato de cada vía: con GTM empuja un objeto plano al `dataLayer`; con GA4 (solo sin contenedor) llama `gtag('event', event, params)` (los `arguments` que gtag.js procesa); sin analytics válido no hace nada. Todo evento lleva `{destination_id, branch_code, country, currency, locale}` (`branch_code` es `destination.code`; el perfil no expone otro código de sucursal). Los identificadores con forma inválida se descartan. |
+
+**Solo ESM para compartir contexto.** `Money`, `useResolvedLocale`, `useCart` y el cajón del carrito ven el `DestinationProvider` / `DestinationCartProvider` únicamente en ESM (los chunks compartidos); el build CJS no divide chunks y cada entrada trae su propia copia de los contextos, así que mezclar `index.cjs` con `destination.cjs` no los conecta. Usa ESM (el camino de las tiendas con bundler).
+
+Sin destino configurado (perfil de un solo destino sin prefijo, o sin `DestinationProvider`) el switcher, el toggle y el banner no pintan nada y el resto del paquete se comporta igual que antes. Los textos salen de `messages` (es por omisión, en con `en*`; cada clave se sustituye en el proveedor o en el componente). El código de destino solo admite letras, dígitos, `_` y `-` en cookies; otro valor lanza.
+
+Requiere `@asteby/metacore-ui` (`>=2.41.0`) como peer **opcional**: solo hace falta si importas `@asteby/storefront-react/destination` (el resto del paquete, incluido `./ui`, no lo necesita). Los estilos vienen de metacore-ui: la tienda debe escanearlo con Tailwind 4 (`@source "../node_modules/@asteby/metacore-ui/dist";`, o `metacore-tailwind-sources write` de `@asteby/metacore-starter-config`), sin CSS propio. La entrada se importa por archivo y una prueba de presupuesto impide que entren `react-i18next`, `react-hook-form` o el barril.
