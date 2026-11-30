@@ -14,13 +14,18 @@ import {
   Switch,
 } from '@asteby/metacore-ui/primitives'
 import {
-  addRule,
-  isAddonSelected,
-  isRuleSelected,
-  removeRule,
+  addonWildcard,
+  allowedByChoice,
+  catalogOf,
   sameSelection,
-  setAddon,
+  setGranted,
+  tick,
+  untick,
+  type NotificationChoice,
+  type NotificationChoiceMode,
 } from './selection'
+
+export type { NotificationChoice, NotificationChoiceMode }
 
 /**
  * Per-user notification choice and per-role capabilities (host contract:
@@ -48,29 +53,27 @@ export interface NotificationRuleGroup {
   addon_name?: string
   rules: NotificationRuleInfo[]
 }
-export type NotificationChoiceMode = 'all' | 'custom'
-export interface NotificationChoice {
-  mode: NotificationChoiceMode
-  rules: string[]
-}
 export interface MyNotificationCatalog {
   groups: NotificationRuleGroup[]
   preferences: NotificationChoice
 }
-/** Capabilities of one role: rule ids (or `<addon>.*`) that are NOT granted. */
+/** Capabilities of one role: the concrete rule ids whose capability is granted. */
 export interface RoleNotificationCapabilities {
-  denied: string[]
+  granted: string[]
 }
 
 /** Minimal HTTP surface, so the SDK does not pick an HTTP client for the host. */
 export interface NotificationPreferencesClient {
   /** The caller's catalog (already cut by the role) and current choice. */
   getCatalog(): Promise<MyNotificationCatalog>
+  getChoice(): Promise<NotificationChoice>
   saveChoice(choice: NotificationChoice): Promise<void>
   /** Full catalog grouped by addon, for the role editor. */
   listNotifications(): Promise<NotificationRuleGroup[]>
+  /** Capabilities `notifications.<addon>.<key>` the role holds (the host resolves them from permissions). */
   getRoleCapabilities(roleId: string): Promise<RoleNotificationCapabilities>
-  setRoleCapabilities(roleId: string, denied: string[]): Promise<void>
+  /** Replaces the notification capabilities of the role; the host implements it on its permissions store. */
+  setRoleCapabilities(roleId: string, granted: string[]): Promise<void>
 }
 
 /** Client for the Ops-compatible endpoints under `basePath` (`/notifications`). */
@@ -84,8 +87,10 @@ export function createNotificationPreferencesClient(
   const role = (id: string) => `${basePath}/roles/${encodeURIComponent(id)}/capabilities`
   return {
     getCatalog: async () => unwrapResponse<MyNotificationCatalog>(await http.get(`${basePath}/catalog`)),
+    getChoice: async () =>
+      normalizeChoice(unwrapResponse<Partial<NotificationChoice> | null>(await http.get(`${basePath}/my-preferences`))),
     saveChoice: async (c) => {
-      await http.put(`${basePath}/my-preferences`, c)
+      await http.put(`${basePath}/my-preferences`, { mode: c.mode, rules: c.rules, except: c.except ?? [] })
     },
     listNotifications: async () => {
       const r = unwrapResponse<{ groups?: NotificationRuleGroup[] } | null>(await http.get(`${basePath}/rules`))
@@ -93,12 +98,20 @@ export function createNotificationPreferencesClient(
     },
     getRoleCapabilities: async (id) => {
       const r = unwrapResponse<Partial<RoleNotificationCapabilities> | null>(await http.get(role(id)))
-      return { denied: r?.denied ?? [] }
+      return { granted: r?.granted ?? [] }
     },
-    setRoleCapabilities: async (id, denied) => {
-      await http.put(role(id), { denied })
+    setRoleCapabilities: async (id, granted) => {
+      await http.put(role(id), { granted })
     },
   }
+}
+
+/** Fills the optional lists so a stored choice (or the zero value = mode all) is always complete. */
+export function normalizeChoice(c: Partial<NotificationChoice> | null | undefined): NotificationChoice {
+  const mode = (c?.mode || 'all') as NotificationChoiceMode
+  const out: NotificationChoice = { mode, rules: [...(c?.rules ?? [])] }
+  if (c?.except?.length) out.except = [...c.except]
+  return out
 }
 
 const KEY = ['metacore', 'notification-preferences'] as const
@@ -124,12 +137,12 @@ export function useRoleNotificationCapabilities(client: NotificationPreferencesC
     enabled: !!roleId,
   })
   const save = useMutation({
-    mutationFn: (denied: string[]) => client.setRoleCapabilities(roleId, denied),
+    mutationFn: (granted: string[]) => client.setRoleCapabilities(roleId, granted),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
   })
   return {
     groups: groups.data,
-    denied: caps.data?.denied,
+    granted: caps.data?.granted,
     isLoading: groups.isLoading || caps.isLoading,
     isError: groups.isError || caps.isError,
     refetch: () => Promise.all([groups.refetch(), caps.refetch()]),
@@ -150,6 +163,8 @@ export interface NotificationPreferencesLabels {
   discard: string
   loading: string
   error: string
+  /** Shown when a change is rejected (unknown rule, empty catalog); the choice is left as it was. */
+  choiceError: string
   retry: string
   /** Accessible name of the "whole addon" switch. */
   addonSwitch: (addonName: string) => string
@@ -202,21 +217,16 @@ function useBeforeUnload(active: boolean) {
 
 function RuleGroups(props: {
   groups: NotificationRuleGroup[]
-  selection: ReadonlySet<string>
   labels: Pick<NotificationPreferencesLabels, 'addonSwitch' | 'addonGroup'>
-  /** True when a selected rule means "on" (user ticks); false when it means "off" (denied). */
-  selectedMeansOn: boolean
-  onToggleRule: (r: NotificationRuleInfo, on: boolean) => void
+  isOn: (ruleId: string) => boolean
+  onToggleRule: (ruleId: string, on: boolean) => void
   onToggleAddon: (addon: string, on: boolean) => void
-  disabled?: boolean
-  forceOn?: boolean
 }) {
-  const on = (selected: boolean) => (props.forceOn ? true : props.selectedMeansOn ? selected : !selected)
   return (
     <div className="space-y-4">
       {props.groups.map((g) => {
         const name = g.addon_name || g.addon
-        const addonOn = on(isAddonSelected(props.selection, g))
+        const addonOn = g.rules.length > 0 && g.rules.every((r) => props.isOn(r.id))
         return (
           <Card key={g.addon} role="group" aria-label={props.labels.addonGroup(name)}>
             <CardHeader className="flex flex-row items-center justify-between gap-4 pb-2">
@@ -224,7 +234,7 @@ function RuleGroups(props: {
               <Switch
                 aria-label={props.labels.addonSwitch(name)}
                 checked={addonOn}
-                disabled={props.disabled}
+                disabled={g.rules.length === 0}
                 onCheckedChange={(v) => props.onToggleAddon(g.addon, v)}
               />
             </CardHeader>
@@ -236,9 +246,8 @@ function RuleGroups(props: {
                   </Label>
                   <Switch
                     id={`ntf-rule-${r.id}`}
-                    checked={on(isRuleSelected(props.selection, r))}
-                    disabled={props.disabled}
-                    onCheckedChange={(v) => props.onToggleRule(r, v)}
+                    checked={props.isOn(r.id)}
+                    onCheckedChange={(v) => props.onToggleRule(r.id, v)}
                   />
                 </div>
               ))}
@@ -249,6 +258,7 @@ function RuleGroups(props: {
     </div>
   )
 }
+
 
 function SaveBar(props: {
   dirty: boolean
@@ -276,13 +286,14 @@ function SaveBar(props: {
   )
 }
 
-
 /**
- * "All" or "Custom" selector plus one switch per notification, grouped by
- * addon, with a switch per addon (`<addon>.*`). In "custom" mode notifications
- * that appear later stay off unless their addon is ticked as a whole.
- * Changes are kept as a draft until "Save"; `onDirtyChange` lets the host guard
- * navigation.
+ * "All" (everything, minus the exceptions the user switches off) or "Custom"
+ * (only what the user switches on), plus one switch per notification grouped
+ * by addon and one per addon (`<addon>.*`). Rules added later reach "all" and
+ * never "custom". The choice logic is `tick` / `untick` (kernel parity); when
+ * one throws (unknown rule, empty catalog...) the choice stays as it was and
+ * `labels.choiceError` is shown. Changes are a draft until "Save";
+ * `onDirtyChange` lets the host guard navigation.
  */
 export function NotificationPreferencesPanel(props: {
   client: NotificationPreferencesClient
@@ -293,24 +304,47 @@ export function NotificationPreferencesPanel(props: {
 }) {
   const { data, isLoading, isError, refetch, save } = useNotificationPreferences(props.client)
   const [mode, setMode] = useState<NotificationChoiceMode>('all')
-  const [ticked, setTicked] = useState<Set<string>>(new Set())
+  const [rules, setRules] = useState<string[]>([])
+  const [except, setExcept] = useState<string[]>([])
+  const [failed, setFailed] = useState(false)
   const L = props.labels
   const reset = useCallback(() => {
     if (data) {
-      setMode(data.preferences.mode)
-      setTicked(new Set(data.preferences.rules))
+      const c = normalizeChoice(data.preferences)
+      setMode(c.mode)
+      setRules(c.rules)
+      setExcept(c.except ?? [])
+      setFailed(false)
     }
   }, [data])
   useEffect(reset, [reset])
-  const dirty = useMemo(
-    () => !!data && (mode !== data.preferences.mode || !sameSelection(ticked, new Set(data.preferences.rules))),
-    [data, mode, ticked],
-  )
+  const dirty = useMemo(() => {
+    if (!data) return false
+    const s = normalizeChoice(data.preferences)
+    if (mode !== s.mode) return true
+    return mode === 'custom'
+      ? !sameSelection(new Set(rules), new Set(s.rules))
+      : !sameSelection(new Set(except), new Set(s.except ?? []))
+  }, [data, mode, rules, except])
   const { onDirtyChange } = props
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   useBeforeUnload(dirty)
   if (isError) return <LoadError message={L.error} retry={L.retry} onRetry={() => void refetch()} />
   if (isLoading || !data) return <Loading label={L.loading} />
+  const catalog = catalogOf(data.groups)
+  const draft: NotificationChoice = { mode, rules, except }
+  const apply = (fn: (c: NotificationChoice, id: string, cat: string[]) => NotificationChoice, id: string) => {
+    try {
+      const next = fn(draft, id, catalog)
+      if (mode === 'custom') setRules(next.rules)
+      else setExcept(next.except ?? [])
+      setFailed(false)
+    } catch (e) {
+      setFailed(true)
+      props.onError?.(e)
+    }
+  }
+  const toggle = (id: string, on: boolean) => apply(on ? tick : untick, id)
   return (
     <div className="space-y-6">
       <RadioGroup
@@ -334,18 +368,20 @@ export function NotificationPreferencesPanel(props: {
           </Label>
         </div>
       </RadioGroup>
+      {failed && (
+        <p role="alert" className="text-destructive text-sm">
+          {L.choiceError}
+        </p>
+      )}
       {data.groups.length === 0 ? (
         <p className="text-muted-foreground text-sm">{L.empty}</p>
       ) : (
         <RuleGroups
           groups={data.groups}
-          selection={ticked}
           labels={L}
-          selectedMeansOn
-          forceOn={mode === 'all'}
-          disabled={mode === 'all'}
-          onToggleRule={(r, on) => setTicked((p) => (on ? addRule(p, r) : removeRule(p, data.groups, r)))}
-          onToggleAddon={(addon, on) => setTicked((p) => setAddon(p, data.groups, addon, on))}
+          isOn={(id) => allowedByChoice(draft, id)}
+          onToggleRule={toggle}
+          onToggleAddon={(addon, on) => toggle(addonWildcard(addon), on)}
         />
       )}
       <SaveBar
@@ -353,7 +389,12 @@ export function NotificationPreferencesPanel(props: {
         pending={save.isPending}
         labels={L}
         onDiscard={reset}
-        onSave={() => save.mutate({ mode, rules: [...ticked] }, { onSuccess: props.onSaved, onError: props.onError })}
+        onSave={() =>
+          save.mutate(
+            mode === 'custom' ? { mode, rules, except: [] } : { mode, rules: [], except },
+            { onSuccess: props.onSaved, onError: props.onError },
+          )
+        }
       />
     </div>
   )
@@ -361,11 +402,13 @@ export function NotificationPreferencesPanel(props: {
 
 /**
  * Embeddable in the role / permissions editor: the notifications grouped by
- * addon with one switch each (granted or not) for ONE role. Off = the
- * capability `notifications.<addon>.<key>` is not granted to the role.
- * Drafts are kept per role, so switching `roleId` does not lose edits; they
- * are only dropped on "Discard" or after saving. `onDirtyChange` reports
- * whether the current role has unsaved changes.
+ * addon with one switch each (capability granted or not) for ONE role. The
+ * ceiling is the capability `notifications.<addon>.<key>` derived from
+ * permissions; saving is delegated to the injected client
+ * (`setRoleCapabilities`), the host owns the storage. The addon switch grants
+ * or revokes every rule of the addon. Drafts are kept per role, so switching
+ * `roleId` does not lose edits; they are dropped on "Discard" or after saving.
+ * `onDirtyChange` reports whether the current role has unsaved changes.
  */
 export function RoleNotificationCeilingPanel(props: {
   client: NotificationPreferencesClient
@@ -378,14 +421,14 @@ export function RoleNotificationCeilingPanel(props: {
   onDirtyChange?: (dirty: boolean) => void
 }) {
   const { roleId } = props
-  const { groups, denied, isLoading, isError, refetch, save } = useRoleNotificationCapabilities(props.client, roleId)
+  const { groups, granted, isLoading, isError, refetch, save } = useRoleNotificationCapabilities(props.client, roleId)
   const L = props.labels
   const [drafts, setDrafts] = useState<Record<string, Set<string>>>({})
-  const server = useMemo(() => new Set(denied ?? []), [denied])
+  const server = useMemo(() => new Set(granted ?? []), [granted])
   const current = drafts[roleId] ?? server
-  const dirty = !!denied && !sameSelection(current, server)
-  const edit = (fn: (p: Set<string>) => Set<string>) =>
-    setDrafts((d) => ({ ...d, [roleId]: fn(d[roleId] ?? server) }))
+  const dirty = !!granted && !sameSelection(current, server)
+  const edit = (ids: string[], on: boolean) =>
+    setDrafts((d) => ({ ...d, [roleId]: setGranted(d[roleId] ?? server, ids, on) }))
   const drop = () =>
     setDrafts((d) => {
       const { [roleId]: _gone, ...rest } = d
@@ -395,7 +438,7 @@ export function RoleNotificationCeilingPanel(props: {
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   useBeforeUnload(dirty)
   if (isError) return <LoadError message={L.error} retry={L.retry} onRetry={() => void refetch()} />
-  if (isLoading || !groups || !denied) return <Loading label={L.loading} />
+  if (isLoading || !groups || !granted) return <Loading label={L.loading} />
   const title = L.heading(props.roleName ?? roleId)
   return (
     <section aria-label={title} className="space-y-6">
@@ -408,11 +451,12 @@ export function RoleNotificationCeilingPanel(props: {
       ) : (
         <RuleGroups
           groups={groups}
-          selection={current}
           labels={L}
-          selectedMeansOn={false}
-          onToggleRule={(r, on) => edit((p) => (on ? removeRule(p, groups, r) : addRule(p, r)))}
-          onToggleAddon={(addon, on) => edit((p) => setAddon(p, groups, addon, !on))}
+          isOn={(id) => current.has(id)}
+          onToggleRule={(id, on) => edit([id], on)}
+          onToggleAddon={(addon, on) =>
+            edit(groups.find((g) => g.addon === addon)?.rules.map((r) => r.id) ?? [], on)
+          }
         />
       )}
       <SaveBar
@@ -421,7 +465,7 @@ export function RoleNotificationCeilingPanel(props: {
         labels={L}
         onDiscard={drop}
         onSave={() =>
-          save.mutate([...current], {
+          save.mutate([...current].sort(), {
             onSuccess: () => {
               drop()
               props.onSaved?.()

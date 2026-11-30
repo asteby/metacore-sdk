@@ -24,13 +24,14 @@ const labels = {
   discard: 'Discard',
   loading: 'Loading',
   error: 'Failed',
+  choiceError: 'Invalid change',
   retry: 'Retry',
   addonSwitch: (n: string) => `All of ${n}`,
   addonGroup: (n: string) => `Group ${n}`,
 }
 const roleLabels = { ...labels, help: 'help', heading: (r: string) => `Role ${r}` }
 
-const rule = (key: string) => ({ id: `shop.${key}`, addon: 'shop', key, label: `Rule ${key}` })
+const rule = (k: string) => ({ id: `shop.r${k}`, addon: 'shop', key: `r${k}`, label: `Rule ${k}` })
 const groups: NotificationRuleGroup[] = [{ addon: 'shop', addon_name: 'Shop', rules: [rule('a'), rule('b'), rule('c')] }]
 
 const newQc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -41,9 +42,10 @@ function wrap(ui: React.ReactElement) {
 function makeClient(over: Partial<NotificationPreferencesClient> = {}): NotificationPreferencesClient {
   return {
     getCatalog: async () => ({ groups, preferences: { mode: 'custom', rules: [] } }),
+    getChoice: async () => ({ mode: 'custom', rules: [] }),
     saveChoice: vi.fn().mockResolvedValue(undefined),
     listNotifications: async () => groups,
-    getRoleCapabilities: async () => ({ denied: [] }),
+    getRoleCapabilities: async () => ({ granted: ['shop.ra', 'shop.rb', 'shop.rc'] }),
     setRoleCapabilities: vi.fn().mockResolvedValue(undefined),
     ...over,
   }
@@ -54,19 +56,21 @@ const checked = (label: string) => screen.getByLabelText(label).getAttribute('ar
 describe('createNotificationPreferencesClient', () => {
   it('maps to the endpoints and unwraps the envelope', async () => {
     const http = {
-      get: vi.fn().mockResolvedValue({ data: { data: { groups: [], denied: ['a.*'] } } }),
+      get: vi.fn().mockResolvedValue({ data: { data: { groups: [], granted: ['a.b'], mode: 'all', rules: [], except: ['x.y'] } } }),
       put: vi.fn().mockResolvedValue({}),
     }
     const c = createNotificationPreferencesClient(http)
     await c.getCatalog()
     expect(await c.listNotifications()).toEqual([])
-    expect(await c.getRoleCapabilities('ventas')).toEqual({ denied: ['a.*'] })
+    expect(await c.getRoleCapabilities('ventas')).toEqual({ granted: ['a.b'] })
     await c.saveChoice({ mode: 'custom', rules: ['a.b'] })
-    await c.setRoleCapabilities('ventas', ['a.*'])
+    await c.setRoleCapabilities('ventas', ['a.b'])
+    expect(await c.getChoice()).toEqual({ mode: 'all', rules: [], except: ['x.y'] })
     expect(http.get).toHaveBeenCalledWith('/notifications/catalog')
     expect(http.get).toHaveBeenCalledWith('/notifications/roles/ventas/capabilities')
-    expect(http.put).toHaveBeenCalledWith('/notifications/my-preferences', { mode: 'custom', rules: ['a.b'] })
-    expect(http.put).toHaveBeenCalledWith('/notifications/roles/ventas/capabilities', { denied: ['a.*'] })
+    expect(http.put).toHaveBeenCalledWith('/notifications/my-preferences', { mode: 'custom', rules: ['a.b'], except: [] })
+    expect(http.put).toHaveBeenCalledWith('/notifications/roles/ventas/capabilities', { granted: ['a.b'] })
+    expect(http.get).toHaveBeenCalledWith('/notifications/my-preferences')
   })
 })
 
@@ -78,7 +82,7 @@ describe('NotificationPreferencesPanel', () => {
     fireEvent.click(screen.getByLabelText('Rule a'))
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(client.saveChoice).toHaveBeenCalled())
-    expect(firstCall(client.saveChoice)[0]).toEqual({ mode: 'custom', rules: ['shop.a'] })
+    expect(firstCall(client.saveChoice)[0]).toEqual({ mode: 'custom', rules: ['shop.ra'], except: [] })
   })
 
   it('expands the addon wildcard when one rule is unticked', async () => {
@@ -90,7 +94,7 @@ describe('NotificationPreferencesPanel', () => {
     fireEvent.click(screen.getByLabelText('Rule b'))
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(client.saveChoice).toHaveBeenCalled())
-    expect((firstCall(client.saveChoice)[0] as { rules: string[] }).rules.sort()).toEqual(['shop.a', 'shop.c'])
+    expect((firstCall(client.saveChoice)[0] as { rules: string[] }).rules.sort()).toEqual(['shop.ra', 'shop.rc'])
   })
 
   it('the addon switch ticks the whole addon with the wildcard', async () => {
@@ -101,7 +105,44 @@ describe('NotificationPreferencesPanel', () => {
     expect(checked('Rule c')).toBe('true')
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(client.saveChoice).toHaveBeenCalled())
-    expect(firstCall(client.saveChoice)[0]).toEqual({ mode: 'custom', rules: ['shop.*'] })
+    expect(firstCall(client.saveChoice)[0]).toEqual({ mode: 'custom', rules: ['shop.*'], except: [] })
+  })
+
+  it('in mode all, switching a rule off adds it to except and stays all', async () => {
+    const client = makeClient({ getCatalog: async () => ({ groups, preferences: { mode: 'all', rules: [] } }) })
+    render(wrap(<NotificationPreferencesPanel client={client} labels={labels} />))
+    await screen.findByText('Shop')
+    expect(checked('Rule a')).toBe('true')
+    fireEvent.click(screen.getByLabelText('Rule a'))
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(client.saveChoice).toHaveBeenCalled())
+    expect(firstCall(client.saveChoice)[0]).toEqual({ mode: 'all', rules: [], except: ['shop.ra'] })
+  })
+
+  it('in mode all, the addon switch off excepts addon.* and back on clears it', async () => {
+    const client = makeClient({ getCatalog: async () => ({ groups, preferences: { mode: 'all', rules: [], except: ['shop.ra'] } }) })
+    render(wrap(<NotificationPreferencesPanel client={client} labels={labels} />))
+    await screen.findByText('Shop')
+    expect(checked('Rule a')).toBe('false')
+    fireEvent.click(screen.getByRole('switch', { name: 'All of Shop' }))
+    expect(checked('Rule a')).toBe('true')
+    fireEvent.click(screen.getByRole('switch', { name: 'All of Shop' }))
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(client.saveChoice).toHaveBeenCalled())
+    expect(firstCall(client.saveChoice)[0]).toEqual({ mode: 'all', rules: [], except: ['shop.*'] })
+  })
+
+  it('shows an error and leaves the choice unchanged when the helper rejects the rule', async () => {
+    const bad = [{ addon: 'shop', addon_name: 'Shop', rules: [{ id: 'Shop.Bad', addon: 'shop', key: 'bad', label: 'Bad rule' }] }]
+    const onError = vi.fn()
+    const client = makeClient({ getCatalog: async () => ({ groups: bad, preferences: { mode: 'all', rules: [] } }) })
+    render(wrap(<NotificationPreferencesPanel client={client} labels={labels} onError={onError} />))
+    await screen.findByText('Shop')
+    fireEvent.click(screen.getByLabelText('Bad rule'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Invalid change')
+    expect(onError).toHaveBeenCalled()
+    expect(checked('Bad rule')).toBe('true')
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
   it('shows the empty state', async () => {
@@ -154,28 +195,31 @@ describe('NotificationPreferencesPanel', () => {
 })
 
 describe('RoleNotificationCeilingPanel', () => {
-  it('re-enabling a rule under a denied addon wildcard denies only the others', async () => {
-    const client = makeClient({ getRoleCapabilities: async () => ({ denied: ['shop.*'] }) })
+  it('shows the granted capabilities and saves only what the role holds', async () => {
+    const client = makeClient({ getRoleCapabilities: async () => ({ granted: ['shop.ra'] }) })
     render(wrap(<RoleNotificationCeilingPanel client={client} roleId="ventas" labels={roleLabels} />))
     await screen.findByText('Shop')
-    expect(checked('Rule a')).toBe('false')
-    fireEvent.click(screen.getByLabelText('Rule a'))
+    expect(checked('Rule a')).toBe('true')
+    expect(checked('Rule b')).toBe('false')
+    fireEvent.click(screen.getByLabelText('Rule b'))
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(client.setRoleCapabilities).toHaveBeenCalled())
-    const [role, denied] = firstCall(client.setRoleCapabilities) as [string, string[]]
-    expect(role).toBe('ventas')
-    expect(denied.sort()).toEqual(['shop.b', 'shop.c'])
+    expect(firstCall(client.setRoleCapabilities)).toEqual(['ventas', ['shop.ra', 'shop.rb']])
   })
 
-  it('the addon switch denies the whole addon', async () => {
+  it('the addon switch revokes and grants the whole addon', async () => {
     const client = makeClient()
     render(wrap(<RoleNotificationCeilingPanel client={client} roleId="r1" roleName="Sales" labels={roleLabels} />))
     expect(await screen.findByText('Role Sales')).toBeTruthy()
     fireEvent.click(screen.getByRole('switch', { name: 'All of Shop' }))
     expect(checked('Rule b')).toBe('false')
+    fireEvent.click(screen.getByRole('switch', { name: 'All of Shop' }))
+    expect(checked('Rule b')).toBe('true')
+    fireEvent.click(screen.getByRole('switch', { name: 'All of Shop' }))
+    fireEvent.click(screen.getByLabelText('Rule c'))
     fireEvent.click(screen.getByText('Save'))
     await waitFor(() => expect(client.setRoleCapabilities).toHaveBeenCalled())
-    expect(firstCall(client.setRoleCapabilities)).toEqual(['r1', ['shop.*']])
+    expect(firstCall(client.setRoleCapabilities)).toEqual(['r1', ['shop.rc']])
   })
 
   it('keeps unsaved edits per role when roleId changes', async () => {
@@ -189,6 +233,7 @@ describe('RoleNotificationCeilingPanel', () => {
     const { rerender } = render(ui('r1'))
     await screen.findByText('Shop')
     fireEvent.click(screen.getByLabelText('Rule a'))
+    expect(checked('Rule a')).toBe('false')
     rerender(ui('r2'))
     await screen.findByText('Role r2')
     await waitFor(() => expect(checked('Rule a')).toBe('true'))
