@@ -1,6 +1,6 @@
 {
   "name": "@asteby/storefront-kit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "React Router v7 adapter for @asteby/storefront stores: per-destination session cookies, SWR cache, Node server runtime and route modules, behind subpaths. Skeleton: the subpaths are typed and documented; the implementations land in follow-up changes.",
   "license": "Apache-2.0",
   "repository": {
