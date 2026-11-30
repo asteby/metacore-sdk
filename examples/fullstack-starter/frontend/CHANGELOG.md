@@ -1,5 +1,14 @@
 # @asteby/metacore-fullstack-example
 
+## 0.1.409
+
+### Patch Changes
+
+- Updated dependencies [d83f7bc]
+  - @asteby/metacore-notifications@42.3.0
+  - @asteby/metacore-pwa@0.9.8
+  - @asteby/metacore-app-providers@153.1.3
+
 ## 0.1.408
 
 ### Patch Changes

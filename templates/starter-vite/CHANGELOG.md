@@ -1,5 +1,11 @@
 # @asteby/metacore-starter-vite
 
+## 0.1.389
+
+### Patch Changes
+
+- @asteby/metacore-pwa@0.9.8
+
 ## 0.1.388
 
 ### Patch Changes
