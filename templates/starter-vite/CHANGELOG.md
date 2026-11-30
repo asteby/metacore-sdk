@@ -1,5 +1,16 @@
 # @asteby/metacore-starter-vite
 
+## 0.1.387
+
+### Patch Changes
+
+- Updated dependencies [b303f33]
+- Updated dependencies [b940e99]
+- Updated dependencies [7c483d3]
+  - @asteby/metacore-runtime-react@53.45.0
+  - @asteby/metacore-ui@2.41.0
+  - @asteby/metacore-auth@33.0.6
+
 ## 0.1.386
 
 ### Patch Changes

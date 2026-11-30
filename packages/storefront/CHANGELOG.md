@@ -1,5 +1,13 @@
 # @asteby/storefront
 
+## 0.56.0
+
+### Minor Changes
+
+- 47534a3: Módulo puro `cart-lifecycle` (superset de las copias de `stale-cart.server.ts` de Gods, Protek y 7Leguas): `cartFate`, `isConvertedCart`, `isConvertedCartError`, `wasPaymentDeclined`, `carryOverCart`, `handleConvertedCart`, `resolvePayingCart`, `recoverConvertedCart` y `reopenForEdit`, sobre un puerto `CartsPort`. Sin React, router ni cookies: devuelven el resultado como datos (carrito reabierto, soltado o pago abierto) y la tienda decide la redirección, la cookie y el aviso. Aditivo: no cambia ninguna exportación existente.
+- c6b8b44: Add destinations (one domain per branch, optional path prefixes) as the replacement of the market contract: `resolveDestinationFromUrl`, `destinationUrlFor`, `alternateLinks` (hreflang only for alternates OPS confirms), `suggestDestination` (shares its core with `suggestMarket`), `paymentBlock`/`cartMatchesDestination` (charge-blocking by currency, no conversion) and typed `destinationErrorKind`/`matchDestinationError`. The client gains the `destination` option (`X-Storefront-Destination` next to `X-Storefront-Domain: <host>`) and `sf.destinations.profile()`; the mock serves a profile. `market` options and helpers keep working and are marked deprecated.
+- 537be84: Add `storefront parity snapshot|diff`, a CI command that proves a store migration changed nothing observable. It crawls the sitemap plus an optional URL list and records status, redirects, configurable headers, Set-Cookie shape (never values), title, canonical, hreflang, robots and JSON-LD types in a deterministic, diff-friendly JSON snapshot; `diff` exits 1 when anything changed. Also fixes `writeFileAtomic` temp-file naming on Windows paths.
+
 ## 0.55.0
 
 ### Minor Changes
