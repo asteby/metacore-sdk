@@ -1,5 +1,11 @@
 # @asteby/metacore-charts
 
+## 0.3.0
+
+### Minor Changes
+
+- e538d05: Filtros del tablero (aditivo, sin romper `DashboardGrid`): `<DashboardFilters>` (presets de período con calendario de rango, selector múltiple de sucursales que se oculta con ≤1, comparativo ninguno / período anterior / mismo período del año pasado, botón «Actualizar» con estado de carga, etiqueta del período resuelto y plegado en móvil), el hook `useDashboardFilter(initial, { url, storage })` con helpers `dashboardFilterToSearch`/`dashboardFilterFromSearch` (`?preset=&from=&to=&compare=&branches=`) y `resolveDashboardPeriod`. `LoadWidgetData` pasa a `(keys, filter?)` y `DashboardGrid` recibe `filter` (el lote recarga cuando cambia por valor; sin `filter` la llamada es la de siempre). Los tipos `DashboardFilter` y `DashboardWidget.params` (`period_override`, `compare`, `branch_scope`, `currency`) coinciden con el contrato del kernel. `WidgetData` suma `currency`, `by_currency`, `by_branch`, `unavailable`/`reason`, `series_by_currency` y `compare_period`: KPI con una línea por moneda sin mezclar (`MultiCurrencyStat`, `currencyLines`, `branchGroups` suben desde Ops con los mismos nombres), tarjeta informativa cuando no hay total honesto, delta con ▲/▼ + texto + «vs 01/10–31/10» y frase para lector de pantalla, insignia «Fijo» en widgets con `period_override: false`. `@asteby/metacore-charts`: `ChartBodyProps.groups` dibuja una serie por moneda con leyenda y patrón de trazo en barras/línea/área. `@asteby/metacore-i18n`: textos es/en `dashboardFilters.*` y `dashboardWidget.*`.
+
 ## 0.2.0
 
 ### Minor Changes
