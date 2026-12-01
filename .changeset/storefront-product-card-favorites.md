@@ -1,5 +1,0 @@
----
-"@asteby/storefront-react": minor
----
-
-`<ProductCard>` y favoritos en `@asteby/storefront-react/ui` (aditivo). `ProductCard`: enlace estirado en el título (un solo enlace por tarjeta para lectores de pantalla), foto 1:1 con la segunda foto al pasar el cursor, eyebrow (por omisión la categoría), título, `presentation`, `rating` y `price` como ranuras, miniaturas de sabor/color desde `value_details` con el mismo `<Swatch>` del selector de variantes (texto siempre presente, "+N más"), insignias con tono, ranura `favorite` y acción contextual (`productCardAction`: "Agregar" si no hay nada que elegir, "Elegir opciones" con enlace a la página del producto si hay, "Agotado" si no hay qué comprar; `onAdd` / `renderAction` para el agregado rápido de la tienda). `<FavoriteButton>` (`<button aria-pressed>` con nombre fijo, 44 px) y `useFavorites(adapter)` optimista con reversión y sincronía entre pestañas; adaptadores `localStorageFavorites` (por omisión, nunca lanza) y `createFavoritesAdapter` para un backend propio. `swatchFor` del selector de variantes se exporta internamente para reutilizarlo. Estilos en `card.css` (dentro de `ui.css`), solo tokens.
