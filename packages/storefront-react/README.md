@@ -1200,6 +1200,26 @@ const filters = activeFilters(location.search, location.pathname, opts)
 - Parámetros de faceta: `f.<key>=<valor>` (cambia con `facetPrefix`); banderas (`?disponible=1`) con `flags`; etiquetas de valores que no son facetas (etiquetas jerárquicas) con `valueLabels`; `drop` = parámetros que no se arrastran al quitar un filtro (cursor de paginación). Orden, búsqueda y paginación nunca cuentan como filtro.
 - Textos (`filters.*`, `results.*`, `empty.*`) en `shopMessages` es/en; cámbialos con `messages` (p. ej. `{ "results.other": "{count} llantas" }`) o con las props de cada pieza.
 
+### Receta: tarjeta de producto y favoritos (`ProductCard`, `FavoriteButton`, `useFavorites`)
+
+```tsx
+import { ProductCard, FavoriteButton, useFavorites, localStorageFavorites } from "@asteby/storefront-react/ui"
+
+const adapter = localStorageFavorites("gods:favorites")          // fuera del componente (estable)
+const favs = useFavorites(adapter)
+
+<ProductCard product={p} href={paths.product(p.handle)} priority={i < 4} locale={locale}
+  presentation={servings(p)} rating={<RatingLine {...rating(p)} />} badges={badgeFor(p) ? [badgeFor(p)] : []}
+  favorite={<FavoriteButton name={p.title} pressed={favs.has(p.id)} onToggle={() => favs.toggle(p.id)} locale={locale} />}
+  renderAction={({ action }) => action.mode === "add" ? <QuickAdd variant={action.variant} /> : undefined}   // omítelo: "Agregar" llama a onAdd
+  renderLink={({ href, ...rest }) => <Link to={href} prefetch="intent" {...rest} />} />
+```
+
+- Acción contextual (`productCardAction(product)`, pura): sin nada que comprar -> "Agotado"; UNA variante vendible y nada que elegir -> "Agregar"; cualquier otra cosa -> "Elegir opciones" (enlace a la página del producto). `renderAction` deja a la tienda poner su agregado rápido con su loader y sus avisos.
+- Miniaturas: la primera opción con más de un valor dibujable (`value_details`, catálogo de la tienda o diccionario de `swatchConfig`), con el mismo `<Swatch>` de `VariantSelectorUI`; `swatchOption` fuerza cuál. El texto de cada valor va en la lista para lectores de pantalla.
+- Precio por omisión: "Desde" si hay rango y el de lista tachado; con descuento automático u otra regla pasa tu propio `price`.
+- Favoritos: el adaptador decide dónde viven (`localStorageFavorites` por omisión, sincroniza entre pestañas y no lanza con el almacenamiento bloqueado). Para guardarlos en el servidor usa `createFavoritesAdapter({ list, add, remove, subscribe? })`; la interfaz no cambia. `useFavorites` es optimista, vuelve atrás si el adaptador falla (`error`) y arranca vacío para no desajustar la hidratación (`ready`). `aria-pressed` lleva el estado; el nombre accesible no cambia.
+
 ### Receta: acciones con loader (anti doble envío)
 
 Toda acción que tarda o cuesta (pagar, descargar, generar, enviar) se monta igual; la tienda solo la viste. Necesita `@asteby/storefront-react/progress.css` (giro del spinner).

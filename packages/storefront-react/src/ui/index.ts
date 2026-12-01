@@ -36,6 +36,8 @@ export { TrustStrip, type TrustItem, type TrustStripClassNames, type TrustStripP
 export { PromoChip, type PromoChipProps, type PromoChipTone } from './promo-chip'
 export { activeFilters, clearFiltersHref, type ActiveFilter, type ActiveFiltersOptions } from './active-filters'
 export { ActiveFilterChips, ResultCount, ListEmptyState, type ActiveFilterChipsClassNames, type ActiveFilterChipsProps, type ListEmptyStateClassNames, type ListEmptyStateProps, type ResultCountProps } from './listing'
+export { ProductCard, productCardAction, type ProductCardAction, type ProductCardBadge, type ProductCardClassNames, type ProductCardProps } from './product-card'
+export { FavoriteButton, useFavorites, localStorageFavorites, createFavoritesAdapter, type FavoriteButtonClassNames, type FavoriteButtonProps, type FavoritesAdapter, type UseFavorites } from './favorites'
 export { shopMessages, fillMessage, type ShopMessageKey, type ShopMessages } from './messages'
 export {
   VariantSelectorUI,
