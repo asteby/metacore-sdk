@@ -254,6 +254,24 @@ El kernel acota las opciones de toda relación a la **sucursal activa** (cabecer
 - **Cambiar la sucursal con el formulario abierto vuelve a pedir las opciones.** `useOptionsResolver` y `useResolveOptionIds` leen la sucursal activa (`BranchProvider` o, sin proveedor, `active_branch_id` de la sesión) y la ponen en sus dependencias y en su clave de caché; antes el selector seguía listando las filas de la sucursal anterior hasta cerrar el formulario. Un valor que el operador había elegido y que deja de ser visible bajo la sucursal nueva se verifica por id, se quita y se avisa (`runtime.branch_scope.cleared`); nunca se pisa en silencio.
 - **Preselección de la única opción.** Si un campo relación **requerido**, vacío y que el operador no ha tocado tiene exactamente una opción (ya acotada a la sucursal activa) y el servidor no dice que hay más, se selecciona solo; el operador puede cambiarla. No se aplica a un registro existente (el formulario trae `id`), a campos no requeridos, a listas filtradas por búsqueda ni a campos con `autoSelectSole: false` en el manifest (o `autoSelectSole={false}` en `DynamicSelectField`). Al cambiar de sucursal, lo que el propio mecanismo puso se reevalúa: pasa a la nueva única opción o se limpia. Piezas reutilizables: `useActiveBranchSignature()`, `useSoleOptionPreselect()`, `soleOptionToPreselect()` y `reconcileAutoSelection()` (puras y probadas).
 
+## Filtros del tablero (`DashboardFilters`)
+
+Período (hoy, 7 días, 30 días, este mes, mes anterior, año, rango con calendario),
+sucursales, comparativo y «Actualizar», más el estado en URL/almacenamiento:
+
+```tsx
+const { filter, setFilter } = useDashboardFilter({ preset: 'this_month' }, { url: true })
+
+<DashboardFilters value={filter} onChange={setFilter} branches={branches} onRefresh={reload} refreshing={loading} />
+<DashboardGrid widgets={widgets} filter={filter} loadData={(keys, f) => api.widgets(keys, f)} />
+```
+
+`loadData` recibe el filtro como segundo argumento y el tablero recarga cuando cambia
+por valor; sin `filter` todo funciona como antes. `WidgetData` suma `currency`,
+`by_currency`, `by_branch`, `unavailable`/`reason` y `series_by_currency` (una línea o
+serie por moneda, sin mezclar). Receta completa, URL, persistencia y accesibilidad en
+[docs/dashboard-filters.md](../../docs/dashboard-filters.md).
+
 ## Minimal usage
 
 ```tsx
