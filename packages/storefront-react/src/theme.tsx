@@ -40,7 +40,7 @@ export type ThemeCssOptions = {
  */
 export const THEME_TOKEN_NAMES = [
   'background', 'foreground', 'muted', 'muted-foreground', 'border', 'tint', 'ring',
-  'primary', 'primary-foreground', 'secondary', 'accent', 'accent-foreground',
+  'primary', 'primary-foreground', 'primary-text', 'secondary', 'accent', 'accent-foreground',
   'surface-1', 'surface-2', 'surface-3',
   'success', 'success-text', 'success-wash', 'success-line',
   'warning', 'warning-text', 'warning-wash', 'warning-line',

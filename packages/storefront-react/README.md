@@ -1155,6 +1155,32 @@ import { VariantSelectorUI, useVariantGallery } from '@asteby/storefront-react/u
   el orden del producto (el LCP no cambia); `{ stableLcp: true }` mantiene la primera imagen en la posición 0.
 - `useProductOptions` y el render-prop `VariantSelector` siguen igual (solo ganan `setOptions` y los metadatos del contrato).
 
+### Receta: cascarón de la tienda (`BottomNav`, `Accordion`, `PillTabs`, `TrustStrip`, `PromoChip`)
+
+Piezas sin marca ni textos propios (todo llega por props o por `shopMessages`, es/en), con tokens de `tokens.css`, SSR sin JavaScript y
+`classNames` / `data-sf-*` para vestirlas. Los enlaces usan el router con `renderLink`.
+
+```tsx
+import { BottomNav, Accordion, PillTabs, TrustStrip, PromoChip, AnnouncementBar } from "@asteby/storefront-react/ui"
+
+// al FINAL del body (el espaciador reserva su alto: sin CLS). Se oculta en el pago y en escritorio.
+<BottomNav pathname={location.pathname} hideOn={["/pagar"]} hideFrom="(min-width: 48rem)" locale={locale}
+  items={[{ href: "/", label: t.home, icon: <HomeIcon />, match: "exact" }, { href: "/carrito", label: t.cart, icon: <BagIcon />, badge: cart.totalQuantity, badgeLabel: t.items }]}
+  renderLink={(item, p) => <Link to={item.href} {...p} />} />
+
+<Accordion items={faq.map((q) => ({ id: q.id, title: q.question, content: <p>{q.answer}</p> }))} exclusive />
+<PillTabs label={t.categories} current={category} items={cats.map((c) => ({ key: c.handle, label: c.title, href: paths.category(c.handle) }))} />
+<TrustStrip items={content.trust} />            {/* los textos salen del contenido: el SDK no afirma nada */}
+<PromoChip href="/ofertas" value="-20%" tone="sale">Black Friday</PromoChip>
+<AnnouncementBar items={menu.items} now={loaderTime} label={t.news} />  {/* cada item puede traer starts_at / ends_at */}
+```
+
+- `BottomNav`: `aria-current="page"` sale del `pathname` (también en el HTML del servidor); `match` = `prefix` (por omisión, `/` siempre exacto), `exact` o una función. Con `reserveSpace` (por omisión) deja un espaciador del alto de la barra + `safe-area`, así nada queda debajo ni salta. `--sf-bottom-nav-height` ajusta el alto.
+- `Accordion`: `<details>`/`<summary>` nativos; el contenido cerrado está en el HTML. `exclusive` usa el `name` nativo del grupo.
+- `PillTabs`: enlaces (no un tablist ARIA: navegan, no cambian paneles). `variant="segmented"` para un control unido.
+- `AnnouncementBar`: `activeAnnouncements(items, now)` es pura; pasa la hora del loader en `now` para que servidor e hidratación coincidan. Una fecha ilegible nunca oculta el mensaje.
+- `--primary-text` (en `tokens.css`) es el primario como texto sobre la página: las piezas lo usan para estados activos y enlaces, y una tienda con primario oscuro lo aclara en tema oscuro.
+
 ### Receta: acciones con loader (anti doble envío)
 
 Toda acción que tarda o cuesta (pagar, descargar, generar, enviar) se monta igual; la tienda solo la viste. Necesita `@asteby/storefront-react/progress.css` (giro del spinner).

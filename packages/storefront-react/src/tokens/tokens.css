@@ -10,6 +10,8 @@
  *   --background --foreground --muted-foreground --border --primary --primary-foreground --ring --radius
  *
  * What this file adds on top (override any of them to taste):
+ *   text accent --primary-text: the primary color AS TEXT/ICON on the page (links, active tab). Equals --primary in light, a lightened mix in dark; a
+ *              store whose primary is dark overrides it in dark mode so it keeps contrast on the dark page
  *   surfaces   --surface-1 (page) < --surface-2 (cards, bars) < --surface-3 (wells, pressed, skeletons)
  *   states     --success|--warning|--error, each with -text (AA on its -wash), -wash (soft background) and -line
  *              (border / icon, >= 3:1 on the page): never colour a state with the base color alone on text
@@ -25,6 +27,7 @@
   --border: #e5e7eb;
   --primary: #1d4ed8;
   --primary-foreground: #ffffff;
+  --primary-text: var(--primary);
   --ring: var(--primary);
   --radius: 0.5rem;
 
@@ -65,6 +68,7 @@
   --foreground: #f4f4f5;
   --muted-foreground: #a1a1aa;
   --border: #27272a;
+  --primary-text: color-mix(in srgb, var(--primary) 45%, white);
   --success: #4ade80;
   --success-text: #86efac;
   --success-wash: #052e16;
@@ -85,6 +89,7 @@
     --foreground: #f4f4f5;
     --muted-foreground: #a1a1aa;
     --border: #27272a;
+    --primary-text: color-mix(in srgb, var(--primary) 45%, white);
     --success: #4ade80;
     --success-text: #86efac;
     --success-wash: #052e16;
