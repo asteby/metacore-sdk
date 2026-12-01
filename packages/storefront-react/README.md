@@ -1181,6 +1181,25 @@ import { BottomNav, Accordion, PillTabs, TrustStrip, PromoChip, AnnouncementBar 
 - `AnnouncementBar`: `activeAnnouncements(items, now)` es pura; pasa la hora del loader en `now` para que servidor e hidratación coincidan. Una fecha ilegible nunca oculta el mensaje.
 - `--primary-text` (en `tokens.css`) es el primario como texto sobre la página: las piezas lo usan para estados activos y enlaces, y una tienda con primario oscuro lo aclara en tema oscuro.
 
+### Receta: listado con filtros activos (`activeFilters`, `ActiveFilterChips`, `ResultCount`, `ListEmptyState`)
+
+El estado vive en la URL: los chips son enlaces (funcionan sin JavaScript, se comparten y el botón atrás se porta bien).
+
+```tsx
+import { activeFilters, clearFiltersHref, ActiveFilterChips, ResultCount, ListEmptyState } from "@asteby/storefront-react/ui"
+
+const opts = { facets, flags: [{ param: "disponible", label: t.inStockOnly }], valueLabels: { "f.tag": tagLabels }, drop: ["tras"] }
+const filters = activeFilters(location.search, location.pathname, opts)
+
+<ActiveFilterChips filters={filters} clearHref={clearFiltersHref(location.search, location.pathname, opts)}
+  renderLink={({ href, ...p }) => <Link to={href} preventScrollReset {...p} />} />
+<ResultCount count={products.length} total={connection.total_count} locale={locale} />
+{products.length === 0 && <ListEmptyState action={{ href: clearFiltersHref(location.search, location.pathname, opts) }} locale={locale} />}
+```
+
+- Parámetros de faceta: `f.<key>=<valor>` (cambia con `facetPrefix`); banderas (`?disponible=1`) con `flags`; etiquetas de valores que no son facetas (etiquetas jerárquicas) con `valueLabels`; `drop` = parámetros que no se arrastran al quitar un filtro (cursor de paginación). Orden, búsqueda y paginación nunca cuentan como filtro.
+- Textos (`filters.*`, `results.*`, `empty.*`) en `shopMessages` es/en; cámbialos con `messages` (p. ej. `{ "results.other": "{count} llantas" }`) o con las props de cada pieza.
+
 ### Receta: acciones con loader (anti doble envío)
 
 Toda acción que tarda o cuesta (pagar, descargar, generar, enviar) se monta igual; la tienda solo la viste. Necesita `@asteby/storefront-react/progress.css` (giro del spinner).

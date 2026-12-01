@@ -1,0 +1,57 @@
+/*
+ * ActiveFilterChips, ResultCount, ListEmptyState: plain CSS on the semantic tokens (see tokens.css). No colors written here.
+ */
+[data-sf-filter-chips] { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+[data-sf-filter-chips] > li > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  box-sizing: border-box;
+  min-height: 2rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--primary-text, var(--primary)) 30%, transparent);
+  border-radius: var(--radius-control, 0.5rem);
+  background: color-mix(in srgb, var(--primary) 10%, var(--background));
+  color: var(--primary-text, var(--primary));
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 120ms;
+}
+[data-sf-filter-chips] > li > a:hover { border-color: var(--primary-text, var(--primary)); }
+[data-sf-filter-chips] > li > a:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+[data-sf-filter-chip-x] { font-size: var(--text-base, 1rem); line-height: 1; }
+/* "Clear all" is the one link without a chip border: it keeps a 44px hit area through its padding. */
+[data-sf-filter-chips] > li[data-sf-filter-clear] > a {
+  min-height: var(--tap-size, 2.75rem);
+  padding-inline: 0.5rem;
+  border-color: transparent;
+  background: none;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+[data-sf-result-count] { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm, 0.875rem); font-variant-numeric: tabular-nums; }
+
+[data-sf-empty] { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; padding: 4rem 1rem; text-align: center; border-radius: var(--radius-card, 0.75rem); background: var(--surface-2, var(--background)); }
+[data-sf-empty-icon] { display: inline-flex; color: var(--muted-foreground); }
+[data-sf-empty-title] { margin: 0; color: var(--foreground); font-size: var(--text-xl, 1.25rem); font-weight: 700; }
+[data-sf-empty-hint] { margin: 0; max-width: 32rem; color: var(--muted-foreground); font-size: var(--text-sm, 0.875rem); }
+[data-sf-empty] > a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-size, 2.75rem);
+  margin-top: 1rem;
+  padding: 0 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control, 0.5rem);
+  background: var(--surface-1, var(--background));
+  color: var(--foreground);
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+  text-decoration: none;
+}
+[data-sf-empty] > a:hover { border-color: var(--foreground); }
+[data-sf-empty] > a:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }

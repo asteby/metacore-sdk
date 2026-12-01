@@ -34,6 +34,8 @@ export { Accordion, type AccordionClassNames, type AccordionItem, type Accordion
 export { PillTabs, type PillTabItem, type PillTabsClassNames, type PillTabsProps } from './pill-tabs'
 export { TrustStrip, type TrustItem, type TrustStripClassNames, type TrustStripProps } from './trust-strip'
 export { PromoChip, type PromoChipProps, type PromoChipTone } from './promo-chip'
+export { activeFilters, clearFiltersHref, type ActiveFilter, type ActiveFiltersOptions } from './active-filters'
+export { ActiveFilterChips, ResultCount, ListEmptyState, type ActiveFilterChipsClassNames, type ActiveFilterChipsProps, type ListEmptyStateClassNames, type ListEmptyStateProps, type ResultCountProps } from './listing'
 export { shopMessages, fillMessage, type ShopMessageKey, type ShopMessages } from './messages'
 export {
   VariantSelectorUI,

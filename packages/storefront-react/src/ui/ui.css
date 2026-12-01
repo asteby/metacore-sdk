@@ -6,6 +6,7 @@
 @import "./swatch.css";
 @import "./variant-selector.css";
 @import "./shell.css";
+@import "./listing.css";
 
 .select {
   box-sizing: border-box;
