@@ -216,6 +216,7 @@
       }
     },
     "./ui.css": "./dist/ui.css",
+    "./tokens.css": "./dist/tokens.css",
     "./progress.css": "./dist/progress.css",
     "./promos.css": "./dist/promos.css",
     "./package.json": "./package.json",

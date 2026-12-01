@@ -185,6 +185,33 @@ metacore-ui components pick it up), fonts as `--font-<role>` and `--radius`.
 Unsafe values (`;`, `{}`, `<`, `url(`) are dropped. `<ThemeStyle theme />`
 renders it as a `<style>`; `themeFontsHref(theme)` gives a Google Fonts URL.
 
+### Tokens de diseño y política de tema (`/tokens.css`)
+
+`import "@asteby/storefront-react/tokens.css"` ANTES de las demás hojas del SDK: trae los valores por omisión de los tokens
+semánticos que leen todas las piezas (se declaran en `:where(:root)`, así que lo que defina la tienda gana siempre).
+
+| Grupo | Tokens |
+| --- | --- |
+| Superficies | `--surface-1` (página) < `--surface-2` (tarjetas, barras) < `--surface-3` (pozos, pulsado) |
+| Estados | `--success`, `--warning`, `--error`, cada uno con `-text` (AA sobre su `-wash`), `-wash` (fondo suave) y `-line` (borde/ícono, >= 3:1) |
+| Forma y elevación | `--radius-control`, `--radius-card`, `--shadow-soft` (la única sombra) |
+| Tipografía | `--text-xs` (nunca bajo 12 px) … `--text-3xl` |
+| Táctil | `--tap-size` (44 px) |
+
+El tema por tienda sale del contenido (`content.theme()`); la política decide qué puede cambiar OPS y qué debe cuidar el contraste:
+
+```tsx
+<ThemeStyle
+  theme={theme}
+  dark // tokens "dark.background", "dark.primary"… solo para el tema oscuro
+  policy={{ minContrast: 4.5 }} // por omisión solo nombres semánticos (THEME_TOKEN_NAMES)
+/>
+// Para saber qué se descartó (log o editor): applyThemePolicy(theme, policy).rejected → [{ token, reason: "not-allowed" | "contrast" }]
+```
+
+Un par texto/fondo hex que no llegue a `minContrast` se descarta completo (ambos lados) y aplican los valores por omisión, que sí
+cumplen. Valores que no son hex (`oklch(...)`, `var(...)`) no se juzgan.
+
 ## Disponibilidad (headless)
 
 Todo sale de `availability` del servidor (o del polyfill para servidores sin contrato 1.1); sin umbrales ni topes fijos en la tienda.

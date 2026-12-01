@@ -47,3 +47,6 @@ writeFileSync(new URL('../dist/promos.css', import.meta.url), readFileSync(new U
 
 // Hoja por omisión del carrusel de portada (subpath /hero).
 writeFileSync(new URL('../dist/hero.css', import.meta.url), readFileSync(new URL('../src/hero/hero.css', import.meta.url), 'utf8'))
+
+// Tokens semánticos por omisión de la tienda (subpath /tokens.css): superficies, estados, radios, sombra, tipografía.
+writeFileSync(new URL('../dist/tokens.css', import.meta.url), readFileSync(new URL('../src/tokens/tokens.css', import.meta.url), 'utf8'))
