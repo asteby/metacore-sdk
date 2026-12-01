@@ -132,6 +132,11 @@ describe('ProductCard', () => {
     expect(renderToString(<ProductCard product={sale} href="/x" price={<em>Mi precio</em>} />)).toContain('Mi precio')
   })
 
+  it('headingLevel keeps the page outline valid', () => {
+    expect(renderToString(<ProductCard product={base()} href="/x" headingLevel={2} />)).toContain('<h2')
+    expect(renderToString(<ProductCard product={base()} href="/x" />)).toContain('<h3')
+  })
+
   it('no image: a lettered fallback, never a broken box', () => {
     expect(renderToString(<ProductCard product={base({ featured_image: null, images: [] })} href="/x" />)).toContain('data-sf-card-fallback')
   })

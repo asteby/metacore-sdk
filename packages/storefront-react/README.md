@@ -1220,6 +1220,20 @@ const favs = useFavorites(adapter)
 - Precio por omisión: "Desde" si hay rango y el de lista tachado; con descuento automático u otra regla pasa tu propio `price`.
 - Favoritos: el adaptador decide dónde viven (`localStorageFavorites` por omisión, sincroniza entre pestañas y no lanza con el almacenamiento bloqueado). Para guardarlos en el servidor usa `createFavoritesAdapter({ list, add, remove, subscribe? })`; la interfaz no cambia. `useFavorites` es optimista, vuelve atrás si el adaptador falla (`error`) y arranca vacío para no desajustar la hidratación (`ready`). `aria-pressed` lleva el estado; el nombre accesible no cambia.
 
+### Receta: avisos con «Deshacer» (`ToastProvider`, `useToast`)
+
+```tsx
+// root: una vez, cerca del final del body (junto a <BottomNav>)
+<ToastProvider locale={locale}>{children}</ToastProvider>
+
+// donde sea
+const { toast } = useToast()
+toast({ id: "cart", message: t.removed(item.title), action: { onAction: () => cart.add(item) } })   // "Deshacer" por omisión
+```
+
+`duration` (6000 ms por omisión; `0` = fijo) se pausa con el cursor encima y con foco dentro. El mismo `id` reemplaza el aviso en sitio
+(agregar tres veces no apila tres). La región viva va en el HTML del servidor para que el lector de pantalla la conozca antes del primer aviso. `--sf-toast-offset` sube o baja el aviso.
+
 ### Receta: acciones con loader (anti doble envío)
 
 Toda acción que tarda o cuesta (pagar, descargar, generar, enviar) se monta igual; la tienda solo la viste. Necesita `@asteby/storefront-react/progress.css` (giro del spinner).

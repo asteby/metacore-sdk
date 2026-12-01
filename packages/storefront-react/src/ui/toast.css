@@ -1,0 +1,65 @@
+/*
+ * ToastProvider: plain CSS on the semantic tokens (see tokens.css). The toast is an inverted surface
+ * (--foreground on --background swapped), so it reads in light and dark without a color written here.
+ * Knob: --sf-toast-offset (distance from the bottom edge, default 1.5rem).
+ */
+[data-sf-toast-viewport] {
+  position: fixed;
+  inset-inline: 0;
+  bottom: calc(var(--sf-toast-offset, 1.5rem) + env(safe-area-inset-bottom, 0px));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: 1rem;
+  pointer-events: none;
+}
+/* Above the BottomNav on phones (its default breakpoint). */
+@media (max-width: 47.99rem) {
+  body:has([data-sf-bottom-nav]) [data-sf-toast-viewport] { bottom: calc(var(--sf-toast-offset, 1.5rem) + var(--sf-bottom-nav-height, 3.5rem) + env(safe-area-inset-bottom, 0px)); }
+}
+[data-sf-toast] {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  box-sizing: border-box;
+  max-width: min(34rem, 100%);
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-radius: var(--radius-card, 0.75rem);
+  background: var(--foreground);
+  color: var(--background);
+  box-shadow: var(--shadow-soft);
+  font-size: var(--text-sm, 0.875rem);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  animation: sf-toast-in 180ms ease-out;
+}
+@keyframes sf-toast-in { from { transform: translateY(0.5rem); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { [data-sf-toast] { animation: none; } }
+[data-sf-toast][data-tone="success"] { box-shadow: inset 3px 0 0 var(--success-line), var(--shadow-soft); }
+[data-sf-toast][data-tone="error"] { box-shadow: inset 3px 0 0 var(--error-line), var(--shadow-soft); }
+[data-sf-toast-message] { flex: 1; min-width: 0; padding-block: 0.375rem; }
+[data-sf-toast-action],
+[data-sf-toast-close] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-size, 2.75rem);
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: var(--radius-control, 0.5rem);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+[data-sf-toast-action] { text-decoration: underline; text-underline-offset: 3px; }
+[data-sf-toast-close] { min-width: var(--tap-size, 2.75rem); padding: 0; font-size: var(--text-xl, 1.25rem); opacity: 0.8; }
+[data-sf-toast-action]:hover,
+[data-sf-toast-close]:hover { background: color-mix(in srgb, var(--background) 16%, transparent); opacity: 1; }
+[data-sf-toast-action]:focus-visible,
+[data-sf-toast-close]:focus-visible { outline: 2px solid var(--background); outline-offset: -2px; }

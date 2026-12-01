@@ -38,6 +38,7 @@ export { activeFilters, clearFiltersHref, type ActiveFilter, type ActiveFiltersO
 export { ActiveFilterChips, ResultCount, ListEmptyState, type ActiveFilterChipsClassNames, type ActiveFilterChipsProps, type ListEmptyStateClassNames, type ListEmptyStateProps, type ResultCountProps } from './listing'
 export { ProductCard, productCardAction, type ProductCardAction, type ProductCardBadge, type ProductCardClassNames, type ProductCardProps } from './product-card'
 export { FavoriteButton, useFavorites, localStorageFavorites, createFavoritesAdapter, type FavoriteButtonClassNames, type FavoriteButtonProps, type FavoritesAdapter, type UseFavorites } from './favorites'
+export { ToastProvider, useToast, type ToastApi, type ToastClassNames, type ToastOptions, type ToastProviderProps, type ToastTone } from './toast'
 export { shopMessages, fillMessage, type ShopMessageKey, type ShopMessages } from './messages'
 export {
   VariantSelectorUI,

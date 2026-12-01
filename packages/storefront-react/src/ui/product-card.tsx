@@ -50,6 +50,8 @@ export type ProductCardProps = {
   eyebrow?: ReactNode
   /** Default: `product.title`. */
   title?: string
+  /** Heading level of the title, so the page outline stays valid (h2 under the page title, h3 under a section). Default 3. */
+  headingLevel?: 2 | 3 | 4
   /** What it is sold as ("2 lb", "30 servings"): computed by the store from its attributes. */
   presentation?: ReactNode
   badges?: readonly ProductCardBadge[]
@@ -101,6 +103,7 @@ export function ProductCard({
   hoverImage = true,
   eyebrow,
   title,
+  headingLevel = 3,
   presentation,
   badges,
   rating,
@@ -120,6 +123,7 @@ export function ProductCard({
 }: ProductCardProps) {
   const m = shopMessages(locale, messages)
   const name = title ?? product.title
+  const Heading = `h${headingLevel}` as const
   const action = productCardAction(product)
   const first = product.featured_image ?? product.images[0] ?? null
   const second = hoverImage ? product.images.find((i) => i.url !== first?.url) : undefined
@@ -181,9 +185,9 @@ export function ProductCard({
             {eyebrowNode}
           </p>
         ) : null}
-        <h3 data-sf-card-title="" className={classNames.title}>
+        <Heading data-sf-card-title="" className={classNames.title}>
           {renderLink({ href, className: cx(classNames.link), children: name })}
-        </h3>
+        </Heading>
         {presentation ? (
           <p data-sf-card-presentation="" className={classNames.presentation}>
             {presentation}
