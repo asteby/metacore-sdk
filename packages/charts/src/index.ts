@@ -18,4 +18,4 @@ export {
 export { Sparkline, sparklineGeometry, type SparklineProps, type SparklineGeometry } from './sparkline'
 export { BarChart, LineChart, AreaChart, PieChart, DonutChart, preloadCharts } from './lazy'
 export { CHART_BODY_HEIGHT } from './constants'
-export type { ChartBodyProps, ChartPoint } from './bodies'
+export type { ChartBodyProps, ChartGroup, ChartPoint } from './bodies'

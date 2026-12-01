@@ -868,7 +868,67 @@ export type {
     LoadWidgetData,
     DashboardGridProps,
     DashboardGridStrings,
+    DashboardFilter,
+    DashboardPreset,
+    DashboardCompare,
+    DashboardWidgetParams,
+    WidgetCurrencyValue,
+    WidgetBranchValue,
+    WidgetCurrencySeries,
 } from './dashboard-types'
+export {
+    DEFAULT_DASHBOARD_FILTER,
+    DASHBOARD_PRESETS,
+    DASHBOARD_COMPARES,
+    DASHBOARD_FILTER_PARAMS,
+    normalizeDashboardFilter,
+    dashboardFilterKey,
+    dashboardFilterEquals,
+    isDashboardFilterIncomplete,
+    resolveDashboardPeriod,
+    formatDashboardRange,
+    dashboardFilterFromSearch,
+    dashboardFilterToSearch,
+    searchHasDashboardFilter,
+    todayIn,
+    type DashboardRange,
+    type ResolvedDashboardPeriod,
+} from './dashboard-filter'
+export {
+    useDashboardFilter,
+    browserUrlAdapter,
+    webStorageDashboardFilter,
+    type DashboardFilterStorage,
+    type DashboardFilterUrlAdapter,
+    type UseDashboardFilterOptions,
+    type UseDashboardFilterResult,
+} from './use-dashboard-filter'
+export {
+    DashboardFilters,
+    type DashboardFiltersProps,
+    type DashboardBranchOption,
+} from './dashboard-filters'
+export {
+    MIXED_CURRENCIES_REASON,
+    TOO_MANY_CURRENCIES_REASON,
+    TOO_MANY_BRANCHES_REASON,
+    isCurrencyGuardReason,
+    unknownCurrencyScope,
+    currencyLines,
+    currencySeriesList,
+    branchGroups,
+    type CurrencyGuardReason,
+    type CurrencyValue,
+    type BranchValue,
+    type BranchGroup,
+    type DashboardWidgetData,
+} from './currency-breakdown'
+export {
+    MultiCurrencyStat,
+    formatLineAmount,
+    type MultiCurrencyStatProps,
+} from './widgets/multi-currency-stat'
+export { WidgetDelta, FixedBadge } from './widgets/delta'
 export {
     StatWidget,
     ListWidget,

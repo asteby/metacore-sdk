@@ -97,8 +97,12 @@ export function WidgetCard({
     )
 }
 
-/** Delta chip: green up / red down, neutral on zero. `text` is preformatted. */
-export function DeltaChip({ delta, text }: { delta: number; text: string }) {
+/**
+ * Delta chip: green up / red down, neutral on zero. `text` is preformatted.
+ * `label` (optional) is the full accessible sentence; when given, the glyph and
+ * text are hidden from assistive tech in favour of it.
+ */
+export function DeltaChip({ delta, text, label }: { delta: number; text: string; label?: string }) {
     const up = delta > 0
     const down = delta < 0
     return (
@@ -110,9 +114,22 @@ export function DeltaChip({ delta, text }: { delta: number; text: string }) {
                 !up && !down && 'bg-muted text-muted-foreground',
             )}
         >
-            {up && '▲'}
-            {down && '▼'}
-            {text}
+            {label ? (
+                <>
+                    <span aria-hidden="true">
+                        {up && '▲'}
+                        {down && '▼'}
+                        {text}
+                    </span>
+                    <span className="sr-only">{label}</span>
+                </>
+            ) : (
+                <>
+                    {up && '▲'}
+                    {down && '▼'}
+                    {text}
+                </>
+            )}
         </span>
     )
 }

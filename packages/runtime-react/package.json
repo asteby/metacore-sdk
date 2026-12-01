@@ -94,6 +94,7 @@
     }
   },
   "devDependencies": {
+    "axe-core": "4.14.1",
     "@asteby/metacore-sdk": "workspace:*",
     "@asteby/metacore-ui": "workspace:*",
     "@tanstack/react-query": "^5.95.0",

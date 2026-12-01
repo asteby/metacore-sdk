@@ -6,18 +6,12 @@
 
 import * as React from 'react'
 import { cn } from '@asteby/metacore-ui/lib'
-import type { DashboardWidgetSpec, WidgetData } from '../dashboard-types'
-import { WidgetCard, DeltaChip, WidgetEmpty } from './widget-card'
-import {
-    accentClasses,
-    paletteColor,
-    formatWidgetValue,
-    formatAxisTick,
-    formatDelta,
-    CHART_GRID,
-    CHART_MUTED,
-    type WidgetFormatCtx,
-} from './widget-format'
+import type { DashboardFilter, DashboardWidgetSpec, WidgetData } from '../dashboard-types'
+import { currencyLines, currencySeriesList, unknownCurrencyScope } from '../currency-breakdown'
+import { WidgetCard, WidgetEmpty } from './widget-card'
+import { FixedBadge, WidgetDelta } from './delta'
+import { MultiCurrencyStat } from './multi-currency-stat'
+import { accentClasses, formatWidgetValue, type WidgetFormatCtx } from './widget-format'
 
 export interface WidgetRenderProps {
     spec: DashboardWidgetSpec
@@ -26,6 +20,12 @@ export interface WidgetRenderProps {
     currency?: string
     /** i18n: per-widget empty fallback (already translated). */
     emptyText: string
+    /** The dashboard filter in force (absent = no filtering). */
+    filter?: DashboardFilter
+    /** Compared period already formatted (`01/10–31/10`) for the delta caption. */
+    compareLabel?: string
+    /** True when the widget ignores the dashboard period (`params.period_override === false`). */
+    fixed?: boolean
 }
 
 export const fmtCtx = (
@@ -39,9 +39,34 @@ export const hasSeries = (d?: WidgetData): d is WidgetData & { series: NonNullab
 
 // --- stat -----------------------------------------------------------------
 export function StatWidget(p: WidgetRenderProps) {
-    const ctx = fmtCtx(p.spec, p.locale, p.currency)
-    const value = p.data?.value
-    const delta = p.data?.delta
+    let value = p.data?.value
+    let delta = p.fixed ? undefined : p.data?.delta
+    let currency = p.currency
+    const byCurrency = p.data?.by_currency
+    if (byCurrency?.length) {
+        // Several currencies: one line each, never mixed. A single one (after
+        // merging the currency-less group into the scope): the regular card.
+        const lines = currencyLines(byCurrency, p.currency, unknownCurrencyScope(p.data?.by_branch, p.currency))
+        if (lines.length > 1) {
+            return (
+                <MultiCurrencyStat
+                    spec={p.spec}
+                    byCurrency={p.fixed ? byCurrency.map(({ currency: c, value: v }) => ({ currency: c, value: v })) : byCurrency}
+                    byBranch={p.data?.by_branch}
+                    scopeCurrency={p.currency}
+                    locale={p.locale}
+                    compareLabel={p.compareLabel}
+                    headerExtra={p.fixed ? <FixedBadge /> : undefined}
+                />
+            )
+        }
+        if (lines.length === 1) {
+            value = lines[0].value
+            delta = p.fixed ? undefined : lines[0].delta
+            currency = lines[0].currency || p.currency
+        }
+    }
+    const ctx = fmtCtx(p.spec, p.locale, currency)
     const hasValue = typeof value === 'number' && !Number.isNaN(value)
     return (
         <WidgetCard
@@ -51,8 +76,10 @@ export function StatWidget(p: WidgetRenderProps) {
             icon={p.spec.icon}
             accent={p.spec.accent}
             headerExtra={
-                typeof delta === 'number' ? (
-                    <DeltaChip delta={delta} text={formatDelta(delta, p.locale)} />
+                p.fixed ? (
+                    <FixedBadge />
+                ) : typeof delta === 'number' ? (
+                    <WidgetDelta delta={delta} locale={p.locale} compareLabel={p.compareLabel} />
                 ) : undefined
             }
         >
@@ -78,10 +105,19 @@ export function StatWidget(p: WidgetRenderProps) {
 }
 // --- list (top-N with proportion bars) ------------------------------------
 export function ListWidget(p: WidgetRenderProps) {
-    const ctx = fmtCtx(p.spec, p.locale, p.currency)
     const a = accentClasses(p.spec.accent)
-    const series = p.data?.series ?? []
-    const max = series.reduce((m, s) => Math.max(m, s.value), 0) || 1
+    // One section per currency when the rows span several (never mixed).
+    const perCurrency = currencySeriesList(p.data, p.currency)
+    const sections =
+        perCurrency.length > 1
+            ? perCurrency
+            : [
+                  {
+                      currency: perCurrency[0]?.currency ?? p.currency ?? '',
+                      series: perCurrency[0]?.series ?? p.data?.series ?? [],
+                  },
+              ]
+    const hasAny = sections.some((s) => s.series.length > 0)
     return (
         <WidgetCard
             data-testid={`widget-${p.spec.key}`}
@@ -89,26 +125,46 @@ export function ListWidget(p: WidgetRenderProps) {
             subtitle={p.spec.subtitle}
             icon={p.spec.icon}
             accent={p.spec.accent}
+            headerExtra={p.fixed ? <FixedBadge /> : undefined}
         >
-            {series.length > 0 ? (
-                <ul className="flex flex-col gap-2.5">
-                    {series.map((pt) => (
-                        <li key={pt.key} className="flex flex-col gap-1">
-                            <div className="flex items-baseline justify-between gap-2 text-xs">
-                                <span className="truncate text-foreground">{pt.label}</span>
-                                <span className="shrink-0 font-medium tabular-nums text-muted-foreground">
-                                    {formatWidgetValue(pt.value, ctx)}
-                                </span>
-                            </div>
-                            <div className={cn('h-1.5 w-full overflow-hidden rounded-full', a.track)}>
-                                <div
-                                    className={cn('h-full rounded-full transition-all', a.bar)}
-                                    style={{ width: `${Math.max(2, (pt.value / max) * 100)}%` }}
-                                />
-                            </div>
-                        </li>
-                    ))}
-                </ul>
+            {hasAny ? (
+                <div className="flex flex-col gap-4">
+                    {sections.map((sec) => {
+                        const ctx = fmtCtx(p.spec, p.locale, sec.currency || p.currency)
+                        const max = sec.series.reduce((m, s) => Math.max(m, s.value), 0) || 1
+                        return (
+                            <section
+                                key={sec.currency}
+                                aria-label={sections.length > 1 ? sec.currency : undefined}
+                                className="flex flex-col gap-2"
+                            >
+                                {sections.length > 1 ? (
+                                    <h4 className="text-xs font-semibold tracking-wide text-muted-foreground">
+                                        {sec.currency}
+                                    </h4>
+                                ) : null}
+                                <ul className="flex flex-col gap-2.5">
+                                    {sec.series.map((pt) => (
+                                        <li key={pt.key} className="flex flex-col gap-1">
+                                            <div className="flex items-baseline justify-between gap-2 text-xs">
+                                                <span className="truncate text-foreground">{pt.label}</span>
+                                                <span className="shrink-0 font-medium tabular-nums text-muted-foreground">
+                                                    {formatWidgetValue(pt.value, ctx)}
+                                                </span>
+                                            </div>
+                                            <div className={cn('h-1.5 w-full overflow-hidden rounded-full', a.track)}>
+                                                <div
+                                                    className={cn('h-full rounded-full transition-all', a.bar)}
+                                                    style={{ width: `${Math.max(2, (pt.value / max) * 100)}%` }}
+                                                />
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </section>
+                        )
+                    })}
+                </div>
             ) : (
                 <WidgetEmpty message={p.emptyText} />
             )}
@@ -135,6 +191,7 @@ export function ProgressWidget(p: WidgetRenderProps) {
             subtitle={p.spec.subtitle}
             icon={p.spec.icon}
             accent={p.spec.accent}
+            headerExtra={p.fixed ? <FixedBadge /> : undefined}
         >
             {hasValue ? (
                 <div className="flex flex-col gap-2">

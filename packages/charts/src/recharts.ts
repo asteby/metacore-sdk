@@ -9,5 +9,6 @@ export {
     DonutChartBody,
     CHART_BODY_HEIGHT,
     type ChartBodyProps,
+    type ChartGroup,
     type ChartPoint,
 } from './bodies'

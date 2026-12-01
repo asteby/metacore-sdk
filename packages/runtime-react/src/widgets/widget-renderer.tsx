@@ -3,9 +3,17 @@
 // broken widget renders its own error card instead of tumbling the grid.
 
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
+import { formatDashboardRange, resolveDashboardPeriod } from '../dashboard-filter'
 import { Slot } from '../slot'
-import type { DashboardWidgetSpec, WidgetData, WidgetSize } from '../dashboard-types'
-import { WidgetCard, WidgetError } from './widget-card'
+import type { DashboardFilter, DashboardWidgetSpec, WidgetData, WidgetSize } from '../dashboard-types'
+import {
+    MIXED_CURRENCIES_REASON,
+    TOO_MANY_BRANCHES_REASON,
+    TOO_MANY_CURRENCIES_REASON,
+    isCurrencyGuardReason,
+} from '../currency-breakdown'
+import { WidgetCard, WidgetEmpty, WidgetError } from './widget-card'
 import {
     StatWidget,
     ListWidget,
@@ -117,6 +125,72 @@ export interface WidgetRendererProps {
     emptyText: string
     /** Translated error message for this widget. */
     errorText: string
+    /**
+     * The dashboard filter in force. Absent = no filtering: nothing below
+     * changes (no "fixed" badge, no comparison caption).
+     */
+    filter?: DashboardFilter
+    /** Compared period already formatted (`01/10–31/10`), shown under the delta. */
+    compareLabel?: string
+}
+
+/** Strips every delta from a widget's data (a fixed widget has no comparison). */
+function withoutDelta(d?: WidgetData): WidgetData | undefined {
+    if (!d) return d
+    const { delta: _delta, ...rest } = d
+    return rest.by_currency
+        ? { ...rest, by_currency: rest.by_currency.map(({ currency, value }) => ({ currency, value })) }
+        : rest
+}
+
+/** Why a widget has no total, as an informational card (not an error). */
+function UnavailableCard({
+    spec,
+    reason,
+    singleBranch,
+}: {
+    spec: DashboardWidgetSpec
+    reason?: string
+    singleBranch: boolean
+}) {
+    const { t } = useTranslation()
+    let message: string
+    switch (reason) {
+        case TOO_MANY_CURRENCIES_REASON:
+            message = t('dashboardWidget.tooManyCurrencies', {
+                defaultValue: 'There are too many currencies to show this widget in full. Filter by branch.',
+            })
+            break
+        case TOO_MANY_BRANCHES_REASON:
+            message = t('dashboardWidget.tooManyBranches', {
+                defaultValue: 'There are too many branches to show this widget in full. Filter by branch.',
+            })
+            break
+        case MIXED_CURRENCIES_REASON:
+            message = singleBranch
+                ? t('dashboardWidget.mixedCurrenciesBranch', {
+                      defaultValue: 'This widget spans several currencies, which are not converted, so it shows no total.',
+                  })
+                : t('dashboardWidget.mixedCurrenciesAll', {
+                      defaultValue: 'Pick a branch to see this widget: there are several currencies and they are not converted.',
+                  })
+            break
+        default:
+            message = t('dashboardWidget.unavailable', { defaultValue: 'No total is available for this widget.' })
+    }
+    return (
+        <WidgetCard
+            data-testid={`widget-${spec.key}`}
+            title={spec.title}
+            subtitle={spec.subtitle}
+            icon={spec.icon}
+            accent={spec.accent}
+        >
+            <div role="status">
+                <WidgetEmpty message={message} />
+            </div>
+        </WidgetCard>
+    )
 }
 
 /**
@@ -131,9 +205,19 @@ export function WidgetRenderer({
     currency,
     emptyText,
     errorText,
+    filter,
+    compareLabel,
 }: WidgetRendererProps) {
+    // `params.period_override === false` only means something under a filter.
+    const fixed = !!filter && spec.params?.period_override === false
+    const rawData = data
+    data = fixed ? withoutDelta(rawData) : rawData
+    // Rows' own currency wins; then the widget's fixed one; then the board's.
+    currency = data?.currency || spec.params?.currency || currency
     let body: React.ReactNode
-    if (spec.kind === 'custom') {
+    if (data && (data.unavailable || isCurrencyGuardReason(data.reason))) {
+        body = <UnavailableCard spec={spec} reason={data.reason} singleBranch={filter?.branches?.length === 1} />
+    } else if (spec.kind === 'custom') {
         body = (
             <WidgetCard
                 data-testid={`widget-${spec.key}`}
@@ -162,6 +246,15 @@ export function WidgetRenderer({
                 locale={locale}
                 currency={currency}
                 emptyText={emptyText}
+                filter={filter}
+                compareLabel={
+                    fixed
+                        ? undefined
+                        : data?.compare_period
+                          ? formatDashboardRange(data.compare_period, locale, true, filter ? Number(resolveDashboardPeriod(filter).to.slice(0, 4)) : undefined)
+                          : compareLabel
+                }
+                fixed={fixed}
             />
         ) : (
             <WidgetCard

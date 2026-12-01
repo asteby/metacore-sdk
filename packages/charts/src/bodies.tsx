@@ -40,8 +40,27 @@ export interface ChartPoint {
     value: number
 }
 
+/**
+ * One series per group (e.g. one per currency). With 2+ groups the line/area/bar
+ * bodies draw every group on the same chart with a legend; each group's values
+ * are formatted with ITS OWN currency and are never summed or converted.
+ */
+export interface ChartGroup {
+    /** Unique id; also the data key. */
+    id: string
+    /** Legend + tooltip label (e.g. the currency code). */
+    label: string
+    /** ISO-4217 code used to format this group's values. */
+    currency?: string
+    series: ReadonlyArray<ChartPoint>
+}
+
 export interface ChartBodyProps {
     series: ReadonlyArray<ChartPoint>
+    /** 2+ groups switch bar/line/area to a multi-series chart (see ChartGroup). */
+    groups?: ReadonlyArray<ChartGroup>
+    /** Accessible name of the legend of a multi-series chart. */
+    legendLabel?: string
     accent?: WidgetAccent
     format?: WidgetFormatCtx['format']
     locale?: string
@@ -86,7 +105,134 @@ function ChartTooltip({ ctx }: { ctx: WidgetFormatCtx }) {
 
 const tick = { fontSize: 10, fill: CHART_MUTED }
 
+// Dash patterns so groups differ by more than colour (WCAG 1.4.1).
+const DASHES = ['0', '6 3', '2 3', '8 3 2 3']
+const dashOf = (i: number) => DASHES[i % DASHES.length]
+
+const isMulti = (p: ChartBodyProps): p is ChartBodyProps & { groups: ReadonlyArray<ChartGroup> } =>
+    !!p.groups && p.groups.length > 1
+
+/** Rows keyed by bucket, one column per group id (union of buckets, first-seen order). */
+function mergeGroups(groups: ReadonlyArray<ChartGroup>): Array<Record<string, string | number>> {
+    const rows = new Map<string, Record<string, string | number>>()
+    for (const g of groups) {
+        for (const pt of g.series) {
+            const row = rows.get(pt.key) ?? { key: pt.key, label: pt.label }
+            row[g.id] = pt.value
+            rows.set(pt.key, row)
+        }
+    }
+    return [...rows.values()]
+}
+
+function GroupLegend({ groups, label }: { groups: ReadonlyArray<ChartGroup>; label?: string }) {
+    return (
+        <ul aria-label={label} data-testid="chart-legend" className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {groups.map((g, i) => (
+                <li key={g.id} className="flex items-center gap-1.5">
+                    <svg width="18" height="8" aria-hidden="true" focusable="false">
+                        <line x1="0" y1="4" x2="18" y2="4" stroke={paletteColor(i)} strokeWidth="2.5" strokeDasharray={dashOf(i)} />
+                    </svg>
+                    <span>{g.label}</span>
+                </li>
+            ))}
+        </ul>
+    )
+}
+
+function GroupTooltip({ groups, locale }: { groups: ReadonlyArray<ChartGroup>; locale?: string }) {
+    const by = new Map(groups.map((g) => [g.id, g]))
+    return (
+        <Tooltip
+            cursor={{ fill: 'var(--muted, rgba(148,163,184,0.12))', opacity: 0.4 }}
+            contentStyle={{
+                background: 'var(--popover, #fff)',
+                border: '1px solid var(--border, #e2e8f0)',
+                borderRadius: 8,
+                fontSize: 12,
+                color: 'var(--popover-foreground, #0f172a)',
+                boxShadow: '0 4px 16px rgba(0,0,0,0.08)',
+            }}
+            labelStyle={{ color: 'var(--muted-foreground, #64748b)', marginBottom: 2 }}
+            formatter={(v, _name, item) => {
+                const g = by.get(String((item as { dataKey?: unknown })?.dataKey))
+                return formatWidgetValue(Number(v), { format: 'currency', locale, currency: g?.currency })
+            }}
+            itemSorter={() => 0}
+        />
+    )
+}
+
+/**
+ * Multi-series bar/line/area: shared X axis, and ONE Y axis PER GROUP so a small
+ * currency is not flattened against a large one (the first group on the left,
+ * the second on the right, further groups keep their own hidden scale). Each
+ * axis formats its ticks in its group's currency; nothing is converted.
+ */
+function MultiBody(p: ChartBodyProps & { groups: ReadonlyArray<ChartGroup>; variant: 'bar' | 'line' | 'area' }) {
+    const data = mergeGroups(p.groups)
+    const common = (
+        <>
+            <CartesianGrid vertical={false} stroke={CHART_GRID} strokeDasharray="3 3" />
+            <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+            {p.groups.map((g, i) => (
+                <YAxis
+                    key={g.id}
+                    yAxisId={g.id}
+                    orientation={i === 1 ? 'right' : 'left'}
+                    hide={i > 1}
+                    tick={{ ...tick, fill: i < 2 ? paletteColor(i) : CHART_MUTED }}
+                    tickLine={false}
+                    axisLine={false}
+                    width={i === 0 ? 44 : i === 1 ? 60 : 0}
+                    tickFormatter={(v: number) =>
+                        formatAxisTick(v, { format: g.currency ? 'currency' : 'compact', locale: p.locale, currency: g.currency })
+                    }
+                />
+            ))}
+            <GroupTooltip groups={p.groups} locale={p.locale} />
+        </>
+    )
+    const margin = { top: 4, right: p.groups.length > 1 ? 0 : 6, left: -8, bottom: 0 }
+    let chart: React.ReactElement
+    if (p.variant === 'bar') {
+        chart = (
+            <BarChart data={data} margin={margin}>
+                {common}
+                {p.groups.map((g, i) => (
+                    <Bar key={g.id} yAxisId={g.id} dataKey={g.id} name={g.label} fill={paletteColor(i)} radius={[4, 4, 0, 0]} maxBarSize={32} />
+                ))}
+            </BarChart>
+        )
+    } else if (p.variant === 'area') {
+        chart = (
+            <AreaChart data={data} margin={margin}>
+                {common}
+                {p.groups.map((g, i) => (
+                    <Area key={g.id} yAxisId={g.id} type="monotone" dataKey={g.id} name={g.label} stroke={paletteColor(i)} strokeDasharray={dashOf(i)} strokeWidth={2} fill={paletteColor(i)} fillOpacity={0.08} />
+                ))}
+            </AreaChart>
+        )
+    } else {
+        chart = (
+            <LineChart data={data} margin={margin}>
+                {common}
+                {p.groups.map((g, i) => (
+                    <Line key={g.id} yAxisId={g.id} type="monotone" dataKey={g.id} name={g.label} stroke={paletteColor(i)} strokeDasharray={dashOf(i)} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls />
+                ))}
+            </LineChart>
+        )
+    }
+    return (
+        <div>
+            <ChartArea height={p.height}>{chart}</ChartArea>
+            <GroupLegend groups={p.groups} label={p.legendLabel} />
+        </div>
+    )
+}
+
 export function BarChartBody(p: ChartBodyProps) {
+    if (isMulti(p)) return <MultiBody {...p} variant="bar" />
     const ctx = fmt(p)
     const a = accentClasses(p.accent)
     return (
@@ -103,6 +249,7 @@ export function BarChartBody(p: ChartBodyProps) {
 }
 
 export function LineChartBody(p: ChartBodyProps) {
+    if (isMulti(p)) return <MultiBody {...p} variant="line" />
     const ctx = fmt(p)
     const a = accentClasses(p.accent)
     return (
@@ -119,6 +266,7 @@ export function LineChartBody(p: ChartBodyProps) {
 }
 
 export function AreaChartBody(p: ChartBodyProps) {
+    if (isMulti(p)) return <MultiBody {...p} variant="area" />
     const ctx = fmt(p)
     const a = accentClasses(p.accent)
     const gradId = `mc-grad-${p.id ?? 'area'}`

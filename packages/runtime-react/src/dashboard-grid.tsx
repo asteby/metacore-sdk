@@ -17,6 +17,7 @@ import type {
 } from './dashboard-types'
 import { WidgetRenderer, WidgetSkeleton, isTallWidget } from './widgets/widget-renderer'
 import { DashboardEmptyMockup } from './dashboard-empty-mockup'
+import { dashboardFilterKey, formatDashboardRange, resolveDashboardPeriod } from './dashboard-filter'
 
 const DEFAULT_STRINGS: DashboardGridStrings = {
     emptyTitle: 'Your dashboard is taking shape',
@@ -59,6 +60,7 @@ export function DashboardGrid({
     groups,
     widgets,
     loadData,
+    filter,
     loadTimeoutMs,
     isAdmin,
     locale,
@@ -99,6 +101,19 @@ export function DashboardGrid({
 
     const keys = React.useMemo(() => allKeys(visibleGroups), [visibleGroups])
     const keySig = keys.join(',')
+    // The filter is compared by VALUE: a new-but-equal object never reloads.
+    const filterSig = dashboardFilterKey(filter)
+    const filterRef = React.useRef(filter)
+    filterRef.current = filter
+    // Comparison caption (`01/10–31/10`) shared by every delta of the board.
+    const compareLabel = React.useMemo(() => {
+        if (!filter || (filter.compare ?? 'none') === 'none') return undefined
+        const resolved = resolveDashboardPeriod(filter)
+        return resolved.compare
+            ? formatDashboardRange(resolved.compare, locale, true, Number(resolved.to.slice(0, 4)))
+            : undefined
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [filterSig, locale])
 
     const [data, setData] = React.useState<
         Record<string, import('./dashboard-types').WidgetData> | null
@@ -117,7 +132,9 @@ export function DashboardGrid({
         }
         setLoading(true)
         setLoadFailed(false)
-        loadData(keys)
+        // Without a filter the loader keeps its original one-argument call.
+        const pending = filterRef.current ? loadData(keys, filterRef.current) : loadData(keys)
+        pending
             .then((res) => {
                 if (!cancelled) {
                     setData(res ?? {})
@@ -135,7 +152,7 @@ export function DashboardGrid({
             cancelled = true
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [keySig, loadData, reloadTick])
+    }, [keySig, loadData, reloadTick, filterSig])
 
     // Flatten every group into ONE ordered list (compact KPIs before charts) for
     // the masonry grid. MUST run before any early return — it is a hook, and a
@@ -211,6 +228,8 @@ export function DashboardGrid({
                             currency={currency}
                             emptyText={spec.empty ? tr(spec.empty, spec.empty) : s.widgetEmpty}
                             errorText={s.widgetError}
+                            filter={filter}
+                            compareLabel={compareLabel}
                         />
                     </div>
                 ))}
