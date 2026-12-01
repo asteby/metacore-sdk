@@ -107,8 +107,8 @@ export type {
   SectionsProps,
 } from './sections.js'
 
-export { themeToCss, themeToCssVariables, themeFontsHref, tokenName, isSafeCssValue, ThemeStyle } from './theme.js'
-export type { ThemeCssOptions, ThemeStyleProps } from './theme.js'
+export { themeToCss, themeToCssVariables, themeFontsHref, tokenName, isSafeCssValue, ThemeStyle, THEME_TOKEN_NAMES, applyThemePolicy, contrastRatio } from './theme.js'
+export type { ThemeCssOptions, ThemeStyleProps, ThemePolicy, ThemeRejection } from './theme.js'
 
 export { useGeolocation } from './geolocation.js'
 export type { GeolocationErrorCode, GeolocationFailure, GeolocationPermission, UseGeolocationOptions, UseGeolocationResult } from './geolocation.js'

@@ -185,6 +185,33 @@ metacore-ui components pick it up), fonts as `--font-<role>` and `--radius`.
 Unsafe values (`;`, `{}`, `<`, `url(`) are dropped. `<ThemeStyle theme />`
 renders it as a `<style>`; `themeFontsHref(theme)` gives a Google Fonts URL.
 
+### Tokens de diseño y política de tema (`/tokens.css`)
+
+`import "@asteby/storefront-react/tokens.css"` ANTES de las demás hojas del SDK: trae los valores por omisión de los tokens
+semánticos que leen todas las piezas (se declaran en `:where(:root)`, así que lo que defina la tienda gana siempre).
+
+| Grupo | Tokens |
+| --- | --- |
+| Superficies | `--surface-1` (página) < `--surface-2` (tarjetas, barras) < `--surface-3` (pozos, pulsado) |
+| Estados | `--success`, `--warning`, `--error`, cada uno con `-text` (AA sobre su `-wash`), `-wash` (fondo suave) y `-line` (borde/ícono, >= 3:1) |
+| Forma y elevación | `--radius-control`, `--radius-card`, `--shadow-soft` (la única sombra) |
+| Tipografía | `--text-xs` (nunca bajo 12 px) … `--text-3xl` |
+| Táctil | `--tap-size` (44 px) |
+
+El tema por tienda sale del contenido (`content.theme()`); la política decide qué puede cambiar OPS y qué debe cuidar el contraste:
+
+```tsx
+<ThemeStyle
+  theme={theme}
+  dark // tokens "dark.background", "dark.primary"… solo para el tema oscuro
+  policy={{ minContrast: 4.5 }} // por omisión solo nombres semánticos (THEME_TOKEN_NAMES)
+/>
+// Para saber qué se descartó (log o editor): applyThemePolicy(theme, policy).rejected → [{ token, reason: "not-allowed" | "contrast" }]
+```
+
+Un par texto/fondo hex que no llegue a `minContrast` se descarta completo (ambos lados) y aplican los valores por omisión, que sí
+cumplen. Valores que no son hex (`oklch(...)`, `var(...)`) no se juzgan.
+
 ## Disponibilidad (headless)
 
 Todo sale de `availability` del servidor (o del polyfill para servidores sin contrato 1.1); sin umbrales ni topes fijos en la tienda.
@@ -1127,6 +1154,85 @@ import { VariantSelectorUI, useVariantGallery } from '@asteby/storefront-react/u
 - `useVariantGallery(product, selectedVariant)` es puro (servidor y cliente coinciden). Sin imagen propia de la variante deja
   el orden del producto (el LCP no cambia); `{ stableLcp: true }` mantiene la primera imagen en la posición 0.
 - `useProductOptions` y el render-prop `VariantSelector` siguen igual (solo ganan `setOptions` y los metadatos del contrato).
+
+### Receta: cascarón de la tienda (`BottomNav`, `Accordion`, `PillTabs`, `TrustStrip`, `PromoChip`)
+
+Piezas sin marca ni textos propios (todo llega por props o por `shopMessages`, es/en), con tokens de `tokens.css`, SSR sin JavaScript y
+`classNames` / `data-sf-*` para vestirlas. Los enlaces usan el router con `renderLink`.
+
+```tsx
+import { BottomNav, Accordion, PillTabs, TrustStrip, PromoChip, AnnouncementBar } from "@asteby/storefront-react/ui"
+
+// al FINAL del body (el espaciador reserva su alto: sin CLS). Se oculta en el pago y en escritorio.
+<BottomNav pathname={location.pathname} hideOn={["/pagar"]} hideFrom="(min-width: 48rem)" locale={locale}
+  items={[{ href: "/", label: t.home, icon: <HomeIcon />, match: "exact" }, { href: "/carrito", label: t.cart, icon: <BagIcon />, badge: cart.totalQuantity, badgeLabel: t.items }]}
+  renderLink={(item, p) => <Link to={item.href} {...p} />} />
+
+<Accordion items={faq.map((q) => ({ id: q.id, title: q.question, content: <p>{q.answer}</p> }))} exclusive />
+<PillTabs label={t.categories} current={category} items={cats.map((c) => ({ key: c.handle, label: c.title, href: paths.category(c.handle) }))} />
+<TrustStrip items={content.trust} />            {/* los textos salen del contenido: el SDK no afirma nada */}
+<PromoChip href="/ofertas" value="-20%" tone="sale">Black Friday</PromoChip>
+<AnnouncementBar items={menu.items} now={loaderTime} label={t.news} />  {/* cada item puede traer starts_at / ends_at */}
+```
+
+- `BottomNav`: `aria-current="page"` sale del `pathname` (también en el HTML del servidor); `match` = `prefix` (por omisión, `/` siempre exacto), `exact` o una función. Con `reserveSpace` (por omisión) deja un espaciador del alto de la barra + `safe-area`, así nada queda debajo ni salta. `--sf-bottom-nav-height` ajusta el alto.
+- `Accordion`: `<details>`/`<summary>` nativos; el contenido cerrado está en el HTML. `exclusive` usa el `name` nativo del grupo.
+- `PillTabs`: enlaces (no un tablist ARIA: navegan, no cambian paneles). `variant="segmented"` para un control unido.
+- `AnnouncementBar`: `activeAnnouncements(items, now)` es pura; pasa la hora del loader en `now` para que servidor e hidratación coincidan. Una fecha ilegible nunca oculta el mensaje.
+- `--primary-text` (en `tokens.css`) es el primario como texto sobre la página: las piezas lo usan para estados activos y enlaces, y una tienda con primario oscuro lo aclara en tema oscuro.
+
+### Receta: listado con filtros activos (`activeFilters`, `ActiveFilterChips`, `ResultCount`, `ListEmptyState`)
+
+El estado vive en la URL: los chips son enlaces (funcionan sin JavaScript, se comparten y el botón atrás se porta bien).
+
+```tsx
+import { activeFilters, clearFiltersHref, ActiveFilterChips, ResultCount, ListEmptyState } from "@asteby/storefront-react/ui"
+
+const opts = { facets, flags: [{ param: "disponible", label: t.inStockOnly }], valueLabels: { "f.tag": tagLabels }, drop: ["tras"] }
+const filters = activeFilters(location.search, location.pathname, opts)
+
+<ActiveFilterChips filters={filters} clearHref={clearFiltersHref(location.search, location.pathname, opts)}
+  renderLink={({ href, ...p }) => <Link to={href} preventScrollReset {...p} />} />
+<ResultCount count={products.length} total={connection.total_count} locale={locale} />
+{products.length === 0 && <ListEmptyState action={{ href: clearFiltersHref(location.search, location.pathname, opts) }} locale={locale} />}
+```
+
+- Parámetros de faceta: `f.<key>=<valor>` (cambia con `facetPrefix`); banderas (`?disponible=1`) con `flags`; etiquetas de valores que no son facetas (etiquetas jerárquicas) con `valueLabels`; `drop` = parámetros que no se arrastran al quitar un filtro (cursor de paginación). Orden, búsqueda y paginación nunca cuentan como filtro.
+- Textos (`filters.*`, `results.*`, `empty.*`) en `shopMessages` es/en; cámbialos con `messages` (p. ej. `{ "results.other": "{count} llantas" }`) o con las props de cada pieza.
+
+### Receta: tarjeta de producto y favoritos (`ProductCard`, `FavoriteButton`, `useFavorites`)
+
+```tsx
+import { ProductCard, FavoriteButton, useFavorites, localStorageFavorites } from "@asteby/storefront-react/ui"
+
+const adapter = localStorageFavorites("gods:favorites")          // fuera del componente (estable)
+const favs = useFavorites(adapter)
+
+<ProductCard product={p} href={paths.product(p.handle)} priority={i < 4} locale={locale}
+  presentation={servings(p)} rating={<RatingLine {...rating(p)} />} badges={badgeFor(p) ? [badgeFor(p)] : []}
+  favorite={<FavoriteButton name={p.title} pressed={favs.has(p.id)} onToggle={() => favs.toggle(p.id)} locale={locale} />}
+  renderAction={({ action }) => action.mode === "add" ? <QuickAdd variant={action.variant} /> : undefined}   // omítelo: "Agregar" llama a onAdd
+  renderLink={({ href, ...rest }) => <Link to={href} prefetch="intent" {...rest} />} />
+```
+
+- Acción contextual (`productCardAction(product)`, pura): sin nada que comprar -> "Agotado"; UNA variante vendible y nada que elegir -> "Agregar"; cualquier otra cosa -> "Elegir opciones" (enlace a la página del producto). `renderAction` deja a la tienda poner su agregado rápido con su loader y sus avisos.
+- Miniaturas: la primera opción con más de un valor dibujable (`value_details`, catálogo de la tienda o diccionario de `swatchConfig`), con el mismo `<Swatch>` de `VariantSelectorUI`; `swatchOption` fuerza cuál. El texto de cada valor va en la lista para lectores de pantalla.
+- Precio por omisión: "Desde" si hay rango y el de lista tachado; con descuento automático u otra regla pasa tu propio `price`.
+- Favoritos: el adaptador decide dónde viven (`localStorageFavorites` por omisión, sincroniza entre pestañas y no lanza con el almacenamiento bloqueado). Para guardarlos en el servidor usa `createFavoritesAdapter({ list, add, remove, subscribe? })`; la interfaz no cambia. `useFavorites` es optimista, vuelve atrás si el adaptador falla (`error`) y arranca vacío para no desajustar la hidratación (`ready`). `aria-pressed` lleva el estado; el nombre accesible no cambia.
+
+### Receta: avisos con «Deshacer» (`ToastProvider`, `useToast`)
+
+```tsx
+// root: una vez, cerca del final del body (junto a <BottomNav>)
+<ToastProvider locale={locale}>{children}</ToastProvider>
+
+// donde sea
+const { toast } = useToast()
+toast({ id: "cart", message: t.removed(item.title), action: { onAction: () => cart.add(item) } })   // "Deshacer" por omisión
+```
+
+`duration` (6000 ms por omisión; `0` = fijo) se pausa con el cursor encima y con foco dentro. El mismo `id` reemplaza el aviso en sitio
+(agregar tres veces no apila tres). La región viva va en el HTML del servidor para que el lector de pantalla la conozca antes del primer aviso. `--sf-toast-offset` sube o baja el aviso.
 
 ### Receta: acciones con loader (anti doble envío)
 

@@ -347,7 +347,7 @@ export function VariantSelectorUI({
   )
 }
 
-function swatchFor(
+export function swatchFor(
   view: VariantValueView,
   visual: OptionPresentationPlan['visual'],
   size: number,

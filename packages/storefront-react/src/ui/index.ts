@@ -28,7 +28,18 @@ export { NavigationProgress, Skeleton, Spinner, useDelayedFlag, type NavigationP
 export { PendingButton, type PendingButtonProps, type PendingLinkButtonProps } from './pending-button'
 export { useActionLock, useSubmitOnce, type ActionLock, type ActionResult, type UseActionLockOptions } from './use-action-lock'
 export { pendingMessages, type PendingKind, type PendingMessages, type PendingMessageKey } from './pending-messages'
-export { AnnouncementBar, type AnnouncementBarClassNames, type AnnouncementBarProps } from './announcement-bar'
+export { AnnouncementBar, activeAnnouncements, type Announcement, type AnnouncementBarClassNames, type AnnouncementBarProps } from './announcement-bar'
+export { BottomNav, isActivePath, type BottomNavClassNames, type BottomNavItem, type BottomNavMatch, type BottomNavProps } from './bottom-nav'
+export { Accordion, type AccordionClassNames, type AccordionItem, type AccordionProps } from './accordion'
+export { PillTabs, type PillTabItem, type PillTabsClassNames, type PillTabsProps } from './pill-tabs'
+export { TrustStrip, type TrustItem, type TrustStripClassNames, type TrustStripProps } from './trust-strip'
+export { PromoChip, type PromoChipProps, type PromoChipTone } from './promo-chip'
+export { activeFilters, clearFiltersHref, type ActiveFilter, type ActiveFiltersOptions } from './active-filters'
+export { ActiveFilterChips, ResultCount, ListEmptyState, type ActiveFilterChipsClassNames, type ActiveFilterChipsProps, type ListEmptyStateClassNames, type ListEmptyStateProps, type ResultCountProps } from './listing'
+export { ProductCard, productCardAction, type ProductCardAction, type ProductCardBadge, type ProductCardClassNames, type ProductCardProps } from './product-card'
+export { FavoriteButton, useFavorites, localStorageFavorites, createFavoritesAdapter, type FavoriteButtonClassNames, type FavoriteButtonProps, type FavoritesAdapter, type UseFavorites } from './favorites'
+export { ToastProvider, useToast, type ToastApi, type ToastClassNames, type ToastOptions, type ToastProviderProps, type ToastTone } from './toast'
+export { shopMessages, fillMessage, type ShopMessageKey, type ShopMessages } from './messages'
 export {
   VariantSelectorUI,
   pickVariantFor,

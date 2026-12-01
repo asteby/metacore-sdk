@@ -7,7 +7,7 @@ const read = (f) => readFileSync(new URL(`../src/ui/${f}`, import.meta.url), 'ut
 mkdirSync(new URL('../dist/', import.meta.url), { recursive: true })
 // Una sola fuente del scroll: la hoja de @asteby/metacore-theme (se inlinea, así el paquete no depende del tema en runtime).
 const scrollbars = readFileSync(new URL('../../theme/styles/scrollbars.css', import.meta.url), 'utf8')
-writeFileSync(new URL('../dist/ui.css', import.meta.url), `${scrollbars}\n${read('ui.css').replace('@import "./swatch.css";', read('swatch.css')).replace('@import "./variant-selector.css";', read('variant-selector.css'))}\n${preview}`)
+writeFileSync(new URL('../dist/ui.css', import.meta.url), `${scrollbars}\n${read('ui.css').replace(/@import "\.\/([\w-]+\.css)";/g, (_, file) => read(file))}\n${preview}`)
 
 // Hoja por omisión del cajón del carrito (subpath /cart).
 writeFileSync(new URL('../dist/cart.css', import.meta.url), withPreview(readFileSync(new URL('../src/cart-drawer/cart-drawer.css', import.meta.url), 'utf8')))
@@ -47,3 +47,6 @@ writeFileSync(new URL('../dist/promos.css', import.meta.url), readFileSync(new U
 
 // Hoja por omisión del carrusel de portada (subpath /hero).
 writeFileSync(new URL('../dist/hero.css', import.meta.url), readFileSync(new URL('../src/hero/hero.css', import.meta.url), 'utf8'))
+
+// Tokens semánticos por omisión de la tienda (subpath /tokens.css): superficies, estados, radios, sombra, tipografía.
+writeFileSync(new URL('../dist/tokens.css', import.meta.url), readFileSync(new URL('../src/tokens/tokens.css', import.meta.url), 'utf8'))

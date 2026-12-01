@@ -1,0 +1,107 @@
+/*
+ * @asteby/storefront-react/tokens.css: the semantic design tokens every SDK stylesheet reads.
+ *
+ * DEFAULTS, not a theme: each token is declared inside :where(:root) (specificity 0), so anything the store (or the
+ * content theme from OPS, see `themeToCss`) sets on :root wins without a fight. Import this file FIRST. Light and dark
+ * follow the SDK convention: `:root[data-theme="dark"]` forces dark, `prefers-color-scheme` applies unless the visitor
+ * forced light.
+ *
+ * What a store sets (everything else derives from it):
+ *   --background --foreground --muted-foreground --border --primary --primary-foreground --ring --radius
+ *
+ * What this file adds on top (override any of them to taste):
+ *   text accent --primary-text: the primary color AS TEXT/ICON on the page (links, active tab). Equals --primary in light, a lightened mix in dark; a
+ *              store whose primary is dark overrides it in dark mode so it keeps contrast on the dark page
+ *   surfaces   --surface-1 (page) < --surface-2 (cards, bars) < --surface-3 (wells, pressed, skeletons)
+ *   states     --success|--warning|--error, each with -text (AA on its -wash), -wash (soft background) and -line
+ *              (border / icon, >= 3:1 on the page): never colour a state with the base color alone on text
+ *   shape      --radius-control (inputs, buttons, chips), --radius-card (cards, panels, sheets)
+ *   elevation  --shadow-soft: the ONE shadow of the storefront (cards on hover, sheets, toasts)
+ *   type       --text-xs..--text-3xl; --text-xs never goes below 12px, whatever the root font size is
+ *   touch      --tap-size: the minimum hit area (44px)
+ */
+:where(:root) {
+  --background: #ffffff;
+  --foreground: #111111;
+  --muted-foreground: #4b5563;
+  --border: #e5e7eb;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --primary-text: var(--primary);
+  --ring: var(--primary);
+  --radius: 0.5rem;
+
+  --surface-1: var(--background);
+  --surface-2: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  --surface-3: color-mix(in srgb, var(--foreground) 9%, var(--background));
+
+  --success: #15803d;
+  --success-text: #166534;
+  --success-wash: #f0fdf4;
+  --success-line: #15803d;
+  --warning: #b45309;
+  --warning-text: #854d0e;
+  --warning-wash: #fefce8;
+  --warning-line: #a16207;
+  --error: #b91c1c;
+  --error-text: #b91c1c;
+  --error-wash: #fef2f2;
+  --error-line: #dc2626;
+
+  --radius-control: var(--radius);
+  --radius-card: calc(var(--radius) * 1.5);
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.08);
+
+  --text-xs: max(12px, 0.75rem);
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+
+  --tap-size: 2.75rem;
+}
+
+:where(:root[data-theme="dark"]) {
+  --background: #0b0b0c;
+  --foreground: #f4f4f5;
+  --muted-foreground: #a1a1aa;
+  --border: #27272a;
+  --primary-text: color-mix(in srgb, var(--primary) 45%, white);
+  --success: #4ade80;
+  --success-text: #86efac;
+  --success-wash: #052e16;
+  --success-line: #4ade80;
+  --warning: #fbbf24;
+  --warning-text: #fcd34d;
+  --warning-wash: #2a1d00;
+  --warning-line: #facc15;
+  --error: #fca5a5;
+  --error-text: #fca5a5;
+  --error-wash: #2d0a0a;
+  --error-line: #f87171;
+  --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
+}
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme="light"])) {
+    --background: #0b0b0c;
+    --foreground: #f4f4f5;
+    --muted-foreground: #a1a1aa;
+    --border: #27272a;
+    --primary-text: color-mix(in srgb, var(--primary) 45%, white);
+    --success: #4ade80;
+    --success-text: #86efac;
+    --success-wash: #052e16;
+    --success-line: #4ade80;
+    --warning: #fbbf24;
+    --warning-text: #fcd34d;
+    --warning-wash: #2a1d00;
+    --warning-line: #facc15;
+    --error: #fca5a5;
+    --error-text: #fca5a5;
+    --error-wash: #2d0a0a;
+    --error-line: #f87171;
+    --shadow-soft: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.45);
+  }
+}
