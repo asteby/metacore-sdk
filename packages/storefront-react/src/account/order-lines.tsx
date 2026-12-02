@@ -5,6 +5,7 @@
  * the server is skipped instead of breaking the page.
  */
 import type { Order, OrderLine } from '@asteby/storefront'
+import type { ImageLoader } from '../components.js'
 import { ProductPreview, ProductThumbStack, type ProductPreviewClassNames, type ProductThumbImage } from '../ui/product-preview.js'
 import { fill } from './orders-messages.js'
 import { moneyText, str, useAccountText, type AccountTextProps } from './orders-ui.js'
@@ -35,10 +36,12 @@ export type OrderLinesProps = AccountTextProps & {
   size?: number
   /** Heading of the list for screen readers. */
   label?: string
+  /** Image URL builder (e.g. `?w=&fm=webp`); `null` serves the URL as is. Default: the store's. */
+  loader?: ImageLoader | null
   classNames?: OrderLinesClassNames
 }
 
-export function OrderLines({ order, lineHref, size = 64, label, classNames: cx = {}, ...text }: OrderLinesProps) {
+export function OrderLines({ order, lineHref, size = 64, label, loader, classNames: cx = {}, ...text }: OrderLinesProps) {
   const { m, locale } = useAccountText(text)
   const lines = validLines(order)
   if (lines.length === 0) return null
@@ -63,6 +66,7 @@ export function OrderLines({ order, lineHref, size = 64, label, classNames: cx =
                 total={moneyText(l.total, locale)}
                 href={lineHref?.(l) ?? null}
                 size={size}
+                {...(loader !== undefined ? { loader } : {})}
                 {...(cx.preview ? { classNames: cx.preview } : {})}
               />
             </li>
@@ -74,7 +78,7 @@ export function OrderLines({ order, lineHref, size = 64, label, classNames: cx =
 }
 
 /** The products of an order as overlapped pictures with "+N": the glance of an order card. */
-export function OrderProductsStack({ order, size = 44, max = 4, className, ...text }: AccountTextProps & { order: Pick<Order, 'lines'>; size?: number; max?: number; className?: string }) {
+export function OrderProductsStack({ order, size = 44, max = 4, className, loader, ...text }: AccountTextProps & { order: Pick<Order, 'lines'>; size?: number; max?: number; className?: string; loader?: ImageLoader | null }) {
   const { m } = useAccountText(text)
   const lines = validLines(order)
   if (lines.length === 0) return null
@@ -83,6 +87,7 @@ export function OrderProductsStack({ order, size = 44, max = 4, className, ...te
       items={lines.map((l) => ({ image: lineImage(l), name: str(l.title) }))}
       size={size}
       max={max}
+      {...(loader !== undefined ? { loader } : {})}
       moreLabel={m['order.productsMore']}
       {...(className ? { className } : {})}
     />

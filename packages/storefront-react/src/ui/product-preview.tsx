@@ -255,18 +255,19 @@ export type ProductThumbStackProps = {
   size?: number
   /** Screen reader text for the hidden remainder, `{n}` = how many. Default `y {n} más`. */
   moreLabel?: string
+  loader?: ImageLoader | null
   className?: string
 }
 
 /** Overlapped thumbs with a "+N" counter: the products of an order at a glance. */
-export function ProductThumbStack({ items, max = 4, size = 44, moreLabel = 'y {n} más', className }: ProductThumbStackProps) {
+export function ProductThumbStack({ items, max = 4, size = 44, moreLabel = 'y {n} más', loader, className }: ProductThumbStackProps) {
   if (items.length === 0) return null
   const shown = items.length > max ? items.slice(0, max - 1) : items
   const rest = items.length - shown.length
   return (
     <span className={className} data-sf-thumb-stack="" style={{ ['--sf-preview-size' as string]: `${size}px` }}>
       {shown.map((it, i) => (
-        <ProductThumb key={i} image={it.image ?? null} name={it.name ?? null} size={size} zoom={false} />
+        <ProductThumb key={i} image={it.image ?? null} name={it.name ?? null} size={size} zoom={false} {...(loader !== undefined ? { loader } : {})} />
       ))}
       {rest > 0 ? (
         <span data-sf-thumb-more="" role="img" aria-label={moreLabel.replace('{n}', String(rest))}>
