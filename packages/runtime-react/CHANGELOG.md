@@ -1,5 +1,12 @@
 # @asteby/metacore-runtime-react
 
+## 53.50.1
+
+### Patch Changes
+
+- 2b82432: fix(runtime-react): un campo anidado (`fiscal_data.mx_clave_prod_serv`) cuyo contenedor jsonb viene en el registro (`{}` o `null`) ya no se trata como «no legible»: se edita sin el aviso «No tienes permiso para ver este campo». La columna realmente oculta por permiso (clave de primer nivel ausente) conserva el aviso y no pisa el valor guardado.
+- 4ade407: `<DashboardFilters>`: «Período» y «Comparar» dejan de ser `<select>` nativos del navegador y pasan al `Select` de shadcn/Radix de `@asteby/metacore-ui` (teclado completo con type-ahead, `aria-labelledby` por campo, claro/oscuro y móvil como el resto del panel). El selector de sucursales conserva la selección múltiple y añade un buscador desde 8 sucursales. Sin cambios de API: mismas props, misma forma de `DashboardFilter`, `onChange` y parámetros de URL. `@asteby/metacore-i18n`: claves es/en `dashboardFilters.branchesSearch` y `dashboardFilters.branchesEmpty`.
+
 ## 53.50.0
 
 ### Minor Changes
