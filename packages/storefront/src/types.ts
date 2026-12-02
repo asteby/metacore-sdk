@@ -859,12 +859,18 @@ export type CustomerResetPasswordInput = { email: string; code: string; password
 
 export type OrderLine = {
   title: string
+  /** Contract 1.39.0 resolves it by batch (`null` for a default or unresolved variant). */
   variant_title: string | null
   sku: string | null
   quantity: number
   unit: Money
   total: Money
+  /** Picture of the variant, else of the product (contract 1.39.0); `null` when neither exists. Older servers always sent `null`. */
   image: Image | null
+  /** Contract 1.39.0: the variant bought, to link back to it; absent on older servers, `null` when it no longer exists. */
+  variant_id?: string | null
+  /** Contract 1.39.0: the product bought; absent on older servers, `null` when it no longer exists. */
+  product_id?: string | null
 }
 
 /**

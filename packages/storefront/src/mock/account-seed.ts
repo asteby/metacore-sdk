@@ -10,14 +10,21 @@ type Seeded = Order & { customer_id: string | null }
 
 const money = (cents: number, currency: string): Money => ({ amount: (cents / 100).toFixed(2), currency_code: currency })
 
-const line = (title: string, variant: string | null, quantity: number, unitCents: number, currency: string) => ({
+// Contract 1.39.0: a line carries `variant_id`/`product_id` and the picture of its variant, else of its product.
+const lineImages = {
+  variant: { url: 'https://picsum.photos/seed/sf-line-variant/320/320', alt: 'Foto de la variante', width: 320, height: 320 },
+  product: { url: 'https://picsum.photos/seed/sf-line-product/320/320', alt: 'Foto del producto', width: 320, height: 320 },
+}
+const line = (title: string, variant: string | null, quantity: number, unitCents: number, currency: string, image: keyof typeof lineImages | null = null, n = 0) => ({
   title,
   variant_title: variant,
   sku: null,
   quantity,
   unit: money(unitCents, currency),
   total: money(unitCents * quantity, currency),
-  image: null,
+  image: image ? lineImages[image] : null,
+  variant_id: n ? `var_seed_${n}` : null,
+  product_id: n ? `prd_seed_${n}` : null,
 })
 
 const address = { first_name: 'Ana', last_name: 'Prueba', city: 'Querétaro', province: 'Qro.', zip: '76000', country_code: 'MX' }
@@ -92,7 +99,7 @@ export function buildAccountOrders(currency: string): Seeded[] {
       created_at: '2026-08-12T12:00:00.000Z',
       total: money(129900, currency),
       customer_id: 'cus_1',
-      lines: [line('Kit de frenos', 'Delantero', 1, 109900, currency), line('Líquido de frenos', '500 ml', 1, 20000, currency)],
+      lines: [line('Kit de frenos', 'Delantero', 1, 109900, currency, 'variant', 1), line('Líquido de frenos', '500 ml', 1, 20000, currency, 'product', 2)],
       delivery_method: 'shipping',
       payment_status: 'paid',
       subtotal: money(111983, currency),

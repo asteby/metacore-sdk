@@ -1,11 +1,12 @@
 /*
  * <ProductThumb>, <ProductPreview>, <ProductThumbStack>: la foto del producto y la línea de producto de la tienda.
- * CSS plano sobre los tokens de la tienda (--foreground, --background, --border, --muted-foreground, --radius); en tema
+ * CSS plano sobre los tokens de la tienda (--foreground, --background, --border, --muted-foreground, --radius); la superficie de la foto es clara fija (--sf-thumb-surface) en todos los temas, nunca oscurece la foto; en tema
  * oscuro la superficie y el brillo salen de color-mix, sin colores escritos aquí. Va incluido en cart.css, checkout.css,
  * account.css y ui.css (misma regla, un solo origen: src/ui/product-preview.css).
  */
 [data-sf-thumb] {
-  --_surface: color-mix(in srgb, var(--foreground, #111) 5%, var(--background, #fff));
+  /* Superficie CLARA fija en todos los temas: las fotos de producto (fondo blanco) nunca se ven oscurecidas. */
+  --_surface: var(--sf-thumb-surface, #f4f4f5);
   position: relative;
   display: inline-block;
   flex: none;
@@ -18,7 +19,6 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground, #111) 9%, transparent);
   vertical-align: middle;
 }
-:root[data-theme="dark"] [data-sf-thumb] { --_surface: color-mix(in srgb, var(--foreground, #fff) 9%, var(--background, #111)); }
 [data-sf-thumb] > img {
   display: block;
   width: 100%;
@@ -29,9 +29,7 @@
   transition: transform 220ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 180ms;
 }
 [data-sf-thumb][data-fit="cover"] > img { object-fit: cover; padding: 0; }
-/* Fotos sobre fondo blanco: se funden con la superficie en tema claro (no hay caja blanca dentro del marco). */
-[data-sf-thumb][data-fit="contain"] > img { mix-blend-mode: multiply; }
-:root[data-theme="dark"] [data-sf-thumb] > img { mix-blend-mode: normal; }
+/* La foto se pinta tal cual: sin mezcla de capas, filtro, opacidad ni overlay en ningún tema. */
 [data-sf-thumb][data-state="loading"]::before {
   content: "";
   position: absolute;
@@ -54,8 +52,8 @@
   inset: 0;
   display: grid;
   place-items: center;
-  color: color-mix(in srgb, var(--foreground, #111) 42%, transparent);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--foreground, #111) 3%, transparent), color-mix(in srgb, var(--foreground, #111) 9%, transparent));
+  color: var(--sf-thumb-fallback-fg, #71717a);
+  background: linear-gradient(145deg, rgb(0 0 0 / 0.02), rgb(0 0 0 / 0.07));
 }
 [data-sf-thumb-initial] {
   font-size: calc(var(--sf-preview-size, 3.5rem) * 0.36);

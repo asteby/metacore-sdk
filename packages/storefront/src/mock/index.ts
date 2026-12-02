@@ -415,7 +415,7 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
           total: fromCents(24900, currency),
           customer_id: 'cus_1',
           lines: [
-            { title: 'Playera básica', variant_title: 'M / Blanco', sku: null, quantity: 1, unit: fromCents(24900, currency), total: fromCents(24900, currency), image: null },
+            { title: 'Playera básica', variant_title: 'M / Blanco', sku: null, quantity: 1, unit: fromCents(24900, currency), total: fromCents(24900, currency), image: { url: 'https://picsum.photos/seed/sf-line-variant/320/320', alt: 'Playera básica M / Blanco', width: 320, height: 320 }, variant_id: 'var_mock_1', product_id: 'prd_mock_1' },
           ],
         },
         ...buildAccountOrders(currency),
