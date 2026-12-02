@@ -58,6 +58,8 @@
     "branchesCount_one": "{{count}} sucursal",
     "branchesCount_other": "{{count}} sucursales",
     "branchesClear": "Quitar selección",
+    "branchesSearch": "Buscar sucursal",
+    "branchesEmpty": "Sin resultados",
     "compare": "Comparar",
     "compareOptions": {
       "none": "Sin comparar",

@@ -3,7 +3,7 @@
 // button with loading state, and the resolved-period label. Controlled
 // (`value` / `onChange`); pair it with `useDashboardFilter` and pass the same
 // filter to <DashboardGrid filter={...}>. Collapsible on phones. Built only
-// from shadcn primitives (NativeSelect, Popover, Calendar, Checkbox, Button).
+// from shadcn primitives (Select, Popover, Calendar, Checkbox, Input, Button).
 
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -12,12 +12,17 @@ import {
     Button,
     Calendar,
     Checkbox,
+    Input,
     Label,
     Popover,
     PopoverContent,
     PopoverTrigger,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
 } from '@asteby/metacore-ui/primitives'
-import { NativeSelect, NativeSelectOption } from '@asteby/metacore-ui/primitives/native-select'
 import { cn } from '@asteby/metacore-ui/lib'
 import { CalendarIcon, ChevronDown, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import type { DashboardCompare, DashboardFilter, DashboardPreset } from './dashboard-types'
@@ -74,6 +79,54 @@ function toDate(day?: string): Date | undefined {
 
 const localDay = (d: Date) => formatDay(new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())))
 
+/** Branch lists from this size get a search box (the checkbox list gets long). */
+const BRANCH_SEARCH_MIN = 8
+
+/**
+ * One labelled shadcn Select (Radix: keyboard, type-ahead, Esc, portal). The
+ * trigger is named by its visible <Label> (aria-labelledby) and the list opens
+ * on the trigger, so it looks the same in light and dark and on phones.
+ */
+function FilterSelect<T extends string>({
+    id,
+    label,
+    value,
+    onValueChange,
+    options,
+    className,
+    onCloseAutoFocus,
+}: {
+    id: string
+    label: string
+    value: T
+    onValueChange: (next: T) => void
+    options: ReadonlyArray<{ value: T; label: string }>
+    className?: string
+    /** Radix hook: runs when the list closes, before focus returns to the trigger. */
+    onCloseAutoFocus?: (e: Event) => void
+}) {
+    const labelId = `${id}-label`
+    return (
+        <div className="flex min-w-0 flex-col gap-1.5">
+            <Label id={labelId} htmlFor={id}>
+                {label}
+            </Label>
+            <Select value={value} onValueChange={(v) => onValueChange(v as T)}>
+                <SelectTrigger id={id} aria-labelledby={labelId} className={cn('w-full', className)}>
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent onCloseAutoFocus={onCloseAutoFocus}>
+                    {options.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                            {o.label}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+        </div>
+    )
+}
+
 export function DashboardFilters({
     value,
     onChange,
@@ -95,9 +148,11 @@ export function DashboardFilters({
     const period = React.useMemo(() => resolveDashboardPeriod(filter, now), [filter, now])
     const [open, setOpen] = React.useState(defaultOpen)
     const [rangeOpen, setRangeOpen] = React.useState(false)
+    const [branchQuery, setBranchQuery] = React.useState('')
     const [draft, setDraft] = React.useState<DateRange | undefined>()
     // First click after opening starts a NEW range (instead of nudging the old one).
     const freshRef = React.useRef(false)
+    const openRangeAfterSelect = React.useRef(false)
 
     const emit = (patch: Partial<DashboardFilter>) =>
         onChange(normalizeDashboardFilter({ ...filter, ...patch }))
@@ -135,6 +190,12 @@ export function DashboardFilters({
     const selected = new Set(filter.branches ?? [])
     const knownSelected = branches.filter((b) => selected.has(b.id))
     const showBranches = branches.length > 1
+    const searchBranches = branches.length >= BRANCH_SEARCH_MIN
+    const needle = branchQuery.trim().toLocaleLowerCase(locale || undefined)
+    const visibleBranches =
+        searchBranches && needle
+            ? branches.filter((b) => b.name.toLocaleLowerCase(locale || undefined).includes(needle))
+            : branches
     const branchSummary =
         knownSelected.length === 0
             ? t('dashboardFilters.branchesAll', { defaultValue: 'All branches' })
@@ -156,7 +217,9 @@ export function DashboardFilters({
             emit({ preset: 'custom', from: filter.from ?? period.from, to: filter.to ?? period.to })
             freshRef.current = true
             setDraft({ from: toDate(filter.from ?? period.from), to: toDate(filter.to ?? period.to) })
-            setRangeOpen(true)
+            // Opened once the Select has closed (see onCloseAutoFocus): giving focus
+            // back to the Select trigger would otherwise dismiss the popover at once.
+            openRangeAfterSelect.current = true
         } else {
             setRangeOpen(false)
             emit({ preset: p })
@@ -233,21 +296,20 @@ export function DashboardFilters({
                     collapsible && !open ? 'hidden' : 'flex',
                 )}
             >
-                <div className={fieldClass}>
-                    <Label htmlFor={`${uid}-preset`}>{t('dashboardFilters.period', { defaultValue: 'Period' })}</Label>
-                    <NativeSelect
-                        id={`${uid}-preset`}
-                        value={filter.preset}
-                        onChange={(e) => onPreset(e.target.value as DashboardPreset)}
-                        className="md:min-w-44"
-                    >
-                        {presets.map((p) => (
-                            <NativeSelectOption key={p} value={p}>
-                                {presetLabel(p)}
-                            </NativeSelectOption>
-                        ))}
-                    </NativeSelect>
-                </div>
+                <FilterSelect
+                    id={`${uid}-preset`}
+                    label={t('dashboardFilters.period', { defaultValue: 'Period' })}
+                    value={filter.preset}
+                    onValueChange={onPreset}
+                    onCloseAutoFocus={(e) => {
+                        if (!openRangeAfterSelect.current) return
+                        openRangeAfterSelect.current = false
+                        e.preventDefault()
+                        setRangeOpen(true)
+                    }}
+                    options={presets.map((p) => ({ value: p, label: presetLabel(p) }))}
+                    className="md:min-w-44"
+                />
 
                 {filter.preset === 'custom' ? (
                     <div className={fieldClass}>
@@ -314,7 +376,7 @@ export function DashboardFilters({
                 {showBranches ? (
                     <div className={fieldClass}>
                         <Label htmlFor={`${uid}-branches`}>{t('dashboardFilters.branches', { defaultValue: 'Branches' })}</Label>
-                        <Popover>
+                        <Popover onOpenChange={(o) => !o && setBranchQuery('')}>
                             <PopoverTrigger asChild>
                                 <Button
                                     id={`${uid}-branches`}
@@ -332,8 +394,22 @@ export function DashboardFilters({
                                 className="w-64 space-y-2 p-3"
                                 aria-label={t('dashboardFilters.branches', { defaultValue: 'Branches' })}
                             >
+                                {searchBranches ? (
+                                    <Input
+                                        type="search"
+                                        value={branchQuery}
+                                        onChange={(e) => setBranchQuery(e.target.value)}
+                                        placeholder={t('dashboardFilters.branchesSearch', { defaultValue: 'Search branch' })}
+                                        aria-label={t('dashboardFilters.branchesSearch', { defaultValue: 'Search branch' })}
+                                    />
+                                ) : null}
                                 <ul className="flex max-h-64 flex-col gap-1 overflow-auto">
-                                    {branches.map((b) => (
+                                    {visibleBranches.length === 0 ? (
+                                        <li className="py-2 text-center text-sm text-muted-foreground">
+                                            {t('dashboardFilters.branchesEmpty', { defaultValue: 'No results' })}
+                                        </li>
+                                    ) : null}
+                                    {visibleBranches.map((b) => (
                                         <li key={b.id} className="flex items-center gap-2 py-1">
                                             <Checkbox
                                                 id={`${uid}-b-${b.id}`}
@@ -362,21 +438,14 @@ export function DashboardFilters({
                 ) : null}
 
                 {showCompare ? (
-                    <div className={fieldClass}>
-                        <Label htmlFor={`${uid}-compare`}>{t('dashboardFilters.compare', { defaultValue: 'Compare' })}</Label>
-                        <NativeSelect
-                            id={`${uid}-compare`}
-                            value={filter.compare ?? 'none'}
-                            onChange={(e) => emit({ compare: e.target.value as DashboardCompare })}
-                            className="md:min-w-48"
-                        >
-                            {compares.map((c) => (
-                                <NativeSelectOption key={c} value={c}>
-                                    {compareLabelOf(c)}
-                                </NativeSelectOption>
-                            ))}
-                        </NativeSelect>
-                    </div>
+                    <FilterSelect
+                        id={`${uid}-compare`}
+                        label={t('dashboardFilters.compare', { defaultValue: 'Compare' })}
+                        value={filter.compare ?? 'none'}
+                        onValueChange={(c) => emit({ compare: c })}
+                        options={compares.map((c) => ({ value: c, label: compareLabelOf(c) }))}
+                        className="md:min-w-48"
+                    />
                 ) : null}
 
             </div>
