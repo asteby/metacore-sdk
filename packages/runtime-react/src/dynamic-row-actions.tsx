@@ -158,13 +158,13 @@ export function useDynamicRowActions({
         // ConfirmActionDialog path wins. Pass the WHOLE definition: a
         // cherry-picked copy dropped `modal` and the dispatcher fell back to
         // the generic confirm while the remote was still loading.
-        if (actionDef && (actionDef.modal || actionDef.fields?.length || actionDef.steps?.length || actionDef.confirm || actionDef.confirmMessage || actionDef.executable)) {
+        if (actionDef && (actionDef.modal || actionDef.fields?.length || actionDef.steps?.length || actionDef.confirm || actionDef.confirmMessage || actionDef.confirmTyped || actionDef.executable)) {
             setActionModal({
                 open: true,
                 action: {
                     ...actionDef,
                     icon: actionDef.icon || 'Zap',
-                    confirm: !!(actionDef.confirm || actionDef.confirmMessage),
+                    confirm: !!(actionDef.confirm || actionDef.confirmMessage || actionDef.confirmTyped),
                 },
                 record: row,
             })
