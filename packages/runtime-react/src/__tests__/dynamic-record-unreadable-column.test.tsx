@@ -96,6 +96,60 @@ describe('DynamicRecordDialog — columna no legible', () => {
     })
 })
 
+// Campo anidado (extension fiscal_mexico: `fiscal_data.mx_clave_prod_serv`). Lo que
+// decide «no legible» es la AUSENCIA de la clave de primer nivel (el backend la
+// filtra por permiso), no que la ruta interna de un jsonb presente no tenga valor.
+describe('DynamicRecordDialog — campo anidado en jsonb', () => {
+    const nested = [
+        { key: 'name', label: 'Nombre', type: 'text' },
+        { key: 'fiscal_data.mx_clave_prod_serv', label: 'Clave SAT', type: 'text' },
+    ]
+    function openNested(rec: Record<string, unknown>, onUpdate: (...a: any[]) => Promise<unknown>) {
+        return render(
+            <I18nextProvider i18n={i18n}>
+                <ApiProvider client={api}>
+                    <DynamicRecordDialog
+                        open
+                        onOpenChange={() => {}}
+                        model="products"
+                        schema={{ title: 'Producto', fields: nested } as never}
+                        mode="edit"
+                        recordId="p1"
+                        initialRecord={rec}
+                        onUpdate={onUpdate as never}
+                    />
+                </ApiProvider>
+            </I18nextProvider>,
+        )
+    }
+    const sel = '[data-aby-unreadable="fiscal_data.mx_clave_prod_serv"]'
+
+    it('fiscal_data = {} -> editable, SIN aviso', async () => {
+        openNested({ id: 'p1', name: 'X', fiscal_data: {} }, vi.fn(async () => undefined))
+        await waitFor(() => expect(screen.getByText('Clave SAT')).toBeTruthy())
+        expect(document.querySelector(sel)).toBeNull()
+        expect(inputOf('Clave SAT').value).toBe('')
+    })
+
+    it('fiscal_data = null -> editable, SIN aviso', async () => {
+        openNested({ id: 'p1', name: 'X', fiscal_data: null }, vi.fn(async () => undefined))
+        await waitFor(() => expect(screen.getByText('Clave SAT')).toBeTruthy())
+        expect(document.querySelector(sel)).toBeNull()
+    })
+
+    it('fiscal_data presente con la ruta en null -> editable, SIN aviso', async () => {
+        openNested({ id: 'p1', name: 'X', fiscal_data: { mx_clave_prod_serv: null } }, vi.fn(async () => undefined))
+        await waitFor(() => expect(screen.getByText('Clave SAT')).toBeTruthy())
+        expect(document.querySelector(sel)).toBeNull()
+    })
+
+    it('registro SIN la clave fiscal_data (columna oculta por permiso) -> aviso', async () => {
+        openNested({ id: 'p1', name: 'X' }, vi.fn(async () => undefined))
+        await waitFor(() => expect(screen.getByText('Clave SAT')).toBeTruthy())
+        expect(document.querySelector(sel)?.textContent).toMatch(/No tienes permiso/)
+    })
+})
+
 describe('DynamicForm — columna no legible', () => {
     it('no manda la columna ausente del registro si nadie la toco', async () => {
         const onSubmit = vi.fn()
