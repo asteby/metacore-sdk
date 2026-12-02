@@ -6,6 +6,11 @@
 // pisando el valor guardado. Contrato: una columna que NO vino en el registro
 // (valor `undefined`, distinto de `null`) es «no legible»; en edición solo viaja
 // si el usuario la cambió explícitamente respecto a lo que se sembró.
+//
+// Rutas anidadas (`fiscal_data.mx_clave_prod_serv`, columna jsonb de una extensión):
+// el backend filtra columnas de PRIMER nivel, así que lo que cuenta es la clave
+// raíz. Si el contenedor viene (aunque sea `{}` o `null`) la ruta interna sin valor
+// es «sin valor», no «no legible».
 
 type KeyedField = { key: string; type?: string; readonly?: boolean; readOnly?: boolean }
 
@@ -17,6 +22,9 @@ export function isUnreadableColumn(
     readRecord: (key: string) => unknown,
 ): boolean {
     if (isWriteOnlyType(field)) return false // los password nunca vienen: ya tienen su regla
+    const dot = field.key.indexOf('.')
+    // Ruta anidada: decide la presencia del contenedor de primer nivel.
+    if (dot > 0) return readRecord(field.key.slice(0, dot)) === undefined
     return readRecord(field.key) === undefined
 }
 

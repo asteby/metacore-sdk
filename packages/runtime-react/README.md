@@ -272,6 +272,10 @@ por valor; sin `filter` todo funciona como antes. `WidgetData` suma `currency`,
 serie por moneda, sin mezclar). Receta completa, URL, persistencia y accesibilidad en
 [docs/dashboard-filters.md](../../docs/dashboard-filters.md).
 
+## Columnas no legibles vs. sin valor
+
+El formulario de edición avisa «No tienes permiso para ver este campo» solo cuando el backend **omitió** la columna de primer nivel del registro (permiso de lectura por columna). Un campo anidado (`fiscal_data.mx_clave_prod_serv`, jsonb de una extensión) cuyo contenedor viene en el registro —aunque sea `{}` o `null`— es «sin valor» y se edita normal; solo si falta el contenedor (`fiscal_data` ausente) se trata como no legible.
+
 ## Minimal usage
 
 ```tsx
