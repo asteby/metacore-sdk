@@ -58,6 +58,8 @@
     "branchesCount_one": "{{count}} branch",
     "branchesCount_other": "{{count}} branches",
     "branchesClear": "Clear selection",
+    "branchesSearch": "Search branch",
+    "branchesEmpty": "No results",
     "compare": "Compare",
     "compareOptions": {
       "none": "No comparison",

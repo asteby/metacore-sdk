@@ -152,3 +152,17 @@ cargan el bundle base.
 `MultiCurrencyStat` y `formatLineAmount` (antes copiadas en Ops) se exportan desde
 el SDK con los mismos nombres y firmas: en Ops basta con importar de
 `@asteby/metacore-runtime-react` y borrar la copia local.
+
+### Selectores (shadcn, sin `<select>` nativo)
+
+«Período» y «Comparar» usan el `Select` de shadcn/Radix de `@asteby/metacore-ui`
+(mismo aspecto que el resto del panel en claro y oscuro y en móvil, en lugar de la
+lista del navegador). Teclado completo: flecha abajo/arriba o Enter abren la
+lista, flechas mueven, Enter elige, Esc cierra sin cambiar y escribir salta a la
+opción (type-ahead). Cada disparador se nombra con su etiqueta visible
+(`aria-labelledby`). El contrato no cambia: mismas props, misma forma de
+`DashboardFilter`, mismos parámetros de URL.
+
+El selector de sucursales sigue siendo múltiple (casillas) y, desde 8 sucursales,
+añade un buscador (`dashboardFilters.branchesSearch`, «Sin resultados» con
+`dashboardFilters.branchesEmpty`).
