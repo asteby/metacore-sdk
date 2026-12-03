@@ -20,6 +20,7 @@
 @source "../../metacore-billing";
 @source "../../metacore-charts";
 @source "../../metacore-dataload";
+@source "../../metacore-feeds";
 @source "../../metacore-genui";
 @source "../../metacore-i18n";
 @source "../../metacore-inbox";
