@@ -390,8 +390,9 @@ export async function invoiceFileResponse({ storefront, orderId, invoiceId, kind
   try {
     let file
     if (guard && guard.buyer) {
-      const now = (guard.now ?? Date.now)()
       const key = await fileGuardKey(guard.buyer, orderId, invoiceId, kind)
+      // Hashing may complete out of order: measure time where the guard actually runs.
+      const now = (guard.now ?? Date.now)()
       const wait = takeHit(key, guard.limit ?? 6, guard.windowMs ?? 60_000, now)
       if (wait !== null) return invoiceError(429, 'rate_limited', 'Estamos preparando tu factura, espera unos segundos.', { 'Retry-After': String(wait) })
       // One upstream call for identical requests in flight, kept 60 s. The request's own signal is not forwarded: it
