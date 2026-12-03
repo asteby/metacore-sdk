@@ -46,6 +46,27 @@ describe('UTM snapshots', () => {
     clearUtm({ ...options, enabled: false })
     expect(readUtm(options)).toBeNull()
   })
+  it('limits UTF-8 bytes without splitting accents or emoji, including existing stored values', () => {
+    const { options, data } = fixture()
+    const input = `${'a'.repeat(251)}é😀`
+    const expected = `${'a'.repeat(251)}é`
+    expect(captureUtm(options, `?utm_source=${encodeURIComponent(input)}&utm_medium=${encodeURIComponent('😀'.repeat(64))}`)).toEqual({ utm_source: expected, utm_medium: '😀'.repeat(64) })
+    expect(readUtm(options)).toEqual({ utm_source: expected, utm_medium: '😀'.repeat(64) })
+    const storedKey = [...data.keys()][0]!
+    data.set(storedKey, JSON.stringify({ capturedAt: Date.now(), values: { utm_source: 'é'.repeat(129), utm_term: 'a'.repeat(255) + '😀' } }))
+    expect(readUtm(options)).toEqual({ utm_source: 'é'.repeat(128), utm_term: 'a'.repeat(255) })
+  })
+  it('omits NUL, CR and LF in captured and stored values without retaining a previous campaign', () => {
+    const { options, data } = fixture()
+    captureUtm(options, '?utm_source=old&utm_campaign=old')
+    expect(captureUtm(options, '?utm_source=valid&utm_campaign=bad%0Avalue&utm_medium=bad%00value&utm_term=bad%0Dvalue')).toEqual({ utm_source: 'valid' })
+    expect(readUtm(options)).toEqual({ utm_source: 'valid' })
+    const storedKey = [...data.keys()][0]!
+    data.set(storedKey, JSON.stringify({ capturedAt: Date.now(), values: { utm_source: 'bad\nvalue', utm_medium: 'good', utm_term: '\0', utm_content: '\r' } }))
+    expect(readUtm(options)).toEqual({ utm_medium: 'good' })
+    expect(captureUtm(options, '?utm_campaign=bad%0Avalue')).toBeNull()
+    expect(readUtm(options)).toBeNull()
+  })
   it('is enabled by default, supports disabling, and handles corrupt data, inaccessible storage and SSR', () => {
     const { options, data } = fixture()
     expect(captureUtm({ ...options, enabled: false }, '?utm_source=a')).toBeNull()

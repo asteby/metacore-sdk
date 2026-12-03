@@ -32,8 +32,10 @@ clearUtm(options) // works even when disabled; call on consent withdrawal
 ```
 
 Only `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` and `utm_term`
-are retained, each trimmed and limited to 256 characters. A tagged visit
-replaces the whole previous snapshot; an untagged visit leaves it untouched.
+are retained, each trimmed and limited to 256 UTF-8 bytes without splitting a
+Unicode code point. Values containing NUL, CR or LF are omitted. A tagged visit
+replaces the whole previous snapshot; if all tagged values are invalid, it clears
+the previous snapshot. An untagged visit leaves it untouched.
 It expires 30 days after capture; set `ttlMs` to another positive duration in
 milliseconds and use the same policy when reading. Store and market are both
 required and isolate snapshots on the same origin. No click IDs or full URL are
