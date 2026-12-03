@@ -326,9 +326,12 @@ pnpm --filter @asteby/metacore-runtime-react build
 
 Apache-2.0
 
-
 ### Translated record fields
 
 `DynamicRecordDialog` enables its language selector when modal metadata provides `translation_fields`, at least two `locales`, and a `primary_locale` matching the first locale. The panel locale is matched case-insensitively, with `_` and `-` treated alike: an exact match wins, then a shared language subtag (preferring the primary locale when several match), then the primary locale. Thus a panel set to `es-MX` matches OPS metadata `es`; the declared locale is sent unchanged. Base field values always belong to the primary locale. Secondary fields start empty when no translation exists, so an empty field falls back to the primary value.
 
 Record detail responses must include `translations` (an object, JSON object string, or `null`) to edit secondary locales. If a partial row omits it, the dialog fetches the detail; if it remains unavailable, secondary locales are disabled. Changes are submitted as `_translation_patches: [{ locale, field, expected, value }]`, with `null` as the expected value for an absent translation and as the new value for a removal. The backend must support this optimistic concurrency contract; conflicts are reported without discarding the drafts. OPS projects language-only market codes and handles create patches on its dynamic-model route; a host using the legacy compiled-model create path must add that support before enabling translated creation. The JSON `translations` bag is never submitted with these patches.
+
+### Related-record row navigation
+
+A host may project `relatedRecordActions` in table metadata to offer read-only navigation to a related record. Each action has a `key`, `label`, `type: "related_record"`, and ordered `targets: [{ field, model, canRead }]`. The first nonempty row reference selects the target. An absent, malformed or unauthorized preferred reference hides the action; it never falls back to a different record. A null or empty reference falls back to the next target. The host must resolve the target model from declared references and set `canRead` from the caller's destination permissions; the destination endpoint must enforce its own authorization. The action navigates to the detail page and does not change the row.

@@ -1,3 +1,4 @@
+import { relatedRecordTarget } from './related-record-action'
 // useDynamicRowActions — the single source of truth for what a per-row action
 // (the "…" kebab → Ver / Editar / Eliminar / custom / link) DOES when clicked.
 //
@@ -142,6 +143,14 @@ export function useDynamicRowActions({
         if (action === 'view' || action === 'edit') {
             if (onAction) await Promise.resolve(onAction(action, row))
             else setRecordDialog({ open: true, mode: action, recordId: row.id })
+            return
+        }
+        // A host action with the same key wins; the merge suppresses the related
+        // entry, so dispatch must not silently replace its meaning either.
+        const related = metadata?.actions?.some(a => a.key === action) ? undefined : metadata?.relatedRecordActions?.find(a => a.key === action)
+        if (related) {
+            const target = relatedRecordTarget(related, row)
+            if (target) navigate({ to: '/m/$model/$id', params: target } as any)
             return
         }
         const linkDef = metadata?.actions?.find((a) => a.key === action && a.type === 'link')

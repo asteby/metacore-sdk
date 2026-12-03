@@ -222,6 +222,8 @@ export interface TableMetadata {
     endpoint: string
     columns: ColumnDefinition[]
     actions: ActionDefinition[]
+    /** Related-record links projected and authorized by the host. */
+    relatedRecordActions?: RelatedRecordAction[]
     filters?: FilterDefinition[]
     perPageOptions: number[]
     defaultPerPage: number
@@ -1018,6 +1020,15 @@ export interface RequiresAddon {
     reason?: string
 }
 
+/** Read-only navigation; the host must authorize each target before serving it. */
+export interface RelatedRecordAction {
+    key: string
+    label: string
+    icon?: string
+    type: 'related_record'
+    targets: Array<{ field: string; model: string; canRead: boolean }>
+}
+
 export interface ActionDefinition {
     key: string
     name: string
@@ -1025,8 +1036,9 @@ export interface ActionDefinition {
     icon: string
     class: string
     color?: string
-    type: 'view' | 'edit' | 'delete' | 'custom' | 'link'
+    type: 'view' | 'edit' | 'delete' | 'custom' | 'link' | 'related_record'
     linkUrl?: string
+    targets?: RelatedRecordAction['targets']
     condition?: ActionCondition
     confirm?: boolean
     confirmMessage?: string

@@ -1,3 +1,4 @@
+import { withRelatedRecordActions } from './related-record-action'
 // DynamicTable — metadata-driven CRUD table used by every metacore host.
 // Originally extracted from a host app and generalized so the host-specific
 // aliases are swapped for metacore packages + context-injected peer deps:
@@ -939,7 +940,8 @@ export function DynamicTable({
     const permissionsActive = usePermissionsActive()
     const roleGate = useRoleGate()
     const viewMetadata = useMemo(() => {
-        if (!metadata || !permissionsActive) return metadata
+        if (!metadata) return metadata
+        if (!permissionsActive) return withRelatedRecordActions(metadata)
         return gateTableMetadata(metadata, model, can, (key, fallback) => t(key, { defaultValue: fallback }), roleGate)
     }, [metadata, permissionsActive, can, model, t, roleGate])
 

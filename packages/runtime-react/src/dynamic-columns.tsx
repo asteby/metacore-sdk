@@ -1,3 +1,4 @@
+import { relatedRecordTarget } from './related-record-action'
 // Default `getDynamicColumns` factory used by hosts that don't need a custom
 // renderer. Supports every cell type produced by kernel/dynamic metadata:
 // badge (static + endpoint-loaded options), avatar/search, creator/user,
@@ -382,6 +383,7 @@ export const isRowActionVisible = (
     stageField?: string,
     predicate?: RowActionPredicate,
 ): boolean => {
+    if (action?.type === 'related_record' && !relatedRecordTarget(action, row)) return false
     if (!(isActionAllowedForRowState(action, row, stageField) && isActionConditionMet(action, row))) return false
     if (!predicate) return true
     // Consumer predicate: AND-ed with the metadata gates; fail-closed on throw.
