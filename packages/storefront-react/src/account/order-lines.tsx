@@ -26,10 +26,10 @@ function validLines(order: Pick<Order, 'lines'> | { lines?: unknown }): OrderLin
   return (Array.isArray(order.lines) ? order.lines : []).filter((l): l is OrderLine => !!l && typeof l === 'object')
 }
 
-export type OrderLinesClassNames = Partial<Record<'root' | 'list' | 'item', string>> & { preview?: ProductPreviewClassNames }
+export type OrderLinesClassNames = Partial<Record<'root' | 'list' | 'item' | 'shipsOn' | 'lineShips', string>> & { preview?: ProductPreviewClassNames }
 
 export type OrderLinesProps = AccountTextProps & {
-  order: Pick<Order, 'lines'>
+  order: Pick<Order, 'lines'> & Partial<Pick<Order, 'ships_on' | 'shipments'>>
   /** Product page of a line (return `null` for none). */
   lineHref?: (line: OrderLine) => string | null | undefined
   /** Thumb side in px. Default 64. */
@@ -42,16 +42,26 @@ export type OrderLinesProps = AccountTextProps & {
 }
 
 export function OrderLines({ order, lineHref, size = 64, label, loader, classNames: cx = {}, ...text }: OrderLinesProps) {
-  const { m, locale } = useAccountText(text)
+  const { m, t, date, locale } = useAccountText(text)
   const lines = validLines(order)
   if (lines.length === 0) return null
+  const hasShipments = Array.isArray(order.shipments) && order.shipments.length > 0
+  const orderShipsOn = !hasShipments ? str(order.ships_on) : null
+  const orderShipsText = orderShipsOn ? date(orderShipsOn) : null
   return (
     <div className={cx.root} data-sf-order-lines="">
+      {orderShipsOn && orderShipsText ? (
+        <p role="note" className={cx.shipsOn} data-sf-order-ships-on={orderShipsOn}>
+          {t('order.preorderPending', { date: orderShipsText })}
+        </p>
+      ) : null}
       <ul className={cx.list} aria-label={label ?? m['order.lines']} data-sf-order-lines-list="">
         {lines.map((l, i) => {
           const qty = Number.isFinite(l.quantity) && l.quantity > 0 ? l.quantity : 1
           const unit = moneyText(l.unit, locale)
           const variant = str(l.variant_title)
+          const lineShips = str(l.ships_on)
+          const lineShipsText = lineShips ? date(lineShips) : null
           return (
             <li key={`${str(l.sku) ?? ''}-${i}`} className={cx.item} data-sf-order-line="">
               <ProductPreview
@@ -69,6 +79,11 @@ export function OrderLines({ order, lineHref, size = 64, label, loader, classNam
                 {...(loader !== undefined ? { loader } : {})}
                 {...(cx.preview ? { classNames: cx.preview } : {})}
               />
+              {lineShips && lineShipsText ? (
+                <p className={cx.lineShips} data-sf-order-line-ships={lineShips}>
+                  {t('order.line.shipsOn', { date: lineShipsText })}
+                </p>
+              ) : null}
             </li>
           )
         })}

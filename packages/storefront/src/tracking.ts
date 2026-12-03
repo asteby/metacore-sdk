@@ -20,10 +20,12 @@ export function normalizeTrackingView(raw: unknown): TrackingView | null {
   if (!isRecord(raw)) return null
   if (Array.isArray(raw.shipments)) {
     const shipments = raw.shipments.filter((s): s is Shipment => isRecord(s)).map((s) => (Array.isArray(s.events) ? s : { ...s, events: [] }))
+    const shipsOn = strOrNull(raw.ships_on)
     return {
       order_number: strOrNull(raw.order_number),
       status: typeof raw.status === 'string' ? (raw.status as ShipmentStatus) : null,
       shipments,
+      ...(shipsOn ? { ships_on: shipsOn } : {}),
     }
   }
   if (Array.isArray(raw.events)) {

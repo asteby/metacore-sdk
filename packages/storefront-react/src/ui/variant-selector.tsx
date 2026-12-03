@@ -24,23 +24,32 @@ type SelectorProduct = Parameters<typeof useProductOptions>[0]
 
 const optionsOf = (variant: ProductVariant): Record<string, string> => Object.fromEntries(variant.selected_options.map((o) => [o.name, o.value]))
 
+function variantAvailabilityRank(v: ProductVariant): number {
+  if (!v.available_for_sale) return 0
+  const status = resolveAvailability(v).status
+  if (status === 'in_stock' || status === 'low_stock') return 2
+  if (status === 'preorder' || status === 'backorder') return 1
+  return 0
+}
+
 /**
  * The variant that choosing `value` of option `name` lands on. With the rest of the selection intact that is the exact
  * variant; in a sparse matrix (that combination does not exist) it is the closest one: the most options in common with
- * the current selection, sellable first, then catalog order. `null` when no variant has the value at all.
+ * the current selection, in-stock/low-stock first, then preorder/backorder, then catalog order. `null` when no variant
+ * has the value at all.
  */
 export function pickVariantFor(product: Pick<SelectorProduct, 'variants'>, selected: Record<string, string>, name: string, value: string): ProductVariant | null {
   let best: ProductVariant | null = null
   let bestScore = -1
-  let bestSellable = false
+  let bestRank = -1
   for (const variant of product.variants) {
     if (!variant.selected_options.some((o) => o.name === name && o.value === value)) continue
     const score = variant.selected_options.filter((o) => o.name !== name && selected[o.name] === o.value).length
-    const sellable = variant.available_for_sale
-    if (score > bestScore || (score === bestScore && sellable && !bestSellable)) {
+    const rank = variantAvailabilityRank(variant)
+    if (score > bestScore || (score === bestScore && rank > bestRank)) {
       best = variant
       bestScore = score
-      bestSellable = sellable
+      bestRank = rank
     }
   }
   return best

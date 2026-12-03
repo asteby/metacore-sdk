@@ -183,9 +183,9 @@ function feedAvailability(variant: ProductVariant): { status: FeedAvailability; 
     case 'low_stock':
       return { status: 'in_stock', date: null }
     case 'backorder':
-      return { status: 'backorder', date: a.restock_eta ?? null }
+      return { status: 'backorder', date: a.restock_eta || a.preorder_release_at || null }
     case 'preorder':
-      return { status: 'preorder', date: a.preorder_release_at || null }
+      return { status: 'preorder', date: a.preorder_release_at || a.restock_eta || null }
     default:
       return { status: 'out_of_stock', date: null }
   }
@@ -419,6 +419,7 @@ export function openAiFeedRow(item: FeedItem, seller: OpenAiFeedSeller): Record<
     condition: item.condition,
     is_eligible_search: true,
   }
+  if (item.availability_date) row.availability_date = item.availability_date
   if (item.additional_image_links.length) row.additional_image_urls = item.additional_image_links
   if (item.sale_price) row.sale_price = feedPrice(item.sale_price)
   if (item.gtin) row.gtin = item.gtin

@@ -4,11 +4,14 @@ import {
   availabilityShipNotice,
   availabilityView,
   cartLineProblemView,
+  cartPreorderSummary,
+  cartShipDate,
   lineShipDate,
   lineShipLabel,
   productAvailability,
   resolveAvailability,
   schemaAvailability,
+  shipDateState,
 } from './availability.js'
 import type { Availability, AvailabilityStatus } from './types.js'
 
@@ -174,5 +177,133 @@ describe('availabilityShipNotice (aviso de la ficha de producto)', () => {
     const n = availabilityShipNotice(av({ status: 'preorder', preorder_release_at: '2026-11-26' }), 'es', { messages: { 'notice.ships_on': 'Sale el {date}', 'notice.preorder_note': 'Nota propia.' }, formatDate: (d) => d })
     expect(n?.headline).toBe('Sale el 2026-11-26')
     expect(n?.note).toBe('Nota propia.')
+  })
+
+  it('RFC 3339 con offset no diverge por un día entre availabilityView, availabilityShipNotice y lineShipDate', () => {
+    // 2026-12-01T22:00:00-06:00 === 2026-12-02T04:00:00Z -> UTC calendar date 2026-12-02
+    const ts = '2026-12-01T22:00:00-06:00'
+    const a = av({ status: 'preorder', preorder_release_at: ts })
+    const view = availabilityView(a, 'en-US')
+    const notice = availabilityShipNotice(a, 'en-US')
+    const lineDate = lineShipDate({ availability: a })
+    expect(lineDate).toBe('2026-12-02')
+    expect(notice?.date).toBe('2026-12-02')
+    expect(notice?.headline).toBe('This product will ship on: December 2, 2026')
+    expect(view.sublabel).toBe('Available on December 2, 2026')
+  })
+
+  it('unifica precedencia de fecha para preorder (preorder_release_at ?? restock_eta) y backorder (restock_eta ?? preorder_release_at)', () => {
+    const preBoth = av({ status: 'preorder', preorder_release_at: '2026-12-10T12:00:00Z', restock_eta: '2026-12-20' })
+    expect(availabilityShipNotice(preBoth, 'es')?.date).toBe('2026-12-10')
+    expect(lineShipDate({ availability: preBoth })).toBe('2026-12-10')
+
+    const preFallback = av({ status: 'preorder', preorder_release_at: null, restock_eta: '2026-12-20' })
+    expect(availabilityShipNotice(preFallback, 'es')?.date).toBe('2026-12-20')
+    expect(availabilityView(preFallback, 'es').sublabel).toBe('Sale a la venta el 20 de diciembre de 2026')
+    expect(lineShipDate({ availability: preFallback })).toBe('2026-12-20')
+
+    const backFallback = av({ status: 'backorder', restock_eta: null, preorder_release_at: '2026-12-25T00:00:00Z' })
+    expect(availabilityShipNotice(backFallback, 'es')?.date).toBe('2026-12-25')
+    expect(availabilityView(backFallback, 'es').sublabel).toBe('Se envía a partir del 25 de diciembre de 2026')
+    expect(lineShipDate({ availability: backFallback })).toBe('2026-12-25')
+
+    // CartLine explicit ships_on always wins over availability
+    expect(lineShipDate({ ships_on: '2026-11-30', availability: preBoth })).toBe('2026-11-30')
+    // Falls back to merchandise.availability when line.availability is absent
+    expect(lineShipDate({ merchandise: { availability: preBoth } })).toBe('2026-12-10')
+  })
+
+  it('rechaza fechas imposibles como 2026-02-30', () => {
+    expect(lineShipDate({ ships_on: '2026-02-30' })).toBeNull()
+    expect(availabilityShipNotice(av({ status: 'preorder', preorder_release_at: '2026-02-30' }), 'es')?.date).toBeNull()
+  })
+})
+
+describe('shipDateState y manejo de fechas vencidas (now opcional)', () => {
+  it('clasifica future, today, overdue y unknown', () => {
+    const ref = new Date('2026-12-05T15:00:00Z')
+    expect(shipDateState('2026-12-10', ref)).toBe('future')
+    expect(shipDateState('2026-12-05', ref)).toBe('today')
+    expect(shipDateState('2026-12-04', ref)).toBe('overdue')
+    expect(shipDateState('2026-12-04', '2026-12-05')).toBe('overdue')
+    expect(shipDateState(null, ref)).toBe('unknown')
+    expect(shipDateState('pronto', ref)).toBe('unknown')
+    expect(shipDateState('2026-12-10', null)).toBe('unknown')
+  })
+
+  it('sin now mantiene comportamiento puro SSR; con now suprime promesas vencidas', () => {
+    const past = av({ status: 'preorder', preorder_release_at: '2026-11-01T00:00:00Z' })
+    expect(availabilityView(past, 'es').sublabel).toBe('Sale a la venta el 1 de noviembre de 2026')
+    expect(availabilityView(past, 'es').shipDateState).toBeUndefined()
+
+    const overdueView = availabilityView(past, 'es', { now: '2026-12-01' })
+    expect(overdueView.sublabel).toBeNull()
+    expect(overdueView.shipDateState).toBe('overdue')
+
+    const todayView = availabilityView(past, 'es', { now: '2026-11-01' })
+    expect(todayView.sublabel).toBe('Sale a la venta el 1 de noviembre de 2026')
+    expect(todayView.shipDateState).toBe('today')
+
+    const overdueNotice = availabilityShipNotice(past, 'es', { now: '2026-12-01' })
+    expect(overdueNotice?.headline).toBeNull()
+    expect(overdueNotice?.dateState).toBe('overdue')
+    expect(overdueNotice?.note).toContain('preventa')
+  })
+})
+
+describe('cartShipDate y cartPreorderSummary', () => {
+  it('cartShipDate devuelve la fecha más tardía entre todas las líneas o null', () => {
+    expect(cartShipDate(null)).toBeNull()
+    expect(cartShipDate({ lines: [] })).toBeNull()
+    expect(
+      cartShipDate({
+        lines: [
+          { availability: av({ status: 'in_stock' }) },
+          { ships_on: '2026-12-05', availability: av({ status: 'preorder', preorder_release_at: '2026-12-01T00:00:00Z' }) },
+          { availability: av({ status: 'backorder', restock_eta: '2026-12-18' }) },
+        ],
+      }),
+    ).toBe('2026-12-18')
+  })
+
+  it('cartPreorderSummary detecta carrito normal, solo preventa, y carrito mixto', () => {
+    expect(cartPreorderSummary({ lines: [{ availability: av({ status: 'in_stock' }) }] })).toEqual({
+      hasPreorder: false,
+      hasBackorder: false,
+      hasInStock: true,
+      isMixed: false,
+      shipsOn: null,
+      delayedLineCount: 0,
+    })
+
+    expect(
+      cartPreorderSummary({
+        lines: [
+          { availability: av({ status: 'in_stock' }) },
+          { availability: av({ status: 'preorder', preorder_release_at: '2026-12-10T00:00:00Z' }) },
+          { availability: av({ status: 'backorder', restock_eta: '2026-12-20' }) },
+        ],
+      }),
+    ).toEqual({
+      hasPreorder: true,
+      hasBackorder: true,
+      hasInStock: true,
+      isMixed: true,
+      shipsOn: '2026-12-20',
+      delayedLineCount: 2,
+    })
+
+    expect(
+      cartPreorderSummary({
+        lines: [{ availability: av({ status: 'preorder', preorder_release_at: '2026-12-10T00:00:00Z' }) }],
+      }),
+    ).toEqual({
+      hasPreorder: true,
+      hasBackorder: false,
+      hasInStock: false,
+      isMixed: false,
+      shipsOn: '2026-12-10',
+      delayedLineCount: 1,
+    })
   })
 })

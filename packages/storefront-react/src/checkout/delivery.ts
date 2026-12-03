@@ -14,6 +14,14 @@ export type DeliveryMessages = {
   etaRange: string
   etaUpTo: string
   etaFrom: string
+  /** Combined preorder/backorder ship date + carrier transit days (`{date}`, `{n}`, `{min}`, `{max}`, `{eta}`). */
+  etaShipsOne: string
+  etaShipsMany: string
+  etaShipsRange: string
+  etaShipsUpTo: string
+  etaShipsFrom: string
+  etaShipsText: string
+  etaShipsOnly: string
   cheapest: string
   fastest: string
   free: string
@@ -50,6 +58,13 @@ const ES: DeliveryMessages = {
   etaRange: 'Llega en {min} a {max} días hábiles',
   etaUpTo: 'Llega en máximo {max} días hábiles',
   etaFrom: 'Llega en {min} días hábiles o más',
+  etaShipsOne: 'Envío el {date} · entrega en 1 día hábil después',
+  etaShipsMany: 'Envío el {date} · entrega en {n} días hábiles después',
+  etaShipsRange: 'Envío el {date} · entrega en {min}–{max} días hábiles después',
+  etaShipsUpTo: 'Envío el {date} · entrega en máximo {max} días hábiles después',
+  etaShipsFrom: 'Envío el {date} · entrega en {min} días hábiles o más después',
+  etaShipsText: 'Envío el {date} · {eta}',
+  etaShipsOnly: 'Envío el {date}',
   cheapest: 'Más económico',
   fastest: 'Más rápido',
   free: 'Gratis',
@@ -77,6 +92,13 @@ const EN: DeliveryMessages = {
   etaRange: 'Arrives in {min} to {max} business days',
   etaUpTo: 'Arrives in up to {max} business days',
   etaFrom: 'Arrives in {min}+ business days',
+  etaShipsOne: 'Ships {date} · arrives in 1 business day after',
+  etaShipsMany: 'Ships {date} · arrives in {n} business days after',
+  etaShipsRange: 'Ships {date} · arrives in {min}–{max} business days after',
+  etaShipsUpTo: 'Ships {date} · arrives in up to {max} business days after',
+  etaShipsFrom: 'Ships {date} · arrives in {min}+ business days after',
+  etaShipsText: 'Ships {date} · {eta}',
+  etaShipsOnly: 'Ships {date}',
   cheapest: 'Cheapest',
   fastest: 'Fastest',
   free: 'Free',
@@ -130,12 +152,50 @@ export function rateService(rate: Pick<ShippingRate, 'title' | 'carrier'>): stri
   return title
 }
 
-/** Arrival time of a rate: business days from the provider, else the server `eta` text as is. */
+function formatShipDay(value: string | null | undefined, locale: string): string | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  const bareDate = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+  const d = bareDate ? new Date(`${trimmed}T00:00:00Z`) : new Date(trimmed)
+  if (Number.isNaN(d.getTime())) return null
+  if (bareDate && d.toISOString().slice(0, 10) !== trimmed) return null
+  try {
+    return new Intl.DateTimeFormat(locale || 'es', { dateStyle: 'long', timeZone: 'UTC' }).format(d)
+  } catch {
+    return d.toISOString().slice(0, 10)
+  }
+}
+
+export type RateEtaOptions = {
+  /** Scheduled ship date (`YYYY-MM-DD` or RFC 3339) for preorder/backorder carts. */
+  shipsOn?: string | null
+  /** Locale for formatting `shipsOn` (defaults to `en` if English messages, else `es`). */
+  locale?: string
+}
+
+/**
+ * Arrival time of a rate: business days from the provider, else the server `eta` text as is.
+ * When `options.shipsOn` is present (preorder/backorder), combines the scheduled ship date with
+ * the carrier transit window instead of showing a misleading immediate-arrival estimate.
+ */
 export function rateEta(
   rate: Pick<ShippingRate, 'eta' | 'eta_days_min' | 'eta_days_max'>,
   messages: DeliveryMessages = ES,
+  options?: RateEtaOptions,
 ): string | null {
   const { eta_days_min: min, eta_days_max: max } = rate
+  const shipLocale = options?.locale ?? (messages === EN ? 'en' : 'es')
+  const shipDate = options?.shipsOn ? formatShipDay(options.shipsOn, shipLocale) : null
+  if (shipDate) {
+    if (typeof min === 'number' && typeof max === 'number') {
+      if (min === max) return min === 1 ? fill(messages.etaShipsOne, { date: shipDate }) : fill(messages.etaShipsMany, { date: shipDate, n: min })
+      return fill(messages.etaShipsRange, { date: shipDate, min, max })
+    }
+    if (typeof max === 'number') return max === 1 ? fill(messages.etaShipsOne, { date: shipDate }) : fill(messages.etaShipsUpTo, { date: shipDate, max })
+    if (typeof min === 'number') return min === 1 ? fill(messages.etaShipsOne, { date: shipDate }) : fill(messages.etaShipsFrom, { date: shipDate, min })
+    if (rate.eta) return fill(messages.etaShipsText, { date: shipDate, eta: rate.eta })
+    return fill(messages.etaShipsOnly, { date: shipDate })
+  }
   if (typeof min === 'number' && typeof max === 'number') {
     if (min === max) return min === 1 ? messages.etaOne : fill(messages.etaMany, { n: min })
     return fill(messages.etaRange, { min, max })

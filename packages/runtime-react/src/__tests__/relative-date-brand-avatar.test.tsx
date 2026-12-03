@@ -8,10 +8,14 @@ import { makeDefaultGetDynamicColumns, resolveAvatarSrc } from '../dynamic-colum
 import {
     brandAvatarColors,
     contrastRatio,
+    countdownTone,
+    DEFAULT_COUNTDOWN_WARN_MS,
     freshnessTone,
     parseDurationMs,
     parseHexColor,
+    RelativeDateCell,
 } from '../relative-date'
+import { es as esLocale } from 'date-fns/locale'
 import type { TableMetadata } from '../types'
 
 afterEach(cleanup)
@@ -97,6 +101,45 @@ describe('celda relative_date', () => {
         const title = el.querySelector('[title]')?.getAttribute('title') ?? ''
         expect(title).toMatch(/12:30/)
         expect(title).toMatch(/CST|GMT-6/)
+    })
+
+    it('modo countdown: vencido -> overdue (rojo), <=3d -> warn (ámbar), >3d -> info (azul)', () => {
+        const DAY = 86_400_000
+        expect(countdownTone(-1000)).toBe('overdue')
+        expect(countdownTone(0)).toBe('warn')
+        expect(countdownTone(2 * DAY)).toBe('warn')
+        expect(countdownTone(DEFAULT_COUNTDOWN_WARN_MS)).toBe('warn')
+        expect(countdownTone(DEFAULT_COUNTDOWN_WARN_MS + 1)).toBe('info')
+
+        const fixedNow = Date.parse('2026-12-10T12:00:00Z')
+        const renderCountdown = (iso: string) =>
+            render(
+                <RelativeDateCell
+                    value={iso}
+                    locale={esLocale}
+                    mode="countdown"
+                    now={() => fixedNow}
+                />,
+            ).container
+
+        const overdueEl = renderCountdown('2026-12-08T12:00:00Z')
+        expect(overdueEl.querySelector('[data-mode="countdown"]')).not.toBeNull()
+        expect(overdueEl.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('overdue')
+        expect(overdueEl.querySelector('[data-tone]')?.className).toContain('bg-red-500')
+
+        const soonEl = renderCountdown('2026-12-12T12:00:00Z')
+        expect(soonEl.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('warn')
+        expect(soonEl.querySelector('[data-tone]')?.className).toContain('bg-amber-500')
+
+        const futureEl = renderCountdown('2026-12-20T12:00:00Z')
+        expect(futureEl.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('info')
+        expect(futureEl.querySelector('[data-tone]')?.className).toContain('bg-sky-500')
+
+        // También funciona vía display_config: { mode: 'countdown' } en dynamic-columns
+        const viaConfig = renderCell(rel({ mode: 'countdown' }), { last_seen_at: new Date(Date.now() + 10 * DAY).toISOString() })
+        expect(viaConfig.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('info')
+        const viaConfigPast = renderCell(rel({ mode: 'countdown' }), { last_seen_at: ago(2 * DAY) })
+        expect(viaConfigPast.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('overdue')
     })
 })
 

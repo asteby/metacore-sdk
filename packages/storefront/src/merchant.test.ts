@@ -128,11 +128,16 @@ describe('productFeedItems', () => {
     expect(item!.sale_price).toEqual(money('494.71'))
   })
 
-  it('backorder and preorder keep their date', () => {
+  it('backorder and preorder keep their date (preorder falls back to restock_eta)', () => {
     const v = variant({ availability: { status: 'preorder', quantity: null, max_per_order: null, restock_eta: null, preorder_release_at: '2026-12-01T00:00:00Z', notify_available: false } })
     const [item] = productFeedItems(product({ variants: [v] }), options).items
     expect(item!.availability).toBe('preorder')
     expect(item!.availability_date).toBe('2026-12-01T00:00:00Z')
+
+    const vFallback = variant({ availability: { status: 'preorder', quantity: null, max_per_order: null, restock_eta: '2026-12-15', preorder_release_at: null, notify_available: false } })
+    const [fallbackItem] = productFeedItems(product({ variants: [vFallback] }), options).items
+    expect(fallbackItem!.availability).toBe('preorder')
+    expect(fallbackItem!.availability_date).toBe('2026-12-15')
   })
 
   it('variants: one item each, grouped, with the option in the title and no MPN guessed from the SKU', () => {
@@ -280,10 +285,15 @@ describe('writers', () => {
     expect(row).not.toHaveProperty('seller_tos')
   })
 
-  it('OpenAI: preorder is `pre_order`; unknown return window sends no returns fields', () => {
-    const row = openAiFeedRow({ ...item!, availability: 'preorder' }, { name: 'S', return_days: null })
+  it('OpenAI: preorder is `pre_order` with availability_date when present; unknown return window sends no returns fields', () => {
+    const row = openAiFeedRow({ ...item!, availability: 'preorder', availability_date: '2026-12-15' }, { name: 'S', return_days: null })
     expect(row.availability).toBe('pre_order')
+    expect(row.availability_date).toBe('2026-12-15')
     expect(row).not.toHaveProperty('accepts_returns')
+    const jsonl = openAiFeedJsonl([{ ...item!, availability: 'preorder', availability_date: '2026-12-15' }], { name: 'S' })
+    expect(JSON.parse(jsonl.trim()).availability_date).toBe('2026-12-15')
+    const inStockRow = openAiFeedRow(item!, { name: 'S' })
+    expect(inStockRow).not.toHaveProperty('availability_date')
   })
 
   it('OpenAI JSONL: one JSON object per line', () => {

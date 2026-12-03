@@ -35,12 +35,22 @@ export function addPendingPrices(subtotal: Money | null, rows: readonly Pick<Opt
 }
 
 /**
- * Cantidad máxima que se puede pedir de una línea según lo que OPS dijo que hay (`quantity_available`); `null` = no se sabe
- * o no se controla el stock: sin tope. Pedir más no tiene caso: OPS lo rechazaría.
+ * Cantidad máxima que se puede pedir de una línea según lo que OPS dijo que hay (`quantity_available` / `max_per_order`);
+ * `null` = no se sabe o no se controla el stock: sin tope. Para `preorder` y `backorder` (que se venden con stock físico 0)
+ * se respeta únicamente `max_per_order` si viene como número finito >= 0; de lo contrario no hay tope artificial de 0.
  */
 export function stockCap(line: CartLine): number | null {
+  const av = line.merchandise?.availability ?? line.availability
+  if (av?.status === 'preorder' || av?.status === 'backorder') {
+    const max = (av as { max_per_order?: number | null }).max_per_order
+    return typeof max === 'number' && Number.isFinite(max) && max >= 0 ? Math.floor(max) : null
+  }
   const available = (line.merchandise as { quantity_available?: number | null }).quantity_available
-  return typeof available === 'number' && Number.isFinite(available) ? Math.max(0, Math.floor(available)) : null
+  const stockLimit = typeof available === 'number' && Number.isFinite(available) ? Math.max(0, Math.floor(available)) : null
+  const max = (av as { max_per_order?: number | null } | undefined)?.max_per_order
+  const orderLimit = typeof max === 'number' && Number.isFinite(max) && max > 0 ? Math.floor(max) : null
+  if (stockLimit !== null && orderLimit !== null) return Math.min(stockLimit, orderLimit)
+  return stockLimit ?? orderLimit
 }
 
 /** Precio de la línea (el que muestra el cajón) para `quantity` piezas: escala el total de OPS por la cantidad. */

@@ -54,7 +54,7 @@ import { isCustomerType } from '../customer-type.js'
 import { langOf, localesWithTranslations, localizeCollection, localizeProduct, resolveContentLocale, translationLanguages, type MockTranslations } from './i18n.js'
 import { nextAction, orderProgress, orderShipments, shipmentsStatus, sortTrackingEvents, isTestShipment } from '../order-progress.js'
 import { isValidPoint, rankByDistance } from '../geo.js'
-import { resolveAvailability } from '../availability.js'
+import { cartShipDate, lineShipDate, resolveAvailability } from '../availability.js'
 import { buildAccountOrders, buildPendingPayments, buildSyntheticOrders } from './account-seed.js'
 import { MOCK_REGION_MX, maskTaxId, validateInvoiceRequest } from './region.js'
 import { parseTagFacetsQuery, TagFacetsError, tagFacetsFromTags } from './tag-facets.js'
@@ -442,10 +442,25 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
 
   const lowStockThreshold = options.lowStockThreshold ?? 5
 
-  /** Recomputes `availability` (and the legacy fields) of every variant/product from `quantity_available`. */
+  const isPrestock = (v: ProductVariant) => v.availability?.status === 'preorder' || v.availability?.status === 'backorder'
+
+  /** Recomputes `availability` (and the legacy fields) of every variant/product from `quantity_available`, preserving custom `preorder`/`backorder` availability. */
   function syncAvailability(products: Product[]) {
     for (const p of products) {
       for (const v of p.variants) {
+        if (isPrestock(v)) {
+          const custom = v.availability!
+          v.available_for_sale = true
+          v.availability = {
+            status: custom.status,
+            quantity: custom.quantity ?? null,
+            max_per_order: custom.max_per_order ?? null,
+            restock_eta: custom.restock_eta ?? null,
+            preorder_release_at: custom.preorder_release_at ?? null,
+            notify_available: custom.notify_available ?? false,
+          }
+          continue
+        }
         const qty = v.quantity_available
         const sellable = v.available_for_sale && (qty === null || qty > 0)
         v.available_for_sale = sellable
@@ -639,11 +654,21 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
   function visibleMax(variant: ProductVariant): number | null {
     const a = variant.availability
     if (!a || a.status === 'out_of_stock') return 0
+    if (a.status === 'preorder' || a.status === 'backorder') {
+      return typeof a.max_per_order === 'number' && Number.isFinite(a.max_per_order) && a.max_per_order >= 0 ? Math.floor(a.max_per_order) : null
+    }
     return a.status === 'low_stock' ? a.quantity : null
   }
 
   function lineProblem(variant: ProductVariant, quantity: number): CartLine['problem'] {
     if (!variant.available_for_sale) return { code: 'out_of_stock', max_quantity: 0 }
+    if (isPrestock(variant)) {
+      const cap = visibleMax(variant)
+      if (cap !== null && quantity > cap) {
+        return { code: 'insufficient_stock', max_quantity: cap }
+      }
+      return null
+    }
     if (variant.quantity_available !== null && quantity > variant.quantity_available) {
       return { code: 'insufficient_stock', max_quantity: visibleMax(variant) }
     }
@@ -702,10 +727,20 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
       const unit = toCents(variant.price.amount)
       subtotal += unit * l.quantity
       quantity += l.quantity
+      const prestockAv = isPrestock(variant) && variant.availability
+        ? {
+            status: variant.availability.status,
+            restock_eta: variant.availability.restock_eta,
+            preorder_release_at: variant.availability.preorder_release_at,
+          }
+        : undefined
+      const shipsOn = prestockAv ? lineShipDate({ availability: prestockAv }) : null
       lines.push({
         id: l.id,
         quantity: l.quantity,
         problem: lineProblem(variant, l.quantity),
+        ...(shipsOn ? { ships_on: shipsOn } : {}),
+        ...(prestockAv ? { availability: prestockAv } : {}),
         merchandise: {
           ...variant,
           product: { handle: product.handle, title: product.title, featured_image: product.featured_image },
@@ -1204,7 +1239,7 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
     checkStock(record.lines.map((l, i) => ({ variant: findVariant(l.variant_id)!.variant, quantity: l.quantity, lineId: l.id, field: `lines[${i}].quantity` })))
     for (const l of record.lines) {
       const v = findVariant(l.variant_id)!.variant
-      if (v.quantity_available !== null) {
+      if (!isPrestock(v) && v.quantity_available !== null) {
         v.quantity_available -= l.quantity
         v.available_for_sale = v.quantity_available > 0
       }
@@ -1214,6 +1249,7 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
     const orderId = nextId('ord')
     const number = String(Math.max(1000, ...state.orders.map((o) => Number(o.number) || 0)) + 1)
     const customerId = cart.buyer.customer_id ?? state.customers.find((c) => c.email && c.email === cart.buyer.email)?.id ?? null
+    const orderShipsOn = cartShipDate(cart)
     state.orders.push({
       id: orderId,
       number,
@@ -1221,15 +1257,22 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
       created_at: now(),
       total: cart.cost.total,
       customer_id: customerId,
-      lines: cart.lines.map((l) => ({
-        title: l.merchandise.product.title,
-        variant_title: l.merchandise.title,
-        sku: l.merchandise.sku,
-        quantity: l.quantity,
-        unit: l.cost.unit,
-        total: l.cost.total,
-        image: l.merchandise.image ?? l.merchandise.product.featured_image,
-      })),
+      ...(orderShipsOn ? { ships_on: orderShipsOn } : {}),
+      lines: cart.lines.map((l) => {
+        const lineShips = lineShipDate(l)
+        const avStatus = l.availability?.status ?? l.merchandise.availability?.status
+        return {
+          title: l.merchandise.product.title,
+          variant_title: l.merchandise.title,
+          sku: l.merchandise.sku,
+          quantity: l.quantity,
+          unit: l.cost.unit,
+          total: l.cost.total,
+          image: l.merchandise.image ?? l.merchandise.product.featured_image,
+          ...(lineShips ? { ships_on: lineShips } : {}),
+          ...(avStatus ? { availability_status: avStatus } : {}),
+        }
+      }),
     })
     const redirect = new URL(`https://mock.local/pay/${orderId}`)
     redirect.searchParams.set('return_url', body.return_url)
@@ -1912,7 +1955,15 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
       .map((s) => ({ ...s, label_url: s.kind === 'return' ? (s.label_url ?? null) : null, events: sortTrackingEvents(s.events) }))
     if (shipments.length === 0) {
       if (!byOrder) throw miss()
-      return { body: { order_number: order.number, status: ['cancelled', 'refunded'].includes(order.status) ? 'cancelled' : 'pending', shipments: [] }, cache: 'private' }
+      return {
+        body: {
+          order_number: order.number,
+          status: ['cancelled', 'refunded'].includes(order.status) ? 'cancelled' : 'pending',
+          shipments: [],
+          ...(order.ships_on ? { ships_on: order.ships_on } : {}),
+        },
+        cache: 'private',
+      }
     }
     const status = shipmentsStatus({ ...order, shipments, shipments_summary: undefined } as Order) ?? shipments[0]!.status
     return { body: { order_number: byOrder ? order.number : null, status, shipments }, cache: 'private' }

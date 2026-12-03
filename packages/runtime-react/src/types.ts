@@ -714,6 +714,14 @@ export interface FieldValidation {
     regex?: string
     min?: number
     max?: number
+    /** Optional ISO date lower bound (`YYYY-MM-DD`) for date fields. */
+    minDate?: string
+    /** Optional ISO date upper bound (`YYYY-MM-DD`) for date fields. */
+    maxDate?: string
+    /** snake_case alias for `minDate`. */
+    min_date?: string
+    /** snake_case alias for `maxDate`. */
+    max_date?: string
     custom?: string
 }
 

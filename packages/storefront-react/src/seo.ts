@@ -248,7 +248,7 @@ export function productJsonLd(product: Product, shop: Pick<Shop, 'name' | 'domai
       price: v.price.amount,
       priceCurrency: v.price.currency_code,
       availability: schemaAvailability(availability.status),
-      availabilityStarts: availability.status === 'preorder' ? (availability.preorder_release_at ?? undefined) : undefined,
+      availabilityStarts: availability.status === 'preorder' ? (availability.preorder_release_at ?? availability.restock_eta ?? undefined) : undefined,
       itemCondition: 'https://schema.org/NewCondition',
       url: product.variants.length > 1 ? (options.variantUrl ? options.variantUrl(v.id) : withVariant(url, v.id)) : url,
       seller: shop ? { '@type': 'Organization', name: shop.name } : undefined,

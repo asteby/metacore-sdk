@@ -871,6 +871,10 @@ export type OrderLine = {
   variant_id?: string | null
   /** Contract 1.39.0: the product bought; absent on older servers, `null` when it no longer exists. */
   product_id?: string | null
+  /** Ship date computed by OPS (`YYYY-MM-DD`) for preorder/backorder lines; absent/`null` otherwise. */
+  ships_on?: string | null
+  /** Availability status of the line when placed (`preorder` / `backorder` / ...); absent/`null` on older servers. */
+  availability_status?: AvailabilityStatus | null
 }
 
 /**
@@ -1008,6 +1012,8 @@ export type TrackingView = {
   /** Overall status of the order's shipping; `null` when the server cannot summarise it. */
   status: ShipmentStatus | null
   shipments: Shipment[]
+  /** Promised ship date (`YYYY-MM-DD`) when the order is reserved in preorder/backorder before a parcel exists; absent/`null` otherwise. */
+  ships_on?: string | null
 }
 
 /**
@@ -1179,6 +1185,8 @@ export type Order = {
   refunds?: Refund[]
   /** Sections that could not be read (`shipments`, `invoices`...): show a retry there, the rest is fine. */
   degraded?: OrderSection[]
+  /** Promised ship date of the order (`YYYY-MM-DD`) when it contains preorder/backorder items; absent/`null` otherwise. */
+  ships_on?: string | null
 }
 
 /** Cash voucher of a payment still waiting (OXXO, SPEI...). */

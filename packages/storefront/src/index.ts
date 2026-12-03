@@ -49,6 +49,9 @@ export {
   availabilityShipNotice,
   lineShipDate,
   lineShipLabel,
+  cartShipDate,
+  cartPreorderSummary,
+  shipDateState,
   schemaAvailability,
 } from './availability.js'
 export type {
@@ -61,7 +64,9 @@ export type {
   AvailabilityView,
   AvailabilityViewOptions,
   CartLineProblemView,
+  CartPreorderSummary,
   ResolveAvailabilityOptions,
+  ShipDateState,
 } from './availability.js'
 
 export {
