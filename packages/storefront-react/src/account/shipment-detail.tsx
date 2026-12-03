@@ -20,7 +20,7 @@ export type ShipmentDetailClassNames = Partial<
 >
 
 export type ShipmentDetailProps = AccountTextProps & {
-  order: Pick<Order, 'delivery_method' | 'shipping_service' | 'shipping_method'> & Partial<Pick<Order, 'shipping_address' | 'shipments' | 'progress'>> & { id?: string; status?: string }
+  order: Pick<Order, 'delivery_method' | 'shipping_service' | 'shipping_method'> & Partial<Pick<Order, 'shipping_address' | 'shipments' | 'progress' | 'ships_on'>> & { id?: string; status?: string }
   shipments?: readonly Shipment[] | null
   progress?: OrderProgressData | null
   renderCarrierMark?: (service: OrderShippingService) => ReactNode
@@ -45,8 +45,10 @@ export function ShipmentDetail({ order, shipments, progress, renderCarrierMark, 
   const svc = orderShippingService(order)
   const all = orderShipments({ shipments: (shipments ?? order.shipments ?? undefined) as Shipment[] | undefined }).filter((s) => s.kind !== 'return')
   const real = all.filter((s) => !isTestShipment(s))
+  const orderShipsOn = str(order.ships_on)
+  const orderShipsText = orderShipsOn ? date(orderShipsOn) : null
 
-  if (order.delivery_method === 'pickup' || (!svc && all.length === 0 && !degraded)) {
+  if (order.delivery_method === 'pickup' || (!svc && all.length === 0 && !degraded && !orderShipsOn)) {
     return (
       <div className={cx.root} data-sf-shipment-detail data-sf-shipment-detail-state="none">
         <p className={cx.empty}>{m['shipmentPage.none']}</p>
@@ -123,8 +125,8 @@ export function ShipmentDetail({ order, shipments, progress, renderCarrierMark, 
           <H id={`${uid}-tracking`} className={cx.title}>
             {m['shipmentPage.tracking']}
           </H>
-          <p className={cx.note} data-sf-shipping-no-guide>
-            {all.length > 0 ? m['shippingService.noGuide'] : m['shipmentPage.preparingBody']}
+          <p className={cx.note} data-sf-shipping-no-guide {...(orderShipsOn && orderShipsText ? { 'data-sf-shipping-ships-on': orderShipsOn } : {})}>
+            {orderShipsText ? t('order.preorderPending', { date: orderShipsText }) : all.length > 0 ? m['shippingService.noGuide'] : m['shipmentPage.preparingBody']}
           </p>
         </section>
       ) : (

@@ -53,7 +53,7 @@ function Card({ kind, titleText, linkText, linkLabel, href, level, cx, badge, ma
 /* ---------------------------------------------------------------- shipping */
 
 export type ShipmentSummaryCardProps = CardBase & {
-  order: Pick<Order, 'delivery_method' | 'shipping_service' | 'shipping_method'> & Partial<Pick<Order, 'shipments' | 'progress' | 'number'>>
+  order: Pick<Order, 'delivery_method' | 'shipping_service' | 'shipping_method'> & Partial<Pick<Order, 'shipments' | 'progress' | 'number' | 'ships_on'>>
   /** Carrier mark slot (`<BrandMark ... />` from `/checkout`). */
   renderCarrierMark?: (service: OrderShippingService) => ReactNode
   /** The server could not read the shipments (`order.degraded`). */
@@ -67,13 +67,15 @@ export function ShipmentSummaryCard({ order, href, headingLevel = 2, renderCarri
   const { m, t, date } = useAccountText(text)
   const svc = orderShippingService(order)
   const live = orderShipments({ shipments: order.shipments }).filter((s) => s.kind !== 'return')
-  if (order.delivery_method === 'pickup' || (!svc && live.length === 0 && !degraded)) return null
+  const orderShipsOn = str(order.ships_on)
+  if (order.delivery_method === 'pickup' || (!svc && live.length === 0 && !degraded && !orderShipsOn)) return null
   const real = live.filter((s) => !isTestShipment(s))
   const carrier = str(svc?.carrier) ?? str(real[0]?.carrier) ?? str(live[0]?.carrier)
   const name = str(svc?.title) ?? carrier
   const eta = svc ? shippingServiceEta(svc, m as unknown as Record<string, string>) : null
   const last: Shipment | undefined = real[real.length - 1]
   const promised = last && last.status !== 'delivered' ? date(last.promised_by) : null
+  const preorderDate = !last && orderShipsOn ? date(orderShipsOn) : null
   const status = last ? enumText(m, 'shipment.status', last.status) : m['step.preparing']
   return (
     <Card kind="shipment" titleText={title ?? m['summary.shipment.title']} linkText={m['order.viewDetail']} linkLabel={m['summary.shipment.view']} href={href} level={headingLevel} cx={cx} mark={svc && renderCarrierMark && (carrier || str(svc.carrier_logo_key)) ? renderCarrierMark(svc) : null} badge={<span className={cx.badge} data-sf-summary-state>{status}</span>}>
@@ -84,6 +86,10 @@ export function ShipmentSummaryCard({ order, href, headingLevel = 2, renderCarri
       ) : null}
       {promised ? (
         <p className={cx.line}>{t('shipment.promised', { date: promised })}</p>
+      ) : preorderDate ? (
+        <p className={cx.line} data-sf-summary-ships-on={orderShipsOn ?? undefined}>
+          {t('order.preorderPending', { date: preorderDate })}
+        </p>
       ) : eta ? (
         <p className={cx.line}>{eta}</p>
       ) : null}

@@ -145,6 +145,8 @@ export interface FieldDef {
     type: 'text' | 'textarea' | 'select' | 'search' | 'number' | 'date' | 'email' | 'url' | 'boolean' | 'image'
         | 'password' | 'phone' | 'tel' | 'checkbox' | 'time' | 'hidden' | 'multiselect' | 'file' | string
     required?: boolean
+    /** Validation rules served with the modal field, including date bounds. */
+    validation?: ActionFieldDef["validation"]
     /**
      * Contrato de nulabilidad del kernel (`nullable = !required`). En un
      * booleano decide el control de tres estados (Sí / No / Sin definir).
@@ -3015,32 +3017,65 @@ export function EditField({ field, value, onChange, setValues, record, invalid, 
             dateValue && !isNaN(dateValue.getTime()) && dateValue.getFullYear() > 1
                 ? dateValue
                 : undefined
+        const clearable = !field.required && Boolean(validDate)
+        const vObj =
+            field.validation && typeof field.validation === 'object'
+                ? (field.validation as Record<string, unknown>)
+                : undefined
+        const minBound = parseCalendarDate(vObj?.minDate ?? vObj?.min_date ?? (typeof vObj?.min === 'string' ? vObj.min : undefined))
+        const maxBound = parseCalendarDate(vObj?.maxDate ?? vObj?.max_date ?? (typeof vObj?.max === 'string' ? vObj.max : undefined))
+        const disabledDates =
+            minBound && maxBound
+                ? { before: minBound, after: maxBound }
+                : minBound
+                    ? { before: minBound }
+                    : maxBound
+                        ? { after: maxBound }
+                        : undefined
 
         return (
-            <Popover>
-                <PopoverTrigger asChild>
-                    <Button
-                        variant="outline"
-                        className={cn(
-                            "w-full justify-start text-left font-normal h-9",
-                            !validDate && "text-muted-foreground"
-                        )}
+            <div className="relative flex items-center w-full">
+                <Popover>
+                    <PopoverTrigger asChild>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className={cn(
+                                "w-full justify-start text-left font-normal h-9",
+                                clearable && "pr-8",
+                                !validDate && "text-muted-foreground"
+                            )}
+                        >
+                            <CalendarIcon className="mr-2 h-4 w-4" />
+                            <span className="truncate">
+                                {validDate
+                                    ? format(validDate, 'PPP', { locale: es })
+                                    : t('dynamic.select_date', { defaultValue: 'Seleccionar fecha' })}
+                            </span>
+                        </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0" align="start">
+                        <Calendar
+                            mode="single"
+                            selected={validDate}
+                            disabled={disabledDates}
+                            onSelect={(date) => onChange(date ? format(date, 'yyyy-MM-dd') : '')}
+                            locale={es}
+                        />
+                    </PopoverContent>
+                </Popover>
+                {clearable && (
+                    <button
+                        type="button"
+                        aria-label={t('dynamic.clear_date', { defaultValue: 'Limpiar fecha' })}
+                        data-clear-date=""
+                        onClick={() => onChange('')}
+                        className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {validDate
-                            ? format(validDate, 'PPP', { locale: es })
-                            : t('dynamic.select_date', { defaultValue: 'Seleccionar fecha' })}
-                    </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                    <Calendar
-                        mode="single"
-                        selected={validDate}
-                        onSelect={(date) => onChange(date ? format(date, 'yyyy-MM-dd') : '')}
-                        locale={es}
-                    />
-                </PopoverContent>
-            </Popover>
+                        <XIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                )}
+            </div>
         )
     }
 

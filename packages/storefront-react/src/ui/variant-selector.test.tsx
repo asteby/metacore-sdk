@@ -300,4 +300,37 @@ describe('SSR and links', () => {
     )
     expect(html).toContain('href="?variante=r"')
   })
+
+  it('prefers in_stock/low_stock over preorder/backorder in initialSelection and pickVariantFor, falling back when none is in stock', () => {
+    const p = product(
+      [{ name: 'Color', values: ['Negro', 'Rojo'] }],
+      [variant('n', { Color: 'Negro' }, pre), variant('r', { Color: 'Rojo' })],
+    )
+    render(<VariantSelectorUI product={p} />)
+    expect(screen.getByRole('radio', { name: /Rojo/ }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: /Negro/ }).getAttribute('aria-checked')).toBe('false')
+    cleanup()
+
+    // Fallback to preorder when no in-stock variant exists
+    const preorderOnly = product(
+      [{ name: 'Color', values: ['Azul', 'Negro'] }],
+      [variant('a', { Color: 'Azul' }, sold), variant('n', { Color: 'Negro' }, pre)],
+    )
+    render(<VariantSelectorUI product={preorderOnly} />)
+    expect(screen.getByRole('radio', { name: /Negro/ }).getAttribute('aria-checked')).toBe('true')
+
+    // pickVariantFor prefers in-stock over preorder on equal option-match score
+    const sparse = product(
+      [
+        { name: 'Color', values: ['Rojo', 'Verde'] },
+        { name: 'Talla', values: ['S', 'M', 'L'] },
+      ],
+      [
+        variant('v-pre', { Color: 'Verde', Talla: 'S' }, pre),
+        variant('v-stock', { Color: 'Verde', Talla: 'L' }),
+        variant('v-cur', { Color: 'Rojo', Talla: 'M' }),
+      ],
+    )
+    expect(pickVariantFor(sparse, { Color: 'Rojo', Talla: 'M' }, 'Color', 'Verde')?.id).toBe('v-stock')
+  })
 })

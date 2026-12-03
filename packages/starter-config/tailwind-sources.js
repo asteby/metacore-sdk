@@ -9,6 +9,7 @@ export const METACORE_TAILWIND_SOURCE_PACKAGES = [
   "@asteby/metacore-billing",
   "@asteby/metacore-charts",
   "@asteby/metacore-dataload",
+  "@asteby/metacore-feeds",
   "@asteby/metacore-genui",
   "@asteby/metacore-i18n",
   "@asteby/metacore-inbox",

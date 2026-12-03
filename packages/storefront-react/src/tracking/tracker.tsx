@@ -100,13 +100,15 @@ export type TrackingResultProps = TrackingTextProps & {
  * `cancelled` or `shipments`.
  */
 export function TrackingResult({ tracking, headingLevel = 2, trackerProps, classNames: cx = {}, ...text }: TrackingResultProps) {
-  const { tm, tt } = useTrackingText(text)
+  const { tm, tt, date } = useTrackingText(text)
   const view = normalizeTrackingView(tracking)
   const ships = visibleTrackingShipments(view)
   const number = view?.order_number ?? null
   const H = `h${headingLevel}` as 'h2'
   const sub = (number ? Math.min(headingLevel + 1, 6) : headingLevel) as 2 | 3 | 4 | 5 | 6
   const state = ships.length ? 'shipments' : view?.status === 'cancelled' ? 'cancelled' : 'pending'
+  const shipsOn = state === 'pending' ? str(view?.ships_on) : null
+  const shipsOnText = shipsOn ? date(shipsOn) : null
   const shared = { ...trackerProps, ...(text.locale ? { locale: text.locale } : {}), ...(text.timeZone ? { timeZone: text.timeZone } : {}), ...(text.messages ? { messages: text.messages } : {}) }
   return (
     <div className={cx.root} data-sf-tracking-order data-sf-tracking-order-state={state} data-sf-tracking-shipments={ships.length}>
@@ -116,8 +118,8 @@ export function TrackingResult({ tracking, headingLevel = 2, trackerProps, class
         </H>
       ) : null}
       {ships.length === 0 ? (
-        <p className={cx.pending} role="status" data-sf-tracking-pending={state}>
-          {state === 'cancelled' ? tm['result.cancelled'] : tm['result.pending']}
+        <p className={cx.pending} role="status" data-sf-tracking-pending={state} {...(shipsOn && shipsOnText ? { 'data-sf-tracking-ships-on': shipsOn } : {})}>
+          {state === 'cancelled' ? tm['result.cancelled'] : shipsOnText ? tt('result.preorderPending', { date: shipsOnText }) : tm['result.pending']}
         </p>
       ) : ships.length === 1 ? (
         <ParcelTracker {...shared} tracking={ships[0]!} headingLevel={sub} />

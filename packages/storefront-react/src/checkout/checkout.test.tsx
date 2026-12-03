@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 import axe from 'axe-core'
-import type { ShippingRate } from '@asteby/storefront'
-import { BrandMark, DeliveryOptions, isQuoteChange, matchRate, brandKey, brandName, findBrand, listBrands, quoteDeadline, quoteNote, rateBadges, rateEta, rateService } from './index.js'
+import type { CartCost, CartLine, ShippingRate } from '@asteby/storefront'
+import { BrandMark, DeliveryOptions, OrderSummary, deliveryMessages, isQuoteChange, matchRate, brandKey, brandName, findBrand, listBrands, quoteDeadline, quoteNote, rateBadges, rateEta, rateService } from './index.js'
 
 afterEach(cleanup)
 
@@ -221,5 +221,59 @@ describe('DeliveryOptions', () => {
     )
     const res = await axe.run(container, { rules: { region: { enabled: false } } })
     expect(res.violations.map((v) => v.id)).toEqual([])
+  })
+
+  it('combines preorder shipsOn with carrier transit days in rateEta and DeliveryOptions', () => {
+    expect(rateEta({ eta: null, eta_days_min: 2, eta_days_max: 4 }, deliveryMessages('es-MX'), { shipsOn: '2026-02-30', locale: 'es-MX' })).toBe('Llega en 2 a 4 días hábiles')
+    expect(rateEta({ eta: null, eta_days_min: 2, eta_days_max: 4 }, deliveryMessages('es-MX'), { shipsOn: '2026-12-20', locale: 'es-MX' })).toBe(
+      'Envío el 20 de diciembre de 2026 · entrega en 2–4 días hábiles después',
+    )
+    expect(rateEta({ eta: null, eta_days_min: 2, eta_days_max: 4 }, deliveryMessages('en-US'), { shipsOn: '2026-12-20', locale: 'en-US' })).toBe(
+      'Ships December 20, 2026 · arrives in 2–4 business days after',
+    )
+    expect(rateEta({ eta: null, eta_days_min: 1, eta_days_max: 1 }, deliveryMessages('en-US'), { shipsOn: '2026-12-20', locale: 'en-US' })).toBe(
+      'Ships December 20, 2026 · arrives in 1 business day after',
+    )
+    const { container } = render(<DeliveryOptions rates={rates} shipsOn="2026-12-20" locale="es-MX" />)
+    const firstEta = container.querySelector('[data-sf-delivery-eta]')!.textContent
+    expect(firstEta).toBe('Envío el 20 de diciembre de 2026 · entrega en 4 días hábiles después')
+    expect(firstEta).not.toContain('Llega en 4 días hábiles')
+  })
+
+  it('OrderSummary renders per-line ship dates and consolidated preorder/mixed-cart banner', () => {
+    const mkLine = (id: string, title: string, extra: Partial<CartLine> = {}): CartLine =>
+      ({
+        id,
+        quantity: 1,
+        merchandise: { id: `v-${id}`, title: 'Default Title', sku: id, product: { handle: id, title, featured_image: null }, price: { amount: '100.00', currency_code: 'MXN' }, compare_at_price: null, available_for_sale: true, quantity_available: 5, selected_options: [], image: null, barcode: null },
+        cost: { unit: { amount: '100.00', currency_code: 'MXN' }, total: { amount: '100.00', currency_code: 'MXN' }, compare_at_unit: null },
+        ...extra,
+      }) as CartLine
+    const cost: CartCost = {
+      subtotal: { amount: '200.00', currency_code: 'MXN' },
+      discount: { amount: '0.00', currency_code: 'MXN' },
+      shipping: null,
+      tax: null,
+      total: { amount: '200.00', currency_code: 'MXN' },
+      tax_included: true,
+    }
+    const { container } = render(
+      <OrderSummary
+        lines={[
+          mkLine('1', 'Artículo en stock'),
+          mkLine('2', 'Edición Preventa', {
+            ships_on: '2026-12-20',
+            availability: { status: 'preorder', preorder_release_at: '2026-12-20T00:00:00Z', restock_eta: null },
+          }),
+        ]}
+        cost={cost}
+        locale="es-MX"
+      />,
+    )
+    const banner = container.querySelector('[data-sf-summary-ship-notice]')!
+    expect(banner.getAttribute('data-sf-summary-ship-notice')).toBe('mixed')
+    expect(banner.textContent).toContain('20 de diciembre de 2026')
+    expect(container.querySelectorAll('[data-sf-cart-line-ships]')).toHaveLength(1)
+    expect(container.querySelector('[data-sf-cart-line-ships]')!.textContent).toContain('20 de diciembre de 2026')
   })
 })

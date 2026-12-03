@@ -10,7 +10,7 @@
  * when the shop allows it and past its own threshold: there is no threshold in
  * this code.
  */
-import type { Availability, AvailabilityStatus, CartLine, CartLineProblem, InsufficientStockLine, Product, ProductVariant } from './types.js'
+import type { Availability, AvailabilityStatus, Cart, CartLine, CartLineProblem, InsufficientStockLine, Product, ProductVariant } from './types.js'
 
 export type AvailabilityTone = 'success' | 'warning' | 'danger' | 'info'
 
@@ -171,28 +171,125 @@ export function formatAvailabilityMessage(template: string, values: Record<strin
   return template.replace(/\{(\w+)\}/g, (m, k: string) => (k in values ? String(values[k]) : m))
 }
 
+/**
+ * Canonical UTC `YYYY-MM-DD` calendar date from a bare `YYYY-MM-DD` or RFC 3339 timestamp.
+ * Bare calendar dates are validated and kept as-is; timestamps are normalized via UTC so
+ * `availabilityView`, `availabilityShipNotice` and `lineShipDate` never diverge by a day.
+ */
+function toIsoCalendarDate(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const d = new Date(`${trimmed}T00:00:00Z`)
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === trimmed ? trimmed : null
+  }
+  const d = new Date(trimmed)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10)
+}
+
 function formatDate(value: string | null | undefined, locale: string | null | undefined): string | null {
-  if (!value) return null
-  const d = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : new Date(value)
-  if (Number.isNaN(d.getTime())) return null
+  const iso = toIsoCalendarDate(value)
+  if (!iso) return null
+  const d = new Date(`${iso}T00:00:00Z`)
   try {
     // UTC keeps server and client renders identical (no hydration mismatch).
     return new Intl.DateTimeFormat(locale || 'es', { dateStyle: 'long', timeZone: 'UTC' }).format(d)
   } catch {
-    return value.slice(0, 10)
+    return iso
   }
+}
+
+export type ShipDateState = 'future' | 'today' | 'overdue' | 'unknown'
+
+/**
+ * Compares a promised ship date (`YYYY-MM-DD` or RFC 3339) against `now` (defaults to current UTC date).
+ * Pure when `now` is passed; returns `'unknown'` when either date is missing or invalid.
+ */
+export function shipDateState(isoDate: string | null | undefined, now: Date | string | null = new Date()): ShipDateState {
+  const day = toIsoCalendarDate(isoDate)
+  if (!day || now === null) return 'unknown'
+  const today = now instanceof Date ? (Number.isNaN(now.getTime()) ? null : now.toISOString().slice(0, 10)) : toIsoCalendarDate(now)
+  if (!today) return 'unknown'
+  if (day < today) return 'overdue'
+  if (day === today) return 'today'
+  return 'future'
+}
+
+function availabilityDate(availability: Pick<Availability, 'status' | 'restock_eta' | 'preorder_release_at'> | null | undefined): string | null {
+  if (!availability) return null
+  if (availability.status === 'preorder') {
+    return toIsoCalendarDate(availability.preorder_release_at) ?? toIsoCalendarDate(availability.restock_eta)
+  }
+  return toIsoCalendarDate(availability.restock_eta) ?? toIsoCalendarDate(availability.preorder_release_at)
+}
+
+type CartLineDateSource = Pick<CartLine, 'ships_on' | 'availability'> & {
+  merchandise?: { availability?: Pick<Availability, 'status' | 'restock_eta' | 'preorder_release_at'> | null } | null
 }
 
 /**
  * Ship date of a cart line, `YYYY-MM-DD`, or `null`. Pure: it only picks what the server
- * sent (`ships_on`, else `availability.restock_eta`, else the date part of `preorder_release_at`).
+ * sent (`ships_on`, else for `preorder` `preorder_release_at ?? restock_eta`, else `restock_eta ?? preorder_release_at`).
  */
-export function lineShipDate(line: Pick<CartLine, 'ships_on' | 'availability'>): string | null {
-  const day = (v: string | null | undefined) => {
-    const d = typeof v === 'string' ? v.slice(0, 10) : ''
-    return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null
+export function lineShipDate(line: CartLineDateSource): string | null {
+  const explicit = toIsoCalendarDate(line.ships_on)
+  if (explicit) return explicit
+  const av = line.availability ?? line.merchandise?.availability
+  return availabilityDate(av)
+}
+
+/** Latest `YYYY-MM-DD` `lineShipDate(line)` across all lines in a cart, or `null` if none. */
+export function cartShipDate(cart: Pick<Cart, 'lines'> | { lines?: readonly CartLineDateSource[] | null } | null | undefined): string | null {
+  let latest: string | null = null
+  for (const line of cart?.lines ?? []) {
+    const day = lineShipDate(line)
+    if (day && (!latest || day > latest)) latest = day
   }
-  return day(line.ships_on) ?? day(line.availability?.restock_eta) ?? day(line.availability?.preorder_release_at)
+  return latest
+}
+
+export type CartPreorderSummary = {
+  hasPreorder: boolean
+  hasBackorder: boolean
+  hasInStock: boolean
+  isMixed: boolean
+  shipsOn: string | null
+  delayedLineCount: number
+}
+
+/** Pure cart-level summary of preorder / backorder / in-stock lines and consolidated ship date. */
+export function cartPreorderSummary(cart: Pick<Cart, 'lines'> | { lines?: readonly CartLineDateSource[] | null } | null | undefined): CartPreorderSummary {
+  let hasPreorder = false
+  let hasBackorder = false
+  let hasInStock = false
+  let delayedLineCount = 0
+  let shipsOn: string | null = null
+  for (const line of cart?.lines ?? []) {
+    const av = line.availability ?? line.merchandise?.availability
+    const status = av?.status
+    const ship = lineShipDate(line)
+    if (ship && (!shipsOn || ship > shipsOn)) shipsOn = ship
+    if (status === 'preorder') {
+      hasPreorder = true
+      delayedLineCount++
+    } else if (status === 'backorder') {
+      hasBackorder = true
+      delayedLineCount++
+    } else if (ship !== null) {
+      delayedLineCount++
+    } else if (status !== 'out_of_stock') {
+      hasInStock = true
+    }
+  }
+  return {
+    hasPreorder,
+    hasBackorder,
+    hasInStock,
+    isMixed: (hasPreorder || hasBackorder || delayedLineCount > 0) && hasInStock,
+    shipsOn,
+    delayedLineCount,
+  }
 }
 
 /** The notice of the product page for a pre-order or a made-to-order product. */
@@ -200,16 +297,20 @@ export type AvailabilityShipNotice = {
   status: 'preorder' | 'backorder'
   /** `YYYY-MM-DD` the server sent (`preorder_release_at` / `restock_eta`), or `null`: no date is promised. */
   date: string | null
-  /** "This product will ship on: {date}", or `null` without a date. */
+  /** "This product will ship on: {date}", or `null` without a date (or when overdue with `now`). */
   headline: string | null
   /** The standing explanation ("…the order ships complete until the date of availability"). */
   note: string
+  /** Present only when `options.now` is passed. */
+  dateState?: ShipDateState
 }
 
 export type AvailabilityShipNoticeOptions = {
   messages?: Partial<AvailabilityMessages> | null
   /** Formats the `YYYY-MM-DD` the notice shows (the store's own style, e.g. `dd-mm-yyyy`); default: long date in the locale. */
   formatDate?: (isoDay: string, locale: string) => string
+  /** Reference clock for overdue/today checks. Omit to keep pure SSR-safe behavior without time checks. */
+  now?: Date | string | null
 }
 
 /**
@@ -223,21 +324,23 @@ export function availabilityShipNotice(
 ): AvailabilityShipNotice | null {
   if (!availability || (availability.status !== 'preorder' && availability.status !== 'backorder')) return null
   const m = availabilityMessages(locale, options.messages ?? null)
-  const raw = availability.status === 'preorder' ? availability.preorder_release_at : availability.restock_eta
-  const day = typeof raw === 'string' ? raw.slice(0, 10) : ''
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null
-  const shown = date ? (options.formatDate ? options.formatDate(date, locale || 'es') : formatDate(date, locale)) : null
+  const date = availabilityDate(availability)
+  const hasNow = options.now !== undefined && options.now !== null
+  const state = hasNow ? shipDateState(date, options.now) : undefined
+  const overdue = state === 'overdue'
+  const shown = date && !overdue ? (options.formatDate ? options.formatDate(date, locale || 'es') : formatDate(date, locale)) : null
   return {
     status: availability.status,
     date,
     headline: shown ? formatAvailabilityMessage(m['notice.ships_on'], { date: shown }) : null,
     note: m[availability.status === 'preorder' ? 'notice.preorder_note' : 'notice.backorder_note'],
+    ...(state !== undefined ? { dateState: state } : {}),
   }
 }
 
 /** Localized "Ships on: {date}" for a cart line, or `null` without a date. */
 export function lineShipLabel(
-  line: Pick<CartLine, 'ships_on' | 'availability'>,
+  line: CartLineDateSource,
   locale: string | null | undefined,
   overrides?: Partial<AvailabilityMessages> | null,
 ): string | null {
@@ -304,10 +407,14 @@ export type AvailabilityView = {
   maxPerOrder: number | null
   /** Show a badge on listing cards (everything but plain `in_stock`: do not clutter). */
   showOnCard: boolean
+  /** Present only when `options.now` is passed on a preorder/backorder availability. */
+  shipDateState?: ShipDateState
 }
 
 export type AvailabilityViewOptions = {
   messages?: Partial<AvailabilityMessages> | null
+  /** Reference clock for overdue/today checks. Omit to keep pure SSR-safe behavior without time checks. */
+  now?: Date | string | null
 }
 
 const TONES: Record<AvailabilityStatus, AvailabilityTone> = {
@@ -334,6 +441,8 @@ export function availabilityView(availability: Availability, locale: string | nu
   let cta: string
   let sublabel: string | null = null
   let enabled = true
+  const hasNow = options.now !== undefined && options.now !== null
+  let dateState: ShipDateState | undefined
   switch (status) {
     case 'in_stock':
       label = m['status.in_stock']
@@ -350,7 +459,9 @@ export function availabilityView(availability: Availability, locale: string | nu
       label = m['status.backorder']
       sr = m['sr.backorder']
       cta = m['cta.backorder']
-      const date = formatDate(availability.restock_eta, locale)
+      const iso = availabilityDate({ ...availability, status: 'backorder' })
+      if (hasNow) dateState = shipDateState(iso, options.now)
+      const date = dateState === 'overdue' ? null : formatDate(iso, locale)
       if (date) sublabel = f(m['sub.backorder_eta'], { date })
       break
     }
@@ -358,7 +469,9 @@ export function availabilityView(availability: Availability, locale: string | nu
       label = m['status.preorder']
       sr = m['sr.preorder']
       cta = m['cta.preorder']
-      const date = formatDate(availability.preorder_release_at ?? availability.restock_eta, locale)
+      const iso = availabilityDate({ ...availability, status: 'preorder' })
+      if (hasNow) dateState = shipDateState(iso, options.now)
+      const date = dateState === 'overdue' ? null : formatDate(iso, locale)
       if (date) sublabel = f(m['sub.preorder_date'], { date })
       break
     }
@@ -379,6 +492,7 @@ export function availabilityView(availability: Availability, locale: string | nu
     srText: sublabel ? `${sr}. ${sublabel}` : sr,
     maxPerOrder: typeof availability.max_per_order === 'number' && availability.max_per_order > 0 ? availability.max_per_order : null,
     showOnCard: status !== 'in_stock',
+    ...(dateState !== undefined ? { shipDateState: dateState } : {}),
   }
 }
 

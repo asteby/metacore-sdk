@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
-import { formatMoney, type Money, type PickupOption, type ShippingRate } from '@asteby/storefront'
+import { cartShipDate, formatMoney, type Cart, type Money, type PickupOption, type ShippingRate } from '@asteby/storefront'
 import { useResolvedLocale } from '../locale.js'
 import { BrandMark } from './brand-mark.js'
 import { flatRates, recommendRates, type RateTag } from './recommend.js'
@@ -105,6 +105,10 @@ export type DeliveryOptionsProps = {
   onRetry?: () => void
   /** `data-testid` of every radio. */
   testId?: string
+  /** Scheduled ship date (`YYYY-MM-DD` or RFC 3339) for preorder/backorder carts. Combined with carrier transit days. */
+  shipsOn?: string | null
+  /** Optional cart used to derive `shipsOn` via `cartShipDate(cart)` when `shipsOn` is not passed explicitly. */
+  cart?: Pick<Cart, 'lines'> | null
   /** Rows the shop renders before the rates (e.g. "home delivery, rates after the address"). */
   children?: ReactNode
 }
@@ -160,8 +164,11 @@ export function DeliveryOptions(props: DeliveryOptionsProps) {
     error,
     onRetry,
     free = false,
+    shipsOn: shipsOnProp,
+    cart,
   } = props
   const locale = useResolvedLocale(props.locale)
+  const effectiveShipsOn = shipsOnProp !== undefined ? shipsOnProp : cart ? cartShipDate(cart) : null
   const m = useMemo(() => deliveryMessages(locale, props.messages), [locale, props.messages])
   const hydrated = useHydrated()
   const badges = useMemo(() => (showBadges ? rateBadges(rates) : new Map<string, RateBadge[]>()), [rates, showBadges])
@@ -205,7 +212,7 @@ export function DeliveryOptions(props: DeliveryOptionsProps) {
   const rateRow = (rate: ShippingRate, opts: { tags: readonly (RateTag | RateBadge)[]; grouped?: boolean }) => {
     const carrier = rateCarrier(rate)
     const service = rateService(rate)
-    const eta = rateEta(rate, m)
+    const eta = rateEta(rate, m, effectiveShipsOn ? { shipsOn: effectiveShipsOn, locale } : undefined)
     return (
       <label key={rate.id} className={cx.option} data-sf-delivery-option data-loading={loading || undefined} data-grouped={opts.grouped || undefined}>
         {radio(rateValue(rate))}
@@ -307,6 +314,11 @@ export function DeliveryOptions(props: DeliveryOptionsProps) {
             <strong>{m.freeShipping}</strong>
           </p>
           <p className={cx.note}>{m.freeShippingNote}</p>
+          {effectiveShipsOn ? (
+            <p className={cx.eta} data-sf-delivery-ships-on={effectiveShipsOn}>
+              {rateEta(freeRate, m, { shipsOn: effectiveShipsOn, locale })}
+            </p>
+          ) : null}
         </div>
       ) : null}
       {children}

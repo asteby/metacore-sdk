@@ -272,5 +272,69 @@ describe('tope de existencias', () => {
       fireEvent.click(screen.getByLabelText('Más'))
       expect(document.querySelector('[data-sf-cart-notice]')?.textContent).toContain('se agotó')
     })
+
+    it('preorder con quantity_available: 0 permite subir cantidad (sin tope y con max_per_order)', () => {
+      const preUnlimited = ({
+        ...line('1', 1, '100.00'),
+        ships_on: '2026-12-20',
+        availability: { status: 'preorder', preorder_release_at: '2026-12-20T00:00:00Z', restock_eta: null },
+        merchandise: {
+          ...(line('1', 1, '100.00').merchandise as object),
+          quantity_available: 0,
+          availability: { status: 'preorder', quantity: null, max_per_order: null, restock_eta: null, preorder_release_at: '2026-12-20T00:00:00Z', notify_available: false },
+        },
+      }) as unknown as CartLine
+      expect(stockCap(preUnlimited)).toBeNull()
+
+      const preCapped = ({
+        ...preUnlimited,
+        merchandise: {
+          ...(preUnlimited.merchandise as object),
+          quantity_available: 0,
+          availability: { status: 'preorder', quantity: null, max_per_order: 5, restock_eta: null, preorder_release_at: '2026-12-20T00:00:00Z', notify_available: false },
+        },
+      }) as unknown as CartLine
+      expect(stockCap(preCapped)).toBe(5)
+
+      const backUnlimited = ({
+        ...line('2', 1, '100.00'),
+        merchandise: {
+          ...(line('2', 1, '100.00').merchandise as object),
+          quantity_available: 0,
+          availability: { status: 'backorder', quantity: null, max_per_order: null, restock_eta: '2026-12-28', preorder_release_at: null, notify_available: false },
+        },
+      }) as unknown as CartLine
+      expect(stockCap(backUnlimited)).toBeNull()
+
+      const backCapped = ({
+        ...backUnlimited,
+        merchandise: {
+          ...(backUnlimited.merchandise as object),
+          quantity_available: 0,
+          availability: { status: 'backorder', quantity: null, max_per_order: 3, restock_eta: '2026-12-28', preorder_release_at: null, notify_available: false },
+        },
+      }) as unknown as CartLine
+      expect(stockCap(backCapped)).toBe(3)
+
+      // In CartDrawer, clicking "+" on preorder with quantity_available: 0 increments cleanly and shows consolidated ship notice
+      const submit = vi.fn()
+      const Form = (p: Record<string, unknown>) => <form {...p} />
+      render(
+        <CartDrawer
+          cart={cart([preUnlimited, withStock(line('2', 1, '50.00'), 10)], '150.00')}
+          labels={labels}
+          paths={paths}
+          useLineForm={() => ({ Form, formData: null, submit })}
+        />,
+      )
+      act(() => openCartDrawer())
+      const shipBanner = document.querySelector('[data-sf-cart-ship-notice]')!
+      expect(shipBanner.getAttribute('data-sf-cart-ship-notice')).toBe('mixed')
+      expect(shipBanner.textContent).toContain('20 de diciembre de 2026')
+      fireEvent.click(screen.getAllByLabelText('Más')[0]!)
+      act(() => void vi.advanceTimersByTime(250))
+      expect((submit.mock.calls[0]?.[0] as FormData).get('quantity')).toBe('2')
+      expect(document.querySelector('[data-sf-cart-notice]')).toBeNull()
+    })
   })
 })

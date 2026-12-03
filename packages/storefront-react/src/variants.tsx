@@ -67,6 +67,14 @@ function findVariant(product: ProductLike, selection: Record<string, string>): P
   )
 }
 
+function variantAvailabilityRank(v: ProductVariant): number {
+  if (!v.available_for_sale) return 0
+  const status = resolveAvailability(v).status
+  if (status === 'in_stock' || status === 'low_stock') return 2
+  if (status === 'preorder' || status === 'backorder') return 1
+  return 0
+}
+
 function initialSelection(product: ProductLike, params: URLSearchParams, defaultToFirstAvailable: boolean): Record<string, string> {
   const byId = params.get('variant')
   const fromId = byId ? product.variants.find((v) => v.id === byId) : undefined
@@ -77,7 +85,10 @@ function initialSelection(product: ProductLike, params: URLSearchParams, default
     if (v !== null && opt.values.includes(v)) selection[opt.name] = v
   }
   if (Object.keys(selection).length === 0 && defaultToFirstAvailable) {
-    const first = product.variants.find((v) => v.available_for_sale) ?? product.variants[0]
+    const first =
+      product.variants.find((v) => variantAvailabilityRank(v) === 2) ??
+      product.variants.find((v) => v.available_for_sale) ??
+      product.variants[0]
     return first ? optionsOf(first) : {}
   }
   return selection

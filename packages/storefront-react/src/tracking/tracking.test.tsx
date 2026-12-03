@@ -306,6 +306,21 @@ describe('<TrackingResult /> (contract shape)', () => {
     expect(container.textContent).toContain('Order SO-1')
     expect(container.textContent).toContain('no tracking number yet')
   })
+
+  it('shows promised ship date for preorder orders without shipments yet (ES and EN)', () => {
+    const { container, rerender } = render(
+      <TrackingResult tracking={{ order_number: 'SO-99', status: 'pending', shipments: [], ships_on: '2026-12-20' }} locale="es-MX" />,
+    )
+    const noteEs = container.querySelector('[data-sf-tracking-pending]')!
+    expect(noteEs.getAttribute('data-sf-tracking-ships-on')).toBe('2026-12-20')
+    expect(noteEs.textContent).toContain('Tu pedido está apartado en preventa. Fecha estimada de envío:')
+    expect(noteEs.textContent).toContain('20')
+
+    rerender(<TrackingResult tracking={{ order_number: 'SO-99', status: 'pending', shipments: [], ships_on: '2026-12-20' }} locale="en-US" />)
+    const noteEn = container.querySelector('[data-sf-tracking-pending]')!
+    expect(noteEn.textContent).toContain('Your preorder is reserved. Estimated ship date:')
+    expect(noteEn.textContent).toContain('20')
+  })
 })
 
 describe('<TrackOrderLookup /> with the contract shape', () => {

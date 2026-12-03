@@ -1,14 +1,19 @@
-// "hace X" cell (`display: "relative_date"`) and the pure helpers behind it.
+// "hace X" / "en X" cell (`display: "relative_date"`) and the pure helpers behind it.
 //
 //   display_config: { fresh_within: "15m", stale_after: "1h", tooltip: "absolute" }
+//   display_config: { mode: "countdown", warn_within: "3d", tooltip: "absolute" }
 //
-// Without thresholds the text is neutral. With them a coloured dot precedes the
-// text: green (age <= fresh_within), amber (between) and red (age >= stale_after).
+// Past mode (default): without thresholds the text is neutral. With them a coloured dot
+// precedes the text: green (age <= fresh_within), amber (between) and red (age >= stale_after).
+// Countdown mode: past dates get danger/overdue (red), dates within 3 days (or `warn_within`)
+// get warning (amber), and future dates further out get info (sky/neutral).
 // The cell re-renders every 60 s without refetching.
 import * as React from 'react'
-import { formatDistanceToNow, type Locale } from 'date-fns'
+import { formatDistance, type Locale } from 'date-fns'
 
 export type FreshnessTone = 'fresh' | 'warn' | 'stale'
+export type CountdownTone = 'overdue' | 'warn' | 'info'
+export type RelativeDateMode = 'past' | 'countdown'
 
 const UNIT_MS: Record<string, number> = {
     s: 1000,
@@ -16,6 +21,8 @@ const UNIT_MS: Record<string, number> = {
     h: 3_600_000,
     d: 86_400_000,
 }
+
+export const DEFAULT_COUNTDOWN_WARN_MS = 3 * UNIT_MS.d
 
 /** Parses `30s|15m|6h|7d` (or a bare number of ms). Returns undefined if invalid. */
 export function parseDurationMs(input: unknown): number | undefined {
@@ -41,21 +48,39 @@ export function freshnessTone(
     return 'warn'
 }
 
-const TONE_CLASS: Record<FreshnessTone, string> = {
+/**
+ * Tone for a countdown delta (`targetMs - nowMs`):
+ *   - `< 0`: `'overdue'` (past due / danger)
+ *   - `0 <= delta <= warnWithinMs` (default 3 days): `'warn'` (amber)
+ *   - `> warnWithinMs`: `'info'` (future / neutral-info)
+ */
+export function countdownTone(
+    deltaMs: number,
+    warnWithinMs: number = DEFAULT_COUNTDOWN_WARN_MS,
+): CountdownTone {
+    if (deltaMs < 0) return 'overdue'
+    if (deltaMs <= warnWithinMs) return 'warn'
+    return 'info'
+}
+
+const TONE_CLASS: Record<FreshnessTone | CountdownTone, string> = {
     fresh: 'bg-emerald-500',
     warn: 'bg-amber-500',
     stale: 'bg-red-500',
+    overdue: 'bg-red-500',
+    info: 'bg-sky-500',
 }
 
 export const RelativeDateCell: React.FC<{
     value: unknown
     locale: Locale
-    config?: { fresh_within?: unknown; stale_after?: unknown; tooltip?: unknown }
+    mode?: RelativeDateMode
+    config?: { fresh_within?: unknown; stale_after?: unknown; warn_within?: unknown; mode?: unknown; tooltip?: unknown }
     /** Absolute representation used for the tooltip (org time zone). */
     absolute?: string
     /** Test seam. */
     now?: () => number
-}> = ({ value, locale, config, absolute, now = Date.now }) => {
+}> = ({ value, locale, mode, config, absolute, now = Date.now }) => {
     const [, tick] = React.useReducer((n: number) => n + 1, 0)
     React.useEffect(() => {
         const id = setInterval(tick, 60_000)
@@ -70,16 +95,23 @@ export const RelativeDateCell: React.FC<{
         return <span className="text-muted-foreground">-</span>
     }
     const nowMs = now()
-    const age = Math.max(0, nowMs - date.getTime())
-    const tone = freshnessTone(
-        age,
-        parseDurationMs(config?.fresh_within),
-        parseDurationMs(config?.stale_after),
-    )
-    const text = formatDistanceToNow(date, { addSuffix: true, locale })
+    const resolvedMode: RelativeDateMode = mode ?? (config?.mode === 'countdown' ? 'countdown' : 'past')
+    const tone: FreshnessTone | CountdownTone | undefined =
+        resolvedMode === 'countdown'
+            ? countdownTone(date.getTime() - nowMs, parseDurationMs(config?.warn_within) ?? DEFAULT_COUNTDOWN_WARN_MS)
+            : freshnessTone(
+                Math.max(0, nowMs - date.getTime()),
+                parseDurationMs(config?.fresh_within),
+                parseDurationMs(config?.stale_after),
+            )
+    const text = formatDistance(date, new Date(nowMs), { addSuffix: true, locale })
     const title = config?.tooltip === 'none' ? undefined : absolute
     return (
-        <div className="flex items-center gap-1.5 text-muted-foreground" title={title}>
+        <div
+            className="flex items-center gap-1.5 text-muted-foreground"
+            title={title}
+            data-mode={resolvedMode === 'countdown' ? 'countdown' : undefined}
+        >
             {tone && (
                 <span
                     data-tone={tone}

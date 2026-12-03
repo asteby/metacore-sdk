@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ElementType, type MouseEvent, type ReactNode } from 'react'
-import { formatMoney, type Cart, type CartLine, type Money } from '@asteby/storefront'
+import { cartPreorderSummary, formatMoney, type Cart, type CartLine, type Money } from '@asteby/storefront'
 import { CartLineShipDate } from '../availability.js'
 import { CartLinePrice } from '../cart-line-price.js'
 import { useModalDialog } from '../dialog.js'
@@ -50,6 +50,8 @@ export type CartDrawerLabels = {
   remove: string
   increase: string
   decrease: string
+  /** Aviso consolidado de preventa / carrito mixto (`date`: fecha formateada, `mixed`: combina con stock inmediato). */
+  shipNotice?: (date: string, mixed: boolean) => string
 }
 
 export type CartDrawerPaths = {
@@ -98,7 +100,7 @@ export type CartDrawerSlot =
   | 'dialog' | 'panel' | 'header' | 'title' | 'close' | 'empty' | 'body' | 'shipping' | 'bar' | 'barFill' | 'lines' | 'line'
   | 'image' | 'lineTitle' | 'variant' | 'price' | 'qty' | 'qtyButton' | 'qtyValue' | 'remove' | 'upsell' | 'footer' | 'subtotal'
   | 'note' | 'actions' | 'checkout' | 'viewCart' | 'browse' | 'emptyTitle' | 'emptyHint' | 'shippingMessage' | 'lineMain'
-  | 'notices' | 'lineHead' | 'lineText' | 'controls' | 'upsellTitle' | 'subtotalLabel' | 'subtotalValue' | 'lineShips'
+  | 'notices' | 'lineHead' | 'lineText' | 'controls' | 'upsellTitle' | 'subtotalLabel' | 'subtotalValue' | 'lineShips' | 'shipNotice'
 
 export type CartDrawerIcons = { close?: ReactNode; decrease?: ReactNode; increase?: ReactNode; shipping?: ReactNode; shippingReached?: ReactNode }
 
@@ -154,6 +156,28 @@ const useNativeForm = (): CartDrawerLineForm => ({ Form: 'form' })
 
 const defaultIsDefaultVariant = (t: string) => /^default title$/i.test(t.trim())
 
+function formatCartShipDate(isoDay: string, locale: string): string {
+  const d = new Date(`${isoDay}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return isoDay
+  try {
+    return new Intl.DateTimeFormat(locale || 'es', { dateStyle: 'long', timeZone: 'UTC' }).format(d)
+  } catch {
+    return isoDay
+  }
+}
+
+function defaultCartShipNotice(date: string, mixed: boolean, locale: string): string {
+  const isEn = (locale ?? '').toLowerCase().startsWith('en')
+  if (isEn) {
+    return mixed
+      ? `Your cart mixes in-stock and pre-order/backorder items. Your whole order will ship together on ${date}.`
+      : `Your order includes pre-order or made-to-order items and will ship complete on ${date}.`
+  }
+  return mixed
+    ? `Tu carrito combina productos disponibles y en preventa o bajo pedido. Todo el pedido se enviará junto el ${date}.`
+    : `Tu pedido incluye productos en preventa o bajo pedido y se enviará completo el ${date}.`
+}
+
 /**
  * Cajón lateral del carrito ("Tu carrito (N)"). Sin textos ni marca: todo llega por props.
  * Se monta una vez (en la raíz) y se abre con `openCartDrawer()` / `useCartDrawer()`.
@@ -208,6 +232,13 @@ export function CartDrawer(props: CartDrawerProps) {
   const syncing = Object.keys(drafts).length > 0
   const subtotal = addPendingPrices(cart ? (syncing ? optimisticSubtotal(cart, drafts) : cart.cost.subtotal) : null, opt.rows)
   const empty = lines.length === 0 && extraRows.length === 0
+  const preorderSummary = cartPreorderSummary({ lines })
+  const shipNoticeDate = preorderSummary.shipsOn ? formatCartShipDate(preorderSummary.shipsOn, locale) : null
+  const shipNoticeText = shipNoticeDate
+    ? labels.shipNotice
+      ? labels.shipNotice(shipNoticeDate, preorderSummary.isMixed)
+      : defaultCartShipNotice(shipNoticeDate, preorderSummary.isMixed, locale)
+    : null
   const close = () => closeCartDrawer()
 
   return (
@@ -264,6 +295,17 @@ export function CartDrawer(props: CartDrawerProps) {
                 </div>
               ) : notice ? (
                 <p className={[cx.shipping, cx.shippingMessage].filter(Boolean).join(" ") || undefined} data-sf-cart-shipping="" data-notice="">{icons?.shippingReached}{notice}</p>
+              ) : null}
+
+              {shipNoticeText ? (
+                <p
+                  role="note"
+                  className={cx.shipNotice ?? cx.note}
+                  data-sf-cart-ship-notice={preorderSummary.isMixed ? 'mixed' : 'preorder'}
+                  data-sf-ships-on={preorderSummary.shipsOn ?? undefined}
+                >
+                  {shipNoticeText}
+                </p>
               ) : null}
 
               <ul className={cx.lines} data-sf-cart-lines="">

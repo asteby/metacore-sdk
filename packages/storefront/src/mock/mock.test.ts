@@ -225,6 +225,90 @@ describe('mock availability', () => {
     await expect(sf.restock.subscribe({ sku, locale: 'es', consent: true })).rejects.toMatchObject({ status: 400 })
     await expect(sf.restock.subscribe({ ...input, sku: 'NOPE' })).rejects.toMatchObject({ status: 404 })
   })
+
+  it('preserves custom preorder/backorder availability, populates ships_on in cart, respects max_per_order and allows checkout with quantity_available === 0', async () => {
+    const baseProduct = (await sf.products.get('playera-basica'))!
+    const preorderProduct: Product = {
+      ...baseProduct,
+      id: 'prod_pre_1',
+      handle: 'edicion-preventa',
+      title: 'Edición Preventa',
+      available_for_sale: true,
+      variants: [
+        {
+          ...baseProduct.variants[0]!,
+          id: 'var_pre_1',
+          sku: 'PRE-001',
+          available_for_sale: true,
+          quantity_available: 0,
+          availability: {
+            status: 'preorder',
+            quantity: null,
+            max_per_order: 3,
+            restock_eta: null,
+            preorder_release_at: '2026-12-20T06:00:00Z',
+            notify_available: false,
+          },
+        },
+        {
+          ...baseProduct.variants[1]!,
+          id: 'var_back_1',
+          sku: 'BACK-001',
+          available_for_sale: true,
+          quantity_available: 0,
+          availability: {
+            status: 'backorder',
+            quantity: null,
+            max_per_order: null,
+            restock_eta: '2026-12-28',
+            preorder_release_at: null,
+            notify_available: false,
+          },
+        },
+      ],
+    }
+    const preMock = createMockStorefront({ products: [preorderProduct] })
+    const preSf = createStorefrontClient({ baseUrl: 'https://mock.local/api/gw', token: 'sk_mock', fetch: preMock.fetch })
+
+    const fetched = (await preSf.products.get('edicion-preventa'))!
+    expect(fetched.variants[0]!.availability).toMatchObject({
+      status: 'preorder',
+      max_per_order: 3,
+      preorder_release_at: '2026-12-20T06:00:00Z',
+    })
+    expect(fetched.variants[0]!.available_for_sale).toBe(true)
+
+    // Exceeding max_per_order fails with 409 insufficient_stock
+    await expect(preSf.carts.create({ lines: [{ variant_id: 'var_pre_1', quantity: 4 }] })).rejects.toMatchObject({
+      status: 409,
+      code: 'insufficient_stock',
+    })
+
+    // Within max_per_order succeeds even though quantity_available === 0
+    let cart = await preSf.carts.create({
+      lines: [
+        { variant_id: 'var_pre_1', quantity: 2 },
+        { variant_id: 'var_back_1', quantity: 5 },
+      ],
+    })
+    expect(cart.lines[0]!.ships_on).toBe('2026-12-20')
+    expect(cart.lines[0]!.availability).toMatchObject({ status: 'preorder', preorder_release_at: '2026-12-20T06:00:00Z' })
+    expect(cart.lines[1]!.ships_on).toBe('2026-12-28')
+    expect(cart.lines[1]!.availability).toMatchObject({ status: 'backorder', restock_eta: '2026-12-28' })
+
+    cart = await preSf.carts.setBuyer(cart.id, { email: MOCK_CUSTOMER_EMAIL })
+    cart = await preSf.carts.setShippingAddress(cart.id, { address1: 'Calle 1', city: 'CDMX', zip: '01000', country_code: 'MX' })
+    cart = await preSf.carts.setDelivery(cart.id, { method: 'shipping', rate_id: 'flat' })
+    const checkout = await preSf.carts.checkout(cart.id, { payment_method: 'card', return_url: 'https://shop.example/gracias' })
+    expect(checkout.order.id).toBeTruthy()
+
+    // Track returns ships_on for the preorder order before any parcel exists
+    const tracked = await preSf.tracking.lookup({ order_number: checkout.order.number!, email: MOCK_CUSTOMER_EMAIL })
+    expect(tracked.status).toBe('found')
+    if (tracked.status === 'found') {
+      expect(tracked.tracking.ships_on).toBe('2026-12-28')
+    }
+  })
 })
 
 describe('mock customer and content', () => {

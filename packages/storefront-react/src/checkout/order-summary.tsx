@@ -4,7 +4,8 @@
  * bar with the total at the top of the page (native `<details>`, no JavaScript, no layout shift on hydration).
  */
 import type { ReactNode } from 'react'
-import { formatMoney, type CartCost, type CartLine, type Money } from '@asteby/storefront'
+import { cartPreorderSummary, formatMoney, type CartCost, type CartLine, type Money } from '@asteby/storefront'
+import { CartLineShipDate } from '../availability.js'
 import { useResolvedLocale } from '../locale.js'
 import { CartLinePrice } from '../cart-line-price.js'
 import { ProductThumb } from '../ui/product-preview.js'
@@ -33,6 +34,10 @@ export type OrderSummaryMessages = {
   quantity: string
   show: string
   hide: string
+  /** Consolidated notice when the cart has preorder/backorder items with a ship date (`{date}`). */
+  preorderNotice: string
+  /** Consolidated notice when the cart mixes in-stock and preorder/backorder items (`{date}`). */
+  mixedShipNotice: string
 }
 
 const ES: OrderSummaryMessages = {
@@ -52,6 +57,8 @@ const ES: OrderSummaryMessages = {
   quantity: 'Cantidad: {n}',
   show: 'Ver resumen del pedido',
   hide: 'Ocultar resumen del pedido',
+  preorderNotice: 'Tu pedido incluye productos en preventa o bajo pedido y se enviará completo el {date}.',
+  mixedShipNotice: 'Tu pedido combina productos disponibles y en preventa o bajo pedido. Todo el pedido se enviará junto el {date}.',
 }
 
 const EN: OrderSummaryMessages = {
@@ -71,6 +78,8 @@ const EN: OrderSummaryMessages = {
   quantity: 'Quantity: {n}',
   show: 'Show order summary',
   hide: 'Hide order summary',
+  preorderNotice: 'Your order includes pre-order or made-to-order items and will ship complete on {date}.',
+  mixedShipNotice: 'Your order mixes in-stock and pre-order or made-to-order items. Your whole order will ship together on {date}.',
 }
 
 export function orderSummaryMessages(locale?: string | null, overrides?: Partial<OrderSummaryMessages> | null): OrderSummaryMessages {
@@ -79,7 +88,7 @@ export function orderSummaryMessages(locale?: string | null, overrides?: Partial
 }
 
 export type OrderSummaryClassNames = Partial<
-  Record<'root' | 'title' | 'lines' | 'line' | 'media' | 'qty' | 'lineTitle' | 'variant' | 'linePrice' | 'totals' | 'row' | 'discount' | 'source' | 'muted' | 'free' | 'total' | 'note', string>
+  Record<'root' | 'title' | 'lines' | 'line' | 'media' | 'qty' | 'lineTitle' | 'variant' | 'lineShips' | 'shipNotice' | 'linePrice' | 'totals' | 'row' | 'discount' | 'source' | 'muted' | 'free' | 'total' | 'note', string>
 >
 
 export type OrderSummaryProps = {
@@ -115,6 +124,16 @@ function defaultLineMedia(l: CartLine): ReactNode {
 const isZero = (m: Money | null | undefined) => !!m && Number(m.amount) === 0
 const positive = (m: Money | null | undefined): m is Money => !!m && Number(m.amount) > 0
 
+function formatSummaryShipDate(isoDay: string, locale: string): string {
+  const d = new Date(`${isoDay}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return isoDay
+  try {
+    return new Intl.DateTimeFormat(locale || 'es', { dateStyle: 'long', timeZone: 'UTC' }).format(d)
+  } catch {
+    return isoDay
+  }
+}
+
 /** Lines and totals of the order. The total row is `aria-live`, so a new total after choosing delivery is announced. */
 export function OrderSummary(props: OrderSummaryProps) {
   const { lines, cost, updating: upd = false, quoting = false, media = true, renderAmount, title, headingLevel = 2, classNames: cx = {}, children } = props
@@ -123,6 +142,8 @@ export function OrderSummary(props: OrderSummaryProps) {
   const money = (v: Money) => (renderAmount ? renderAmount(v) : formatMoney(v, locale))
   const renderLineMedia = props.renderLineMedia ?? (media ? defaultLineMedia : undefined)
   const H = headingLevel === 3 ? 'h3' : 'h2'
+  const preorderSummary = cartPreorderSummary({ lines })
+  const shipDateText = preorderSummary.shipsOn ? formatSummaryShipDate(preorderSummary.shipsOn, locale) : null
   return (
     <div className={cx.root} data-sf-summary>
       {title === false ? null : (
@@ -130,6 +151,16 @@ export function OrderSummary(props: OrderSummaryProps) {
           {title ?? m.title}
         </H>
       )}
+      {shipDateText ? (
+        <p
+          role="note"
+          className={cx.shipNotice ?? cx.note}
+          data-sf-summary-ship-notice={preorderSummary.isMixed ? 'mixed' : 'preorder'}
+          data-sf-ships-on={preorderSummary.shipsOn ?? undefined}
+        >
+          {(preorderSummary.isMixed ? m.mixedShipNotice : m.preorderNotice).replace('{date}', shipDateText)}
+        </p>
+      ) : null}
       <ul className={cx.lines} data-sf-summary-lines>
         {lines.map((l) => {
           const variant = l.merchandise.title && !/^default( title)?$/i.test(l.merchandise.title) ? l.merchandise.title : null
@@ -155,6 +186,7 @@ export function OrderSummary(props: OrderSummaryProps) {
                     {variant}
                   </span>
                 ) : null}
+                <CartLineShipDate line={l} locale={locale} className={cx.lineShips} />
                 {renderLineMedia || l.quantity > 1 ? (
                   <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{m.quantity.replace('{n}', String(l.quantity))}</span>
                 ) : null}

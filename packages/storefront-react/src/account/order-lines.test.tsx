@@ -49,6 +49,34 @@ describe('<OrderLines />', () => {
     const { container } = render(<OrderLines order={await detail('ord_seed_shipped')} />)
     expect((await axe.run(container, AXE)).violations).toEqual([])
   })
+
+  it('shows promised ship date on preorder order without shipments and on individual preorder lines', () => {
+    const { container, rerender } = render(
+      <OrderLines
+        order={{
+          ships_on: '2026-12-20',
+          shipments: [],
+          lines: [line({ ships_on: '2026-12-20', availability_status: 'preorder' })],
+        }}
+        locale="es-MX"
+      />,
+    )
+    expect(container.querySelector('[data-sf-order-ships-on="2026-12-20"]')!.textContent).toContain('Tu pedido está apartado en preventa. Fecha estimada de envío:')
+    expect(container.querySelector('[data-sf-order-line-ships="2026-12-20"]')!.textContent).toContain('Se enviará el')
+
+    rerender(
+      <OrderLines
+        order={{
+          ships_on: '2026-12-20',
+          shipments: [],
+          lines: [line({ ships_on: '2026-12-20', availability_status: 'preorder' })],
+        }}
+        locale="en-US"
+      />,
+    )
+    expect(container.querySelector('[data-sf-order-ships-on="2026-12-20"]')!.textContent).toContain('Your preorder is reserved. Estimated ship date:')
+    expect(container.querySelector('[data-sf-order-line-ships="2026-12-20"]')!.textContent).toContain('Ships on')
+  })
 })
 
 describe('<OrderCard /> products', () => {

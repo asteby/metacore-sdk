@@ -76,4 +76,22 @@ describe('productJsonLd: name, mpn, return policy, shipping', () => {
       },
     })
   })
+
+  it('preorder availabilityStarts uses preorder_release_at and falls back to restock_eta', () => {
+    const withRelease = {
+      ...variant('v1', 'PRE-1'),
+      availability: { status: 'preorder' as const, quantity: null, max_per_order: null, restock_eta: '2026-12-25', preorder_release_at: '2026-12-10T00:00:00Z', notify_available: false },
+    }
+    const offer1 = productJsonLd(product({ variants: [withRelease] }), shop, PAGE).offers as Record<string, unknown>
+    expect(offer1.availability).toBe('https://schema.org/PreOrder')
+    expect(offer1.availabilityStarts).toBe('2026-12-10T00:00:00Z')
+
+    const withEtaOnly = {
+      ...variant('v2', 'PRE-2'),
+      availability: { status: 'preorder' as const, quantity: null, max_per_order: null, restock_eta: '2026-12-25', preorder_release_at: null, notify_available: false },
+    }
+    const offer2 = productJsonLd(product({ variants: [withEtaOnly] }), shop, PAGE).offers as Record<string, unknown>
+    expect(offer2.availability).toBe('https://schema.org/PreOrder')
+    expect(offer2.availabilityStarts).toBe('2026-12-25')
+  })
 })
