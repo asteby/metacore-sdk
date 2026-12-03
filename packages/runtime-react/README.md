@@ -325,3 +325,10 @@ pnpm --filter @asteby/metacore-runtime-react build
 ## License
 
 Apache-2.0
+
+
+### Translated record fields
+
+`DynamicRecordDialog` enables its language selector when modal metadata provides `translation_fields`, at least two `locales`, and a `primary_locale` matching the first locale. The panel locale is matched case-insensitively, with `_` and `-` treated alike: an exact match wins, then a shared language subtag (preferring the primary locale when several match), then the primary locale. Thus a panel set to `es-MX` matches OPS metadata `es`; the declared locale is sent unchanged. Base field values always belong to the primary locale. Secondary fields start empty when no translation exists, so an empty field falls back to the primary value.
+
+Record detail responses must include `translations` (an object, JSON object string, or `null`) to edit secondary locales. If a partial row omits it, the dialog fetches the detail; if it remains unavailable, secondary locales are disabled. Changes are submitted as `_translation_patches: [{ locale, field, expected, value }]`, with `null` as the expected value for an absent translation and as the new value for a removal. The backend must support this optimistic concurrency contract; conflicts are reported without discarding the drafts. OPS projects language-only market codes and handles create patches on its dynamic-model route; a host using the legacy compiled-model create path must add that support before enabling translated creation. The JSON `translations` bag is never submitted with these patches.
