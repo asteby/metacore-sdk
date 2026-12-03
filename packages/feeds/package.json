@@ -1,6 +1,6 @@
 {
   "name": "@asteby/metacore-feeds",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Metacore feeds — schema-synced TS types, typed feeds.* client, React hooks and UI primitives (ColumnMapper, GuardSlider, PlanDiffTable, SchedulePicker) for recurring declarative data feeds.",
   "license": "Apache-2.0",
   "repository": {
