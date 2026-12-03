@@ -27,6 +27,9 @@ export type ModelKey = string
  * because metadata is owned by each backend addon.
  */
 export interface ModelSchema {
+    translation_fields?: string[]
+    locales?: string[]
+    primary_locale?: string
     title?: string
     createTitle?: string
     editTitle?: string

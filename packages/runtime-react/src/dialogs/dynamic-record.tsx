@@ -294,6 +294,9 @@ export function pickDeclaredFieldValues(
 // optional on legacy backends). Keep field types loose so a host-supplied
 // `ModelSchema` (see ./types.ts) is structurally assignable here.
 interface ModalMetadata {
+    translation_fields?: string[]
+    locales?: string[]
+    primary_locale?: string
     /** Column holding each record's ISO currency (served by the kernel); lets the relation panels inherit the parent's currency. */
     currency_field?: string
     title?: string
@@ -359,8 +362,90 @@ interface ModalMetadata {
 
 type TFn = (key: string, opts?: Record<string, unknown>) => string
 
-// localizedModelName resolves the (possibly addon-i18n) model name: prefer the
-// translated titleKey, fall back to the backend-provided raw title.
+// Metadata is JSON-shaped; parents often recreate an equivalent schema or
+// ensureFields array on render. Keep it stable so that does not reseed drafts.
+function equalMetadata(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+    if (Array.isArray(a) || Array.isArray(b)) {
+        return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => equalMetadata(v, b[i]))
+    }
+    if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) return false
+    const left = Object.keys(a)
+    const right = Object.keys(b)
+    return left.length === right.length && left.every(key => Object.prototype.hasOwnProperty.call(b, key) && equalMetadata((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+}
+
+function useStableMetadata<T>(value: T): T {
+    const ref = useRef(value)
+    if (!equalMetadata(ref.current, value)) ref.current = value
+    return ref.current
+}
+
+type TranslationConfig = { fields: string[]; locales: string[]; primary: string }
+
+function getTranslationConfig(meta: ModalMetadata | null | undefined): TranslationConfig | undefined {
+    const fields = meta?.translation_fields
+    const locales = meta?.locales
+    const primary = meta?.primary_locale
+    if (!Array.isArray(fields) || !fields.length || !fields.every(f => typeof f === 'string' && f.length > 0) ||
+        !Array.isArray(locales) || locales.length < 2 || !locales.every(l => typeof l === 'string' && l.length > 0) ||
+        new Set(locales).size !== locales.length || locales[0] !== primary) return undefined
+    return { fields: [...new Set(fields)], locales, primary }
+}
+
+// Prefer an exact locale, then a language match. OPS sends language-only
+// codes even when the panel uses a regional locale such as es-MX.
+function initialTranslationLocale(locales: string[], primary: string, panelLocale?: string): string {
+    const normalize = (locale: string) => locale.trim().replace(/_/g, '-').toLowerCase()
+    const panel = normalize(panelLocale ?? '')
+    if (!panel) return primary
+    const exact = locales.find(locale => normalize(locale) === panel)
+    if (exact) return exact
+    const language = panel.split('-')[0]
+    const matches = locales.filter(locale => normalize(locale).split('-')[0] === language)
+    return matches.includes(primary) ? primary : (matches[0] ?? primary)
+}
+
+// Undefined is unknown, while null is an explicitly read empty JSONB column.
+function readTranslations(raw: unknown): Record<string, Record<string, string>> | undefined {
+    if (raw === undefined) return undefined
+    if (raw === null) return {}
+    if (typeof raw === 'string') {
+        try { raw = JSON.parse(raw) } catch { return undefined }
+        if (raw === null) return {}
+    }
+    if (typeof raw !== 'object' || Array.isArray(raw)) return undefined
+    const result: Record<string, Record<string, string>> = {}
+    for (const [locale, fields] of Object.entries(raw as Record<string, unknown>)) {
+        if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return undefined
+        result[locale] = {}
+        for (const [field, value] of Object.entries(fields)) {
+            if (typeof value !== 'string') return undefined
+            result[locale][field] = value
+        }
+    }
+    return result
+}
+
+function buildTranslationPatches(config: TranslationConfig, drafts: Record<string, Record<string, any>>, baseline: Record<string, Record<string, string>>, visible: Set<string>) {
+    const patches: Array<{ locale: string; field: string; expected: string | null; value: string | null }> = []
+    for (const locale of config.locales.slice(1)) {
+        for (const field of config.fields) {
+            if (!visible.has(field)) continue
+            const expected = baseline[locale]?.[field] ?? null
+            const draft = drafts[locale]?.[field]
+            if (typeof draft !== 'string') continue
+            const value = draft === '' ? null : draft
+            // An unchanged empty stored string remains untouched.
+            if (draft === (expected ?? '')) continue
+            patches.push({ locale, field, expected, value })
+        }
+    }
+    return patches
+}
+
+// Prefer the translated titleKey, falling back to the backend-provided title.
 function localizedModelName(meta: ModalMetadata, t: TFn, model = ''): string {
     return resolveModelNoun(t, {
         model,
@@ -922,6 +1007,8 @@ function DynamicRecordDialogImpl({
     const api = useApi()
     const branchGate = useBranchCreateGate()
     const { t, i18n } = useTranslation()
+    const stableSchema = useStableMetadata(schema)
+    const stableEnsureFields = useStableMetadata(ensureFields)
     const [modalMeta, setModalMeta] = useState<ModalMetadata | null>(
         schema ? (schema as ModalMetadata) : null,
     )
@@ -929,6 +1016,21 @@ function DynamicRecordDialogImpl({
     const [audit, setAudit] = useState<AuditMeta | undefined>(undefined)
     const [record, setRecord] = useState<any | null>(null)
     const [formValues, setFormValues] = useState<Record<string, any>>({})
+    const [translationLocale, setTranslationLocale] = useState('')
+    const [translationDrafts, setTranslationDrafts] = useState<Record<string, Record<string, any>>>({})
+    const [translationsLoaded, setTranslationsLoaded] = useState(false)
+    const translationBaseline = useRef<Record<string, Record<string, string>>>({})
+    const translationConfig = getTranslationConfig(modalMeta)
+    const switchTranslationLocale = (locale: string) => {
+        if (!translationConfig || locale === translationLocale) return
+        const current: Record<string, any> = {}
+        for (const field of translationConfig.fields) current[field] = formValues[field]
+        const drafts = { ...translationDrafts, [translationLocale]: current }
+        setTranslationDrafts(drafts)
+        setFormValues(prev => ({ ...prev, ...(drafts[locale] ?? {}) }))
+        setTranslationLocale(locale)
+        setFieldErrors({})
+    }
     // Derived fields (`deriveFrom`) the user has typed in by hand: no longer derived.
     const manualDerived = useRef<Set<string>>(new Set())
     // Valores con los que se sembro el formulario de edicion: base para saber que
@@ -945,6 +1047,7 @@ function DynamicRecordDialogImpl({
     // id={formId} or the child footer submits the parent.
     const formId = useId()
     const [loading, setLoading] = useState(false)
+    const [formReady, setFormReady] = useState(false)
     const [saving, setSaving] = useState(false)
     const [deleting, setDeleting] = useState(false)
     // Wizard step cursor (form_layout mode:"steps" only).
@@ -1139,7 +1242,7 @@ function DynamicRecordDialogImpl({
             seededProposal.current = false
             return
         }
-        if (seededProposal.current || !initialProposal || loading || !modalMeta) return
+        if (seededProposal.current || !initialProposal || !formReady || loading || !modalMeta) return
         seededProposal.current = true
         const patch: Record<string, unknown> = {}
         for (const [k, v] of Object.entries(initialProposal.patch)) if (prefillAllowedKeys.has(k)) patch[k] = v
@@ -1156,7 +1259,7 @@ function DynamicRecordDialogImpl({
             dropped: [],
         })
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, initialProposal, loading, modalMeta, prefillAllowedKeys, fieldClasses])
+    }, [open, initialProposal, formReady, loading, modalMeta, prefillAllowedKeys, fieldClasses])
     const config = MODE_CONFIG[mode]
 
     // ── Fetch metadata + record when dialog opens ──────────────────────────
@@ -1168,6 +1271,7 @@ function DynamicRecordDialogImpl({
         // the wizard to its first step.
         setFieldErrors({})
         setStepIndex(0)
+        setFormReady(false)
         manualDerived.current.clear()
 
         let cancelled = false
@@ -1177,6 +1281,34 @@ function DynamicRecordDialogImpl({
         // relation, served options, image url) the table cells used.
         const seed = !isCreate && initialRecord ? initialRecord : null
         if (seed) setRecord(seed)
+
+        const initializeTranslations = (meta: ModalMetadata, initial: Record<string, any>, rec?: any) => {
+            const config = getTranslationConfig(meta)
+            if (!config) {
+                setTranslationLocale('')
+                setTranslationDrafts({})
+                setTranslationsLoaded(false)
+                setFormValues(initial)
+                return
+            }
+            const parsed = isCreate ? {} : readTranslations(rec?.translations)
+            const loaded = parsed !== undefined
+            const baseline = parsed ?? {}
+            translationBaseline.current = baseline
+            setTranslationsLoaded(loaded)
+            const drafts: Record<string, Record<string, any>> = {}
+            for (const locale of config.locales) {
+                drafts[locale] = {}
+                for (const field of config.fields) {
+                    drafts[locale][field] = locale === config.primary ? initial[field] : (baseline[locale]?.[field] ?? '')
+                }
+            }
+            const panelLocale = i18n.language || i18n.resolvedLanguage
+            const selected = loaded ? initialTranslationLocale(config.locales, config.primary, panelLocale) : config.primary
+            setTranslationDrafts(drafts)
+            setTranslationLocale(selected)
+            setFormValues({ ...initial, ...drafts[selected] })
+        }
 
         const seedForm = (meta: ModalMetadata, rec: any) => {
             const initial: Record<string, any> = {}
@@ -1201,7 +1333,7 @@ function DynamicRecordDialogImpl({
                 }
             }
             seededValues.current = initial
-            setFormValues(initial)
+            initializeTranslations(meta, initial, rec)
         }
 
         // A field value is "missing" from the seed row when the list omitted that
@@ -1222,13 +1354,13 @@ function DynamicRecordDialogImpl({
             // `/metadata/modal` resolved — especially visible on slow/cold loads.
             setLoading(true)
             try {
-                let meta: ModalMetadata | null = schema ? (schema as ModalMetadata) : null
+                let meta: ModalMetadata | null = stableSchema ? (stableSchema as ModalMetadata) : null
                 if (!meta) {
                     const metaRes = await api.get(`/metadata/modal/${model}`)
                     if (cancelled) return
                     meta = metaRes.data?.data ?? metaRes.data
                 }
-                meta = applyEnsureFields(meta, ensureFields)
+                meta = applyEnsureFields(meta, stableEnsureFields)
                 setModalMeta(meta)
 
                 if (isCreate) {
@@ -1239,7 +1371,8 @@ function DynamicRecordDialogImpl({
                                 ? defaults[field.key]
                                 : field.defaultValue) ?? ''
                     }
-                    setFormValues(initial)
+                    if (meta) initializeTranslations(meta, initial)
+                    else setFormValues(initial)
                     return
                 }
 
@@ -1248,7 +1381,7 @@ function DynamicRecordDialogImpl({
 
                 // Only hit the record endpoint if the seed is absent or missing
                 // some declared field — keeps the modal instant for full rows.
-                if (!seed || (meta && !seedIsComplete(meta, seed))) {
+                if (!seed || (meta && (!seedIsComplete(meta, seed) || (getTranslationConfig(meta) && readTranslations(seed.translations) === undefined)))) {
                     const recordEndpoint = endpoint
                         ? `${endpoint}/${recordId}`
                         : `/dynamic/${model}/${recordId}`
@@ -1267,7 +1400,10 @@ function DynamicRecordDialogImpl({
                 console.error('[DynamicRecordDialog] load error:', err)
                 if (!seed) toast.error(t('dynamic.load_error', { defaultValue: 'No se pudieron cargar los datos' }))
             } finally {
-                if (!cancelled) setLoading(false)
+                if (!cancelled) {
+                    setLoading(false)
+                    setFormReady(true)
+                }
             }
         }
 
@@ -1276,15 +1412,20 @@ function DynamicRecordDialogImpl({
     // initialRecord intentionally omitted: the row identity is captured per open
     // via recordId; re-seeding mid-open would clobber edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, recordId, model, endpoint, isCreate, schema, ensureFields])
+    }, [open, recordId, model, endpoint, isCreate, stableSchema, stableEnsureFields])
 
     // Reset when closed
     useEffect(() => {
         if (!open) {
             setModalMeta(null)
+            setFormReady(false)
             setRelations([])
             setRecord(null)
             setFormValues({})
+            setTranslationLocale('')
+            setTranslationDrafts({})
+            setTranslationsLoaded(false)
+            translationBaseline.current = {}
             setInlineRows({})
             setInlineErrors({})
         }
@@ -1345,6 +1486,10 @@ function DynamicRecordDialogImpl({
                         const next = { ...prev }
                         for (const field of modalMeta?.fields ?? []) {
                             if (isPasswordField(field)) continue
+                            // A parent refresh contains primary-language values; never
+                            // replace the active translation or a locally edited field.
+                            if (getTranslationConfig(modalMeta) &&
+                                (modalMeta?.translation_fields?.includes(field.key) || prev[field.key] !== seededValues.current[field.key])) continue
                             const v = resolvePath(rec, field.key)
                             if (v !== undefined) next[field.key] = v
                         }
@@ -1408,6 +1553,12 @@ function DynamicRecordDialogImpl({
         e?.preventDefault()
         if (!modalMeta) return
 
+        const drafts = translationConfig ? {
+            ...translationDrafts,
+            [translationLocale]: Object.fromEntries(translationConfig.fields.map(field => [field, formValues[field]])),
+        } : {}
+        const primaryValues = translationConfig ? { ...formValues, ...drafts[translationConfig.primary] } : formValues
+
         // Filas hijas (solo crear): se validan junto al padre para marcar todo de una vez.
         const inlineIssues = inlineRels.length > 0 ? validateInline() : {}
         setInlineErrors(inlineIssues)
@@ -1415,8 +1566,8 @@ function DynamicRecordDialogImpl({
         if (isEditable) {
             // Laravel-style: collect every issue from the shared validator
             // (required + rule strings / min/max / email…) on visible fields only.
-            const visible = filterVisibleFields(modalMeta.fields, mode, formValues, attributeClasses)
-            let bag = validateValues(requiredGateFields(visible, mode, formValues) as ActionFieldDef[], formValues)
+            const visible = filterVisibleFields(modalMeta.fields, mode, primaryValues, attributeClasses)
+            let bag = validateValues(requiredGateFields(visible, mode, primaryValues) as ActionFieldDef[], primaryValues)
             // Edit: a legacy value re-sent unchanged is not re-judged by a rule
             // added after it was written (same grandfathering as the kernel).
             if (mode === 'edit' && record) {
@@ -1425,12 +1576,13 @@ function DynamicRecordDialogImpl({
                     const v = resolvePath(record, f.key)
                     if (v !== undefined) persisted[f.key] = v
                 }
-                bag = exemptUnchangedRuleIssues(bag, formValues, persisted)
+                bag = exemptUnchangedRuleIssues(bag, primaryValues, persisted)
             }
             if (bagHasErrors(bag)) {
                 const labels: Record<string, string> = {}
                 for (const f of visible) labels[f.key] = localizeFieldLabel(f.label, t)
                 const next = localizeFieldErrorMap(bag, t, { labels })
+                if (translationConfig && translationLocale !== translationConfig.primary) switchTranslationLocale(translationConfig.primary)
                 setFieldErrors(next)
                 const description = Object.entries(next)
                     .map(([k, msg]) => {
@@ -1448,6 +1600,26 @@ function DynamicRecordDialogImpl({
             }
         }
 
+        // Secondary translations are optional. Validate only edited, nonempty values;
+        // absence means fallback to the primary language, not a required-field error.
+        if (translationConfig && translationsLoaded) {
+            for (const locale of translationConfig.locales.filter(l => l !== translationConfig.primary)) {
+                const values = { ...primaryValues, ...drafts[locale] }
+                const fields = filterVisibleFields(modalMeta.fields, mode, values, attributeClasses).filter(f =>
+                    translationConfig.fields.includes(f.key) && values[f.key] !== '' && values[f.key] != null &&
+                    values[f.key] !== (translationBaseline.current[locale]?.[f.key] ?? ''))
+                    .map(f => ({ ...f, required: false }))
+                const bag = validateValues(fields as ActionFieldDef[], values)
+                if (bagHasErrors(bag)) {
+                    if (locale !== translationLocale) switchTranslationLocale(locale)
+                    const labels = Object.fromEntries(fields.map(f => [f.key, localizeFieldLabel(f.label, t)]))
+                    setFieldErrors(localizeFieldErrorMap(bag, t, { labels }))
+                    toast.error(t('dynamic.validation_failed', { defaultValue: 'Revisa los campos marcados' }))
+                    return
+                }
+            }
+        }
+
         // Required check passed → clear any prior validation errors.
         setFieldErrors({})
 
@@ -1462,7 +1634,7 @@ function DynamicRecordDialogImpl({
         // filter, so a DiscountRule with scope=category never submits the
         // product_id / customer_id it isn't showing. Mirrors dynamic-form.tsx,
         // which builds its Zod only over visibleFields.
-        let submittedValues = stripHiddenFieldValues(formValues, modalMeta.fields, mode, attributeClasses)
+        let submittedValues = stripHiddenFieldValues(primaryValues, modalMeta.fields, mode, attributeClasses)
         if (mode === 'edit' && (modalMeta.editPayload ?? modalMeta.edit_payload) === 'declared') {
             submittedValues = pickDeclaredFieldValues(submittedValues, modalMeta.fields)
         }
@@ -1479,6 +1651,20 @@ function DynamicRecordDialogImpl({
             // Columna que el rol escribe pero no lee (no vino en el registro): si no la
             // toco, no viaja vacia ni pisa el valor guardado.
             payload = omitUnreadableUntouched(payload, modalMeta.fields, (k) => resolvePath(record, k), seededValues.current)
+        }
+
+        if (translationConfig) {
+            // Never send the JSON bag alongside patches or overwrite translations
+            // that were not loaded. The backend merges each patch with a CAS check.
+            delete payload.translations
+            if (mode === 'edit') {
+                for (const field of translationConfig.fields) {
+                    if (primaryValues[field] === seededValues.current[field]) delete payload[field]
+                }
+            }
+            const visible = new Set(filterVisibleFields(modalMeta.fields, mode, primaryValues, attributeClasses).map(f => f.key))
+            const patches = translationsLoaded ? buildTranslationPatches(translationConfig, drafts, translationBaseline.current, visible) : []
+            if (patches.length) payload._translation_patches = patches
         }
 
         if (
@@ -1647,6 +1833,9 @@ function DynamicRecordDialogImpl({
                                 for (const target of modalMeta?.fields ?? []) {
                                     const d = getDeriveFrom(target)
                                     if (!d || d.field !== field.key || d.transform !== 'slug') continue
+                                    // A secondary translation must not derive a shared or primary field.
+                                    if (translationConfig && translationLocale !== translationConfig.primary &&
+                                        translationConfig.fields.includes(field.key) && !translationConfig.fields.includes(target.key)) continue
                                     if (manualDerived.current.has(target.key)) continue
                                     const current = prev[target.key] ?? ''
                                     if (current === '' || current === slugify(prev[field.key])) {
@@ -1672,8 +1861,13 @@ function DynamicRecordDialogImpl({
     const goNextStep = () => {
         const step = groups[clampedStep]
         const stepFields = step?.fields ?? []
-        const bag = validateValues(requiredGateFields(stepFields, mode, formValues) as ActionFieldDef[], formValues)
+        const stepValues = translationConfig ? {
+            ...formValues,
+            ...(translationLocale === translationConfig.primary ? {} : translationDrafts[translationConfig.primary]),
+        } : formValues
+        const bag = validateValues(requiredGateFields(stepFields, mode, stepValues) as ActionFieldDef[], stepValues)
         if (bagHasErrors(bag)) {
+            if (translationConfig && translationLocale !== translationConfig.primary) switchTranslationLocale(translationConfig.primary)
             const labels: Record<string, string> = {}
             for (const f of stepFields) labels[f.key] = localizeFieldLabel(f.label, t)
             setFieldErrors(localizeFieldErrorMap(bag, t, { labels }))
@@ -1742,6 +1936,16 @@ function DynamicRecordDialogImpl({
                                 onSubmit={handleSubmit}
                                 className="grid gap-y-4"
                             >
+                                {translationConfig && (
+                                    <div className="grid gap-2">
+                                        <label htmlFor={`${formId}-locale`}>{t('dynamic.translation_language', { defaultValue: 'Idioma de traducción' })}</label>
+                                        <select id={`${formId}-locale`} value={translationLocale} onChange={e => switchTranslationLocale(e.target.value)} className="h-10 rounded-md border bg-background px-3 text-sm">
+                                            {translationConfig.locales.map(locale => <option key={locale} value={locale} disabled={!translationsLoaded && locale !== translationConfig.primary}>{locale}</option>)}
+                                        </select>
+                                        {!translationsLoaded && <p className="text-sm text-muted-foreground">{t('dynamic.translations_unavailable', { defaultValue: 'No se pudieron cargar las traducciones.' })}</p>}
+                                        {translationsLoaded && translationLocale !== translationConfig.primary && <p className="text-sm text-muted-foreground">{t('dynamic.translation_fallback', { defaultValue: 'Deja el campo vacío para usar el idioma principal.' })}</p>}
+                                    </div>
+                                )}
                                 {isSteps && (
                                     <WizardProgress groups={groups} stepIndex={clampedStep} onStepClick={i => setStepIndex(i)} />
                                 )}

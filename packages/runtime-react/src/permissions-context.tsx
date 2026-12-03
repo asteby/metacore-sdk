@@ -22,6 +22,7 @@
 //     provider; the backend enforcement remains the source of truth.
 import React, { createContext, useContext, useMemo } from 'react'
 import type { TableMetadata, ActionDefinition } from './types'
+import { withRelatedRecordActions } from './related-record-action'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -235,7 +236,7 @@ export function gateTableMetadata(
           : []
     const actions = base.filter((a) => allowed(a.key) && isActionAllowedForRoles(a, roleGate))
 
-    return {
+    return withRelatedRecordActions({
         ...metadata,
         actions,
         hasActions: actions.length > 0,
@@ -248,7 +249,7 @@ export function gateTableMetadata(
         canImport: Boolean(metadata.canImport) && allowed('import'),
         canCreate:
             metadata.canCreate === undefined ? undefined : metadata.canCreate && allowed('create'),
-    }
+    })
 }
 
 /**
@@ -272,7 +273,7 @@ export function resolveRowActions(
     tx: (i18nKey: string, fallback: string) => string = (_k, fallback) => fallback,
     roleGate: RoleGate | null = null,
 ): ActionDefinition[] {
-    const gated = permissionsActive ? gateTableMetadata(metadata, model, can, tx, roleGate) : metadata
+    const gated = permissionsActive ? gateTableMetadata(metadata, model, can, tx, roleGate) : withRelatedRecordActions(metadata)
     const explicit = gated.actions ?? []
     const hasExplicit = (gated.hasActions ?? explicit.length > 0) && explicit.length > 0
     const base: ActionDefinition[] = hasExplicit
