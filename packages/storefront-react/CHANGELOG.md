@@ -1,5 +1,13 @@
 # @asteby/storefront-react
 
+## 0.83.1
+
+### Patch Changes
+
+- eefffdd: Fix invoice file guard cache and rate limiting when concurrent request hashes finish out of order.
+- Updated dependencies [e7e44cc]
+  - @asteby/storefront@0.59.0
+
 ## 0.83.0
 
 ### Minor Changes

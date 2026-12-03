@@ -1,5 +1,11 @@
 # @asteby/storefront
 
+## 0.59.0
+
+### Minor Changes
+
+- e7e44cc: Add configurable, store- and market-scoped UTM visit snapshots to the merchant API.
+
 ## 0.58.0
 
 ### Minor Changes
