@@ -957,6 +957,39 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
     return value
   }
 
+  // Newsletter leads are scoped to this mock instance, as production scopes them to an organization.
+  const leads = new Map<string, { id: string; fingerprint: string }>()
+  route('POST', '/leads', 'leads:write', ({ body }) => {
+    const utms = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']
+    const keys = ['request_id', 'email', 'consent', 'form_id', 'consent_locale', 'consent_text_version', ...utms]
+    const invalid = () => { throw new HttpError(400, 'validation', 'Invalid lead') }
+    if (Object.keys(body).some((k) => !keys.includes(k))) invalid()
+    const identifier = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(v.trim())
+    if (!identifier(body.request_id) || !identifier(body.consent_locale) || !identifier(body.consent_text_version) || body.consent !== true || typeof body.form_id !== 'string' || body.form_id.trim() !== 'newsletter') invalid()
+    if (typeof body.email !== 'string') invalid()
+    const email = (body.email as string).trim().toLowerCase()
+    if (new TextEncoder().encode(email).length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) invalid()
+    const normalizedUtms: Record<string, string | null> = {}
+    for (const k of utms) {
+      const value = body[k]
+      if (value == null) normalizedUtms[k] = null
+      else {
+        if (typeof value !== 'string' || /\p{Cc}/u.test(value) || new TextEncoder().encode(value.trim()).length > 256) invalid()
+        normalizedUtms[k] = (value as string).trim() || null
+      }
+    }
+    const request_id = (body.request_id as string).trim()
+    const fingerprint = JSON.stringify({ email, consent_locale: (body.consent_locale as string).trim(), consent_text_version: (body.consent_text_version as string).trim(), ...normalizedUtms })
+    const existing = leads.get(request_id)
+    if (existing) {
+      if (existing.fingerprint !== fingerprint) return { status: 409, body: { code: 'idempotency_conflict', message: 'request_id already used with different content' }, cache: 'private' }
+      return { status: 200, body: { id: existing.id, request_id }, cache: 'private' }
+    }
+    const id = crypto.randomUUID()
+    leads.set(request_id, { id, fingerprint })
+    return { status: 201, body: { id, request_id }, cache: 'private' }
+  })
+
   // Catalog
   route('GET', '/shop', 'catalog:read', () => ({ body: state.shop, cache: 'public' }))
   route('GET', '/destinations', 'catalog:read', () => {
@@ -2384,7 +2417,7 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
     if (!token) return null
     let all: string[]
     if (token.startsWith('pk_')) all = ['catalog:read', 'content:read', 'cart:write']
-    else if (token.startsWith('sk_')) all = ['catalog:read', 'content:read', 'cart:write', 'checkout:write', 'customer:read', 'customer:write', 'orders:read', 'reviews:admin']
+    else if (token.startsWith('sk_')) all = ['catalog:read', 'content:read', 'cart:write', 'checkout:write', 'customer:read', 'customer:write', 'orders:read', 'reviews:admin', 'leads:write']
     else return null
     return new Set(all.filter((sc) => !missingScopes.includes(sc)))
   }
