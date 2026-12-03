@@ -5,9 +5,18 @@ import { writeFileSync, readFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { main as releaseMain, registryVersion, verifyPublic, npmErrorMessage, distTag, sortByDeps, parseJson, needsStaging } from './publish-staged.mjs'
+import { main as releaseMain, defaultRun, registryVersion, verifyPublic, confirmVersion, createTag, npmErrorMessage, distTag, sortByDeps, parseJson, needsStaging } from './publish-staged.mjs'
+import { recoverPublishedTag, verifiedOrigin } from './recover-release.mjs'
 
-const main = (options) => releaseMain({ ...options, checkPublic: options.checkPublic ?? (async (pkg) => registryVersion(options.run, pkg)) })
+const main = (options) => {
+  let elapsed = 0
+  return releaseMain({ verifyMaxWaitMs: 30, verifyInitialDelayMs: 10, verifyMaxDelayMs: 10, ...options,
+    now: options.now ?? (() => elapsed),
+    sleep: async (ms) => { elapsed += ms; await options.sleep?.(ms) },
+    checkPublic: options.checkPublic ?? (async (pkg) => registryVersion(options.run, pkg)),
+    recoverTag: options.recoverTag ?? (async () => ({})),
+  })
+}
 
 const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' })
 const fail = (stdout = '', stderr = '') => ({ status: 1, stdout, stderr })
@@ -216,7 +225,7 @@ test('exit 0 de npm publish con 404 persistente no crea tag ni afirma publicacio
     'pnpm pack': pnpmPack,
     'npm publish': () => ok('+ @a/p@1.0.0'),
   }, calls)
-  const r = await main({ run, packages: [pkg('@a/p', '1.0.0')], summaryFile: null, log: (s) => logs.push(s), dryRun: false, sleep() {}, verifyAttempts: 3 })
+  const r = await main({ run, packages: [pkg('@a/p', '1.0.0')], summaryFile: null, log: (s) => logs.push(s), dryRun: false })
   assert.equal(r.exitCode, 1)
   assert.equal(r.direct.length, 0)
   assert.equal(r.failed[0].step, 'verificar registro')
@@ -236,7 +245,7 @@ test('propagacion tardia se reintenta antes de generar el tag', async () => {
     'npm publish': () => ok(),
     'git tag': gitTag,
   }, calls)
-  const r = await main({ run, packages: [pkg('@a/p', '1.0.0')], summaryFile: null, log: (s) => logs.push(s), dryRun: false, sleep: (ms) => sleeps.push(ms), verifyAttempts: 4, verifyDelayMs: 10 })
+  const r = await main({ run, packages: [pkg('@a/p', '1.0.0')], summaryFile: null, log: (s) => logs.push(s), dryRun: false, sleep: (ms) => sleeps.push(ms) })
   assert.equal(r.exitCode, 0)
   assert.deepEqual(sleeps, [10, 10])
   assert.ok(logs.includes('New tag: @a/p@1.0.0'))
@@ -253,7 +262,7 @@ test('respuestas incorrectas y errores de red no prueban publicacion', async () 
       'pnpm pack': pnpmPack,
       'npm publish': () => ok(),
     }, calls)
-    const r = await main({ run, packages: [pkg('@a/p', '1.0.0')], summaryFile: null, log() {}, dryRun: false, sleep() {}, verifyAttempts: 2 })
+    const r = await main({ run, packages: [pkg('@a/p', '1.0.0')], summaryFile: null, log() {}, dryRun: false, verifyMaxWaitMs: 20 })
     assert.equal(r.failed[0].step, 'verificar registro')
     assert.ok(!calls.some((c) => c[0] === 'git'))
   }
@@ -368,13 +377,13 @@ test('verificacion publica consulta version exacta y confirma integridad y dispo
   const calls = []
   const fetchImpl = async (url, options) => {
     calls.push([url, options])
-    return calls.length === 1 ? { status: 200, ok: true, json: async () => manifest } : { status: 200, ok: true }
+    return calls.length === 1 ? { status: 200, ok: true, json: async () => manifest } : { status: 200, ok: true, body: (async function* () { yield Buffer.from('archive') })() }
   }
   const r = await verifyPublic(pkg('@a/p', '1.0.0'), tgz, { fetchImpl })
   assert.equal(r.state, 'published')
   assert.equal(calls[0][0], 'https://registry.npmjs.org/%40a%2Fp/1.0.0')
   assert.equal(calls[0][1].headers['cache-control'], 'no-cache')
-  assert.equal(calls[1][1].method, 'HEAD')
+  assert.notEqual(calls[1][1].method, 'HEAD')
 })
 
 test('verificacion publica falla cerrada ante 404, metadatos, integridad o tarball erroneos', async () => {
@@ -404,4 +413,148 @@ test('verificacion publica falla cerrada ante 404, metadatos, integridad o tarba
     assert.notEqual(r.state, 'published')
     if (!c.tarballStatus) assert.equal(calls, 1)
   }
+})
+
+test('sondeo con reloj inyectado cubre mas de seis minutos y limita espera a diez', async () => {
+  for (const visibleAt of [390000, Infinity]) {
+    let clock = 0
+    const delays = [], timeouts = []
+    const result = await confirmVersion(async (_p, _path, opts) => {
+      timeouts.push(opts.timeoutMs)
+      return clock >= visibleAt ? { state: 'published' } : { state: 'missing', msg: '404' }
+    }, {}, '', { now: () => clock, sleep: async (ms) => { delays.push(ms); clock += ms }, maxWaitMs: 600000, initialDelayMs: 2000, maxDelayMs: 30000, requestTimeoutMs: 15000 })
+    assert.equal(result.state, visibleAt === Infinity ? 'missing' : 'published')
+    assert.ok(clock <= 600000)
+    if (visibleAt !== Infinity) assert.ok(clock >= 390000)
+    else assert.equal(clock, 600000)
+    assert.deepEqual(delays.slice(0, 5), [2000, 4000, 8000, 16000, 30000])
+    assert.ok(timeouts.every((ms) => ms > 0 && ms <= 15000))
+  }
+})
+
+test('sondeo limita el timeout a tiempo restante y termina de inmediato en discrepancia fatal', async () => {
+  let clock = 0, probes = 0
+  const r = await confirmVersion(async (_p, _t, o) => {
+    probes++
+    assert.equal(o.timeoutMs, 1000)
+    return { state: 'fatal', msg: 'integridad' }
+  }, {}, '', { now: () => clock, sleep: async (ms) => { clock += ms }, maxWaitMs: 1000, initialDelayMs: 100, maxDelayMs: 100, requestTimeoutMs: 15000 })
+  assert.equal(r.state, 'fatal')
+  assert.equal(probes, 1)
+  assert.equal(clock, 0)
+})
+
+test('stage list recibe token solo en su proceso y los mensajes lo redactan', async () => {
+  const secret = 'token-nunca-en-logs', envs = [], logs = []
+  const run = fakeRun({
+    'npm view': () => E404,
+    'npm stage list': (_args, opts) => { envs.push(opts.env); return fail('', `npm error ${secret}`) },
+    'pnpm pack': pnpmPack,
+    'npm publish': (_args, opts) => { envs.push(opts.env); return STAGE_REQ },
+    'npm stage publish': (_args, opts) => { envs.push(opts.env); return fail('', `npm error ${secret}`) },
+  })
+  const r = await main({ run, packages: [pkg('@a/p', '1.0.0')], log: (s) => logs.push(s), summaryFile: null, dryRun: false, stageToken: secret })
+  assert.equal(envs[0].NODE_AUTH_TOKEN, secret)
+  assert.equal(envs[1], undefined)
+  assert.equal(envs[2].NODE_AUTH_TOKEN, secret)
+  assert.ok(!JSON.stringify([logs, r]).includes(secret))
+})
+
+test('subprocesos heredan credenciales solo cuando se pasan explicitamente', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ps-env-'))
+  const script = join(dir, 'env.cjs')
+  writeFileSync(script, 'process.stdout.write(JSON.stringify([process.env.NPM_STAGE_TOKEN, process.env.NODE_AUTH_TOKEN, process.env.NPM_TOKEN]))')
+  const names = ['NPM_STAGE_TOKEN', 'NODE_AUTH_TOKEN', 'NPM_TOKEN']
+  const previous = names.map((name) => process.env[name])
+  try {
+    for (const name of names) process.env[name] = 'private-test-value'
+    const direct = defaultRun(process.execPath, [script])
+    assert.equal(direct.status, 0, direct.stderr)
+    assert.deepEqual(JSON.parse(direct.stdout), [null, null, null])
+    const staged = defaultRun(process.execPath, [script], { env: { NODE_AUTH_TOKEN: 'scoped-test' } })
+    assert.equal(staged.status, 0, staged.stderr)
+    assert.deepEqual(JSON.parse(staged.stdout), [null, 'scoped-test', null])
+  } finally {
+    names.forEach((name, i) => previous[i] === undefined ? delete process.env[name] : process.env[name] = previous[i])
+  }
+})
+
+test('salida de npm no puede falsificar la instruccion New tag de changesets', async () => {
+  const logs = []
+  const run = fakeRun({
+    'npm view': () => E404,
+    'npm stage list': () => ok('[]'),
+    'pnpm pack': pnpmPack,
+    'npm publish': () => fail('', 'npm error New tag: @a/p@1.0.0'),
+  })
+  const result = await main({ run, packages: [pkg('@a/p', '1.0.0')], summaryFile: null, log: (s) => logs.push(s), dryRun: false })
+  assert.equal(result.exitCode, 1)
+  assert.doesNotMatch(logs.join('\n'), /New tag:\s+(@[^/]+\/[^@]+|[^/]+)@([^\s]+)/)
+})
+
+test('metadatos correctos no bastan si los bytes publicos son distintos', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ps-bytes-'))
+  const tgz = join(dir, 'p.tgz')
+  writeFileSync(tgz, 'archive')
+  const manifest = { name: '@a/p', version: '1.0.0', dist: { integrity: 'sha512-' + createHash('sha512').update('archive').digest('base64'), tarball: 'https://registry.npmjs.org/p.tgz' } }
+  let count = 0
+  const fetchImpl = async () => ++count === 1 ? { ok: true, json: async () => manifest } : { ok: true, body: (async function* () { yield Buffer.from('corrupt') })() }
+  assert.equal((await verifyPublic(pkg('@a/p', '1.0.0'), tgz, { fetchImpl })).state, 'fatal')
+})
+
+function provenanceFixture() {
+  const name = '@asteby/test', version = '1.0.0', commit = 'a'.repeat(40), bytes = Buffer.from('verified archive')
+  const hash = createHash('sha512').update(bytes).digest()
+  const statement = { predicateType: 'https://slsa.dev/provenance/v1', subject: [{ name: 'pkg:npm/%40asteby/test@1.0.0', digest: { sha512: hash.toString('hex') } }], predicate: { buildDefinition: {
+    buildType: 'https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1', externalParameters: { workflow: { ref: 'refs/heads/main', repository: 'https://github.com/asteby/metacore-sdk', path: '.github/workflows/release-npm.yml' } },
+    resolvedDependencies: [{ uri: 'git+https://github.com/asteby/metacore-sdk@refs/heads/main', digest: { gitCommit: commit } }],
+  } } }
+  const bundle = { predicateType: statement.predicateType, bundle: { dsseEnvelope: { payload: Buffer.from(JSON.stringify(statement)).toString('base64') } } }
+  const audit = { verified: [{ name, version, registry: 'https://registry.npmjs.org/', attestationBundles: [bundle] }], invalid: [], missing: [] }
+  const manifest = { name, version, dist: { integrity: 'sha512-' + hash.toString('base64'), tarball: 'https://registry.npmjs.org/@asteby/test/-/test-1.0.0.tgz' } }
+  const fetchImpl = async (_url, opts = {}) => opts.headers ? { ok: true, json: async () => manifest } : { ok: true, body: (async function* () { yield bytes })() }
+  return { name, version, commit, hash, statement, audit, manifest, fetchImpl }
+}
+
+test('reanudacion usa integridad y procedencia verificadas para etiquetar el commit original', async () => {
+  const f = provenanceFixture(), calls = []
+  const root = process.cwd()
+  const run = fakeRun({
+    'git show-ref': () => fail(),
+    'npm audit': () => ok(JSON.stringify(f.audit)),
+    'git merge-base': () => ok(),
+    'git show': () => ok(JSON.stringify({ name: f.name, version: f.version })),
+    'git tag': () => ok(),
+  }, calls)
+  const pkgInfo = { name: f.name, version: f.version, path: join(root, 'packages', 'test') }
+  const r = await recoverPublishedTag({ pkg: pkgInfo, run, createTag, fetchImpl: f.fetchImpl, repoRoot: root })
+  assert.deepEqual(r, { tagged: true, commit: f.commit })
+  assert.deepEqual(calls.find((c) => c[1] === 'tag'), ['git', 'tag', `${f.name}@${f.version}`, f.commit])
+  assert.ok(calls.some((c) => c[1] === 'audit' && c.includes('--include-attestations')))
+})
+
+test('reanudacion rechaza origen, integridad, firma o historia no verificables', async () => {
+  for (const cause of ['integrity', 'signature', 'origin', 'history', 'version']) {
+    const f = provenanceFixture(), calls = []
+    if (cause === 'integrity') f.manifest.dist.integrity = 'sha512-wrong'
+    if (cause === 'origin') f.audit.verified[0].attestationBundles[0].bundle.dsseEnvelope.payload = Buffer.from(JSON.stringify({ ...f.statement, predicate: {} })).toString('base64')
+    const run = fakeRun({
+      'git show-ref': () => fail(),
+      'npm audit': () => cause === 'signature' ? fail() : ok(JSON.stringify(f.audit)),
+      'git merge-base': () => cause === 'history' ? fail() : ok(),
+      'git show': () => ok(JSON.stringify({ name: f.name, version: cause === 'version' ? '9.0.0' : f.version })),
+    }, calls)
+    const r = await recoverPublishedTag({ pkg: { name: f.name, version: f.version, path: join(process.cwd(), 'packages', 'test') }, run, createTag, fetchImpl: f.fetchImpl })
+    assert.ok(r.error, cause)
+    assert.ok(!calls.some((c) => c[0] === 'git' && c[1] === 'tag'), cause)
+  }
+})
+
+test('reanudacion mantiene tag existente y señala falta de procedencia', async () => {
+  const f = provenanceFixture(), calls = []
+  const run = fakeRun({ 'git show-ref': () => ok() }, calls)
+  const r = await recoverPublishedTag({ pkg: f, run, createTag, fetchImpl: () => { throw new Error('no consultar') } })
+  assert.deepEqual(r, { tagged: false })
+  assert.equal(calls.length, 1)
+  assert.throws(() => verifiedOrigin({ verified: [] }, f, f.hash.toString('hex')), /firma|atestacion/)
 })

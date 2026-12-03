@@ -18,6 +18,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # recovery verifies the original commit and existing tags
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -46,6 +48,6 @@ jobs:
           title: "chore(release): version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Solo para el fallback de staging. Deliberadamente NO se llama
+          # Solo para consultar etapas y para el fallback de staging. NO se llama
           # NODE_AUTH_TOKEN/NPM_TOKEN: asi el intento directo solo puede usar OIDC.
           NPM_STAGE_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -2,13 +2,13 @@
 
 End-to-end guide for releasing packages from this monorepo. Changesets and GitHub Actions automate publication where npm policy permits; staged releases require a maintainer to approve them.
 
-> **Release safety:** `scripts/publish-staged.mjs` checks the exact version at the public npm registry, verifies the packed archive against npm’s SHA-512 integrity and checks that the tarball is accessible, with bounded retries after `npm publish`. A successful command alone is not proof of publication. Only a verified direct publication can create a local git tag and emit `New tag:` for changesets/action to push.
+> **Release safety:** `scripts/publish-staged.mjs` checks the exact version at the public npm registry, compares the local archive with npm's SHA-512 integrity and hashes the downloaded public tarball. After `npm publish` it retries for up to 10 minutes per package by default; a successful command alone is not proof of publication. A verified direct publication can create a local git tag and emit `New tag:` for changesets/action to push.
 >
 > npm may require a staged release. Staged packages and known stage conflicts are reported as pending, with no tag; the job exits nonzero until the release is public. A failed `npm stage list` means its status is unknown, not that no stage exists. The script can still try publishing: npm rejects a duplicate staged version with 409, which is reported as pending. A new package is blocked when an internal workspace dependency's current version is not yet public, even if an older dependency could satisfy its range.
 >
-> `NPM_STAGE_TOKEN` is provided only to the staging fallback, not to the direct publish or `npm stage list`. OIDC supports publish and stage publish, but npm does not support OIDC for stage list or approval. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+> `NPM_STAGE_TOKEN` is passed only to `npm stage list` and the staging fallback. It is removed from other child processes, including direct publication. npm does not support OIDC for stage list or approval, and current npm documentation says those operations require interactive authentication, so a CI token may not make stage listing work. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 >
-> Re-running after approval recognizes the public version but does not invent a tag: it cannot prove which commit produced an already published tarball. A maintainer must verify its origin and create the tag at the original release commit. Existing incorrect tags are not modified automatically.
+> On a rerun, a missing tag is recovered only when npm verifies the package's signatures and SLSA attestation, the downloaded tarball matches the attested digest, and the attestation identifies this repository, workflow, main branch, original commit and package version. If this proof is absent or inconclusive, the job fails and a maintainer must investigate. Existing tags are left untouched and are not audited by this recovery path.
 
 ## Table of contents
 
@@ -34,7 +34,7 @@ End-to-end guide for releasing packages from this monorepo. Changesets and GitHu
 
 ## Prerequisites
 
-- Configure the npm trusted publisher for `release-npm.yml` and the permitted operations. If using the token-based staging fallback, configure `NPM_TOKEN` with appropriate staging permission; it is not used for the direct publish or stage-list check.
+- Configure the npm trusted publisher for `release-npm.yml` and the permitted operations. An optional `NPM_TOKEN` is passed to stage listing and token-based staging, but never to direct publication. Listing may still require an interactive session.
 - **Repo permissions:** the workflow declares `contents: write`, `pull-requests: write`, and `id-token: write`. Make sure "Allow GitHub Actions to create and approve pull requests" is enabled in repo Settings → Actions → General.
 - **pnpm 10+** locally (matches CI). The root `packageManager` field is authoritative.
 - **Node.js 20+** locally.
@@ -54,9 +54,11 @@ The action reads [`.changeset/config.json`](../.changeset/config.json) for scope
 
 1. Check the workflow summary. `Preparados` and `Ya tenian etapa pendiente` are **not published**; npm approval is still required. A 409 explicitly reporting a previously staged version also appears as pending, even if stage listing failed. The job remains red while pending or unverified.
 2. Review and approve at <https://www.npmjs.com> → *Staged Packages*, or use an interactive maintainer session with `npm stage list <pkg>` and `npm stage approve <stageId>`. Approval can require 2FA. Do not provide credentials to CI logs or scripts.
-3. Re-run the workflow after approval to confirm registry visibility and continue dependent packages. A package already public is skipped; it is not tagged automatically because its originating commit cannot be inferred safely. Verify the artifact and original release commit before creating any missing tag. Never delete or move an existing tag as part of this recovery.
+3. Re-run the workflow after approval to confirm registry visibility and continue dependent packages. For a missing tag, recovery verifies npm's signed provenance and the public tarball before tagging the original release commit. If verification fails, inspect the artifact and origin manually. Existing tags are never moved or validated by this recovery path.
 
 **Unconfirmed after `npm publish`:** a success exit code followed by persistent 404 or registry errors is reported as a failure, with no tag and no automatic staging retry. Investigate npm's staging queue, registry state and CI logs before retrying. An existing incorrect git tag or GitHub Release also needs separate manual review.
+
+The retry deadline defaults to 600000 ms per package; `NPM_VERIFY_MAX_WAIT_MS` can increase it up to 3600000 ms. `NPM_VERIFY_INITIAL_DELAY_MS`, `NPM_VERIFY_MAX_DELAY_MS` and `NPM_VERIFY_REQUEST_TIMEOUT_MS` control backoff and request timeouts. A timeout is an unconfirmed release, never proof of failure or permission to republish blindly.
 
 Locally: `pnpm release:stage -- --dry-run` (or `DRY_RUN=1`) lists what would be staged without staging anything.
 
@@ -114,7 +116,7 @@ Do not edit these without understanding the downstream effect on consumers.
 
 - **"Version Packages" PR never opens.** No unversioned `.changeset/*.md` files on `main`. Run `pnpm changeset` and push.
 - **Publish step shows `E_STAGE_REQUIRED`, `E403` or `E404`.** Check the complete npm error and publishing permissions. A staged version requires approval in *Staged Packages*; an authentication or registry error alone does not prove one exists.
-- **`npm stage list` fails with 401.** The workflow does not pass `NPM_STAGE_TOKEN` to this command, and npm does not support OIDC for stage list. This error does not establish whether the staging secret is valid. Inspect stages using a maintainer session; diagnose publish and stage-publish errors separately.
+- **`npm stage list` fails with 401.** npm does not support OIDC for stage list and may require interactive authentication even when the optional token is present. Inspect stages using a maintainer session; diagnose publish and stage-publish errors separately.
 - **Publish succeeds for some packages but skips others.** Check the package's `"private": true` flag and that `.changeset/config.json` `ignore` array doesn't list it.
 - **Linked packages drifted.** `@asteby/metacore-ui` and `@asteby/metacore-theme` must bump together. The `linked` array enforces this — don't remove it without understanding the downstream effect on consumers.
 - **`pnpm install` fails in CI with `ERR_PNPM_LOCKFILE_BROKEN`.** The lockfile is regenerated via `--frozen-lockfile=false`. If it persists, delete `pnpm-lock.yaml` locally, reinstall, commit.
