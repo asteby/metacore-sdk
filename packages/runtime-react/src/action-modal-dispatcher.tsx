@@ -42,7 +42,8 @@ import {
     SelectValue,
     Switch,
 } from '@asteby/metacore-ui/primitives'
-import { Loader2 } from 'lucide-react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
+import { useTypedConfirm, TypedConfirmField, DANGER_BUTTON_CLASS, confirmTypedField } from './typed-confirm'
 import { ProcessStepper } from '@asteby/metacore-ui/wizard'
 import { toast } from 'sonner'
 import { toastServerError, toastServerSuccess, extractFieldErrors, extractServerError, localizeFieldErrorMap } from './server-error'
@@ -517,7 +518,7 @@ export function ActionModalDispatcher({
     // dispatcher; without a confirm/fields/custom UI we used to return null and
     // the row click did nothing. Treat message-only + executable-open as confirm.
     // Never reached when action.modal is set (handled above).
-    const wantsConfirm = !!(action.confirm || action.confirmMessage)
+    const wantsConfirm = !!(action.confirm || action.confirmMessage || confirmTypedField(action))
     if (wantsConfirm || (open && action.executable)) {
         return (
             <ConfirmActionDialog
@@ -963,12 +964,18 @@ function ConfirmActionDialog({ open, onOpenChange, action, model, record, endpoi
     // answer 422 errors.reason without a motive; the prompt asks and retries.
     const reasonPrompt = useReasonPrompt()
     const supervisor = useSupervisor()
+    // confirm_typed / tone:danger: the person types the record's value and the
+    // text travels as payload.confirm_text (the server verifies it).
+    const typedConfirm = useTypedConfirm(action, record, open)
     // `action.label` is an addon-contributed i18n key; its locale bundle loads
     // asynchronously, so translate at render (defaultValue keeps an already
     // localized label unchanged).
     const label = t(action.label, { defaultValue: action.label })
 
+    const inflight = useRef(false)
     const execute = async () => {
+        if (!typedConfirm.canConfirm || inflight.current) return
+        inflight.current = true
         setExecuting(true)
         setFormError(undefined)
         try {
@@ -979,7 +986,7 @@ function ConfirmActionDialog({ open, onOpenChange, action, model, record, endpoi
             const res = await reasonPrompt.run({
                 title: label,
                 description: t('actions.reason_desc', { defaultValue: 'Esta acción pide el motivo. Queda en la bitácora del documento.' }),
-                request: (reason) => api.post(url, withApproval(reason ? { reason } : {}, auth)),
+                request: (reason) => api.post(url, withApproval({ ...(reason ? { reason } : {}), ...typedConfirm.payload }, auth)),
             })
             // Operator cancelled the reason prompt: nothing ran.
             if (!res) return
@@ -1000,6 +1007,7 @@ function ConfirmActionDialog({ open, onOpenChange, action, model, record, endpoi
             setFormError(actionErrorBannerMessage(err, action.fields, t, i18n.language))
             toastActionError(err, action.fields, t, i18n.language)
         } finally {
+            inflight.current = false
             setExecuting(false)
         }
     }
@@ -1024,10 +1032,12 @@ function ConfirmActionDialog({ open, onOpenChange, action, model, record, endpoi
         <>
         {reasonPrompt.dialog}
         <AlertDialog open={open} onOpenChange={onOpenChange}>
-            <AlertDialogContent>
+            <AlertDialogContent onOpenAutoFocus={typedConfirm.focusInput}>
                 <AlertDialogHeader>
                     <AlertDialogTitle className="flex items-center gap-2">
-                        <DynamicIcon name={action.icon} className="h-5 w-5" />
+                        {typedConfirm.danger
+                            ? <AlertTriangle className="h-5 w-5 text-destructive" aria-hidden="true" />
+                            : <DynamicIcon name={action.icon} className="h-5 w-5" />}
                         {label}
                     </AlertDialogTitle>
                     <AlertDialogDescription>
@@ -1035,13 +1045,15 @@ function ConfirmActionDialog({ open, onOpenChange, action, model, record, endpoi
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 {record ? <RecordPreview model={model} record={record} /> : null}
+                <TypedConfirmField state={typedConfirm} onSubmit={execute} disabled={executing} />
                 <FormErrorBanner message={formError} />
                 <AlertDialogFooter>
                     <AlertDialogCancel disabled={executing}>{t('common.cancel')}</AlertDialogCancel>
                     <AlertDialogAction
                         onClick={(e: React.MouseEvent) => { e.preventDefault(); execute() }}
-                        disabled={executing}
-                        style={action.color ? { backgroundColor: action.color } : undefined}
+                        disabled={executing || !typedConfirm.canConfirm}
+                        className={typedConfirm.danger ? DANGER_BUTTON_CLASS : undefined}
+                        style={action.color && !typedConfirm.danger ? { backgroundColor: action.color } : undefined}
                     >
                         {executing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DynamicIcon name={action.icon} className="mr-2 h-4 w-4" />}
                         {label}
@@ -1105,6 +1117,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
     const orgTimeZone = useTimeZone()
     const [formData, setFormData] = useState<Record<string, any>>({})
     const [executing, setExecuting] = useState(false)
+    const typedConfirm = useTypedConfirm(action, record, open)
     // Per-field validation errors (localized), shown inline under each input.
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
     // Persistent in-dialog banner for a failed submit (422 / 500) — the toast
@@ -1279,6 +1292,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
     }
 
     const execute = async () => {
+        if (!typedConfirm.canConfirm) return
         if (action.fields) {
             const bag = validateValues(action.fields, formData)
             if (bagHasErrors(bag)) {
@@ -1330,7 +1344,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
             const res = await reasonPrompt.run({
                 title: tl(action.label),
                 description: t('actions.reason_desc', { defaultValue: 'Esta acción pide el motivo. Queda en la bitácora del documento.' }),
-                request: (reason) => api.post(url, withApproval(reason ? { ...payload, reason } : payload, auth)),
+                request: (reason) => api.post(url, withApproval({ ...payload, ...(reason ? { reason } : {}), ...typedConfirm.payload }, auth)),
             })
             if (!res) return
             if (res.data.success) {
@@ -1451,6 +1465,7 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
                             </FieldCell>
                         )}
                     </FieldGrid>
+                    <TypedConfirmField state={typedConfirm} onSubmit={execute} disabled={executing} className="mt-4" />
                 </div>
                 <DialogFooter className="shrink-0">
                     <Button variant="outline" onClick={() => onOpenChange(false)} disabled={executing}>
@@ -1458,8 +1473,9 @@ function GenericActionModal({ open, onOpenChange, action, model, record, endpoin
                     </Button>
                     <Button
                         onClick={execute}
-                        disabled={executing}
-                        style={action.color ? { backgroundColor: action.color, color: 'white' } : undefined}
+                        disabled={executing || !typedConfirm.canConfirm}
+                        variant={typedConfirm.danger ? 'destructive' : undefined}
+                        style={action.color && !typedConfirm.danger ? { backgroundColor: action.color, color: 'white' } : undefined}
                     >
                         {executing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DynamicIcon name={action.icon} className="mr-2 h-4 w-4" />}
                         {tl(action.label)}
@@ -1569,6 +1585,7 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
     const [stepIndex, setStepIndex] = useState(0)
     const [formData, setFormData] = useState<Record<string, any>>({})
     const [executing, setExecuting] = useState(false)
+    const typedConfirm = useTypedConfirm(action, record, open)
     const [formError, setFormError] = useState<string | undefined>()
     const [stamp, setStamp] = useState<CfdiStampResult | undefined>()
 
@@ -1615,6 +1632,7 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
     const goBack = () => setStepIndex((i) => Math.max(i - 1, 0))
 
     const submit = async () => {
+        if (!typedConfirm.canConfirm) return
         // Guard every step's required fields on final submit (a user could reach
         // the last step with an untouched earlier line-items grid otherwise).
         for (const s of steps) {
@@ -1642,7 +1660,7 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
                     const data = record
                         ? omitUntouchedNullBooleans(formData, steps.flatMap((s) => s.fields ?? []), (k) => readRecordPath(record, k))
                         : formData
-                    return api.post(url, withApproval(reason ? { ...data, reason } : data, auth))
+                    return api.post(url, withApproval({ ...data, ...(reason ? { reason } : {}), ...typedConfirm.payload }, auth))
                 },
             })
             if (!res) return
@@ -1737,6 +1755,7 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
                             )
                         })}
                     </FieldGrid>
+                    {isLast && <TypedConfirmField state={typedConfirm} onSubmit={submit} disabled={executing} className="mt-4" />}
                 </div>
                 <DialogFooter className="shrink-0">
                     {/* Back is available from the second step on; Cancel closes. */}
@@ -1752,8 +1771,9 @@ function WizardActionModal({ open, onOpenChange, action, model, record, endpoint
                     {isLast ? (
                         <Button
                             onClick={submit}
-                            disabled={executing}
-                            style={action.color ? { backgroundColor: action.color, color: 'white' } : undefined}
+                            disabled={executing || !typedConfirm.canConfirm}
+                            variant={typedConfirm.danger ? 'destructive' : undefined}
+                            style={action.color && !typedConfirm.danger ? { backgroundColor: action.color, color: 'white' } : undefined}
                         >
                             {executing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DynamicIcon name={action.icon} className="mr-2 h-4 w-4" />}
                             {tl(action.label)}
