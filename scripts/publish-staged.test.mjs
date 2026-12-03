@@ -351,6 +351,41 @@ test('una dependencia publica permite preparar el dependiente', async () => {
   assert.equal(r.failed.length, 0)
 })
 
+test('publicacion historica sin procedencia deja aviso y no bloquea una dependencia nueva', async () => {
+  const calls = [], logs = []
+  const dir = mkdtempSync(join(tmpdir(), 'ps-warning-'))
+  const summaryFile = join(dir, 'summary.md')
+  const run = fakeRun({
+    'npm view': (a) => a[1] === '@a/history@1.0.0' ? ok('"1.0.0"') : E404,
+    'npm stage list': () => ok('[]'),
+    'pnpm pack': pnpmPack,
+    'npm publish': () => STAGE_REQ,
+    'npm stage publish': () => ok('{"stageId":"new-stage"}'),
+  }, calls)
+  const r = await main({ run, packages: [pkg('@a/history', '1.0.0'), pkg('@a/new', '1.0.0', { dependencies: { '@a/history': '^1.0.0' } })], summaryFile, log: (s) => logs.push(s), dryRun: false, recoverTag: async () => ({ warning: 'sin procedencia verificable' }) })
+  assert.deepEqual(r.published, ['@a/history@1.0.0'])
+  assert.deepEqual(r.staged, [{ id: '@a/new@1.0.0', stageId: 'new-stage' }])
+  assert.equal(r.failed.length, 0)
+  assert.equal(r.exitCode, 1) // the new stage still needs approval
+  assert.equal(r.warnings[0].id, '@a/history@1.0.0')
+  assert.match(readFileSync(summaryFile, 'utf8'), /Tags sin recuperar.*revision manual/s)
+  assert.equal(calls.filter(c => c[0] === 'npm' && c[1] === 'publish').length, 1)
+  assert.ok(!calls.some(c => c[0] === 'git' && c[1] === 'tag'))
+  assert.doesNotMatch(logs.join('\n'), /New tag:/)
+})
+
+test('aviso de tag historico no falla el job, pero un error real de recuperacion si', async () => {
+  const run = fakeRun({ 'npm view': () => ok('"1.0.0"') })
+  const options = { run, packages: [pkg('@a/history', '1.0.0')], summaryFile: null, log() {}, dryRun: false }
+  const warning = await main({ ...options, recoverTag: async () => ({ warning: 'sin procedencia' }) })
+  assert.equal(warning.exitCode, 0)
+  assert.equal(warning.warnings.length, 1)
+  assert.equal(warning.failed.length, 0)
+  const error = await main({ ...options, recoverTag: async () => ({ error: 'integridad no coincide' }) })
+  assert.equal(error.exitCode, 1)
+  assert.equal(error.failed[0].step, 'recuperar tag')
+})
+
 test('tag existente en el mismo commit solo se anuncia tras verificar', async () => {
   let views = 0
   const logs = []
@@ -545,8 +580,26 @@ test('reanudacion rechaza origen, integridad, firma o historia no verificables',
       'git show': () => ok(JSON.stringify({ name: f.name, version: cause === 'version' ? '9.0.0' : f.version })),
     }, calls)
     const r = await recoverPublishedTag({ pkg: { name: f.name, version: f.version, path: join(process.cwd(), 'packages', 'test') }, run, createTag, fetchImpl: f.fetchImpl })
-    assert.ok(r.error, cause)
+    assert.ok(cause === 'integrity' ? r.error : r.warning, cause)
     assert.ok(!calls.some((c) => c[0] === 'git' && c[1] === 'tag'), cause)
+  }
+})
+
+test('firma invalida y fallo al crear tag siguen siendo fallos', async () => {
+  for (const cause of ['invalid', 'tag']) {
+    const f = provenanceFixture(), calls = []
+    if (cause === 'invalid') f.audit.invalid = [{ code: 'EATTESTATIONVERIFY' }]
+    const run = fakeRun({
+      'git show-ref': () => fail(),
+      'npm audit': () => cause === 'invalid' ? fail(JSON.stringify(f.audit)) : ok(JSON.stringify(f.audit)),
+      'git merge-base': () => ok(),
+      'git show': () => ok(JSON.stringify({ name: f.name, version: f.version })),
+      'git tag': () => fail('', 'fatal: cannot create tag'),
+    }, calls)
+    const r = await recoverPublishedTag({ pkg: { name: f.name, version: f.version, path: join(process.cwd(), 'packages', 'test') }, run, createTag, fetchImpl: f.fetchImpl })
+    assert.ok(r.error, cause)
+    assert.ok(!r.tagged, cause)
+    if (cause === 'invalid') assert.ok(!calls.some(c => c[0] === 'git' && c[1] === 'tag'))
   }
 })
 

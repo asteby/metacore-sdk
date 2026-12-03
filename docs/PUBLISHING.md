@@ -8,7 +8,7 @@ End-to-end guide for releasing packages from this monorepo. Changesets and GitHu
 >
 > `NPM_STAGE_TOKEN` is passed only to `npm stage list` and the staging fallback. It is removed from other child processes, including direct publication. npm does not support OIDC for stage list or approval, and current npm documentation says those operations require interactive authentication, so a CI token may not make stage listing work. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 >
-> On a rerun, a missing tag is recovered only when npm verifies the package's signatures and SLSA attestation, the downloaded tarball matches the attested digest, and the attestation identifies this repository, workflow, main branch, original commit and package version. If this proof is absent or inconclusive, the job fails and a maintainer must investigate. Existing tags are left untouched and are not audited by this recovery path.
+> On a rerun, a missing tag is recovered only when npm verifies the package's signatures and SLSA attestation, the downloaded tarball matches the attested digest, and the attestation identifies this repository, workflow, main branch, original commit and package version. If origin cannot be established, the job reports a warning and leaves the tag for manual review. This also applies to a recent release because the workflow has no durable record distinguishing it from historical versions. Confirmed integrity discrepancies, invalid signatures and failures creating a tag remain errors. Existing tags are left untouched and are not audited by this recovery path.
 
 ## Table of contents
 
@@ -54,7 +54,7 @@ The action reads [`.changeset/config.json`](../.changeset/config.json) for scope
 
 1. Check the workflow summary. `Preparados` and `Ya tenian etapa pendiente` are **not published**; npm approval is still required. A 409 explicitly reporting a previously staged version also appears as pending, even if stage listing failed. The job remains red while pending or unverified.
 2. Review and approve at <https://www.npmjs.com> → *Staged Packages*, or use an interactive maintainer session with `npm stage list <pkg>` and `npm stage approve <stageId>`. Approval can require 2FA. Do not provide credentials to CI logs or scripts.
-3. Re-run the workflow after approval to confirm registry visibility and continue dependent packages. For a missing tag, recovery verifies npm's signed provenance and the public tarball before tagging the original release commit. If verification fails, inspect the artifact and origin manually. Existing tags are never moved or validated by this recovery path.
+3. Re-run the workflow after approval to confirm registry visibility and continue dependent packages. For a missing tag, recovery verifies npm's signed provenance and the public tarball before tagging the original release commit. An inconclusive origin leaves a warning in the job summary, even for recent releases; inspect those tags manually. Integrity discrepancies, invalid signatures and git tag creation failures fail the job. Existing tags are never moved or validated by this recovery path.
 
 **Unconfirmed after `npm publish`:** a success exit code followed by persistent 404 or registry errors is reported as a failure, with no tag and no automatic staging retry. Investigate npm's staging queue, registry state and CI logs before retrying. An existing incorrect git tag or GitHub Release also needs separate manual review.
 

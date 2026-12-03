@@ -265,6 +265,7 @@ export async function main({
   const pending = []
   const published = []
   const failed = []
+  const warnings = []
   const known = new Set(pkgs.map((p) => p.name))
   const confirmed = new Set()
 
@@ -279,6 +280,10 @@ export async function main({
       if (!dryRun) {
         const recovery = await recoverTag({ pkg, run, createTag })
         if (recovery.tagged) announceTag(id)
+        else if (recovery.warning) {
+          warnings.push({ id, msg: redact(recovery.warning) })
+          log(`! ${id}: ${recovery.warning}`)
+        }
         else if (recovery.error) {
           failed.push({ id, step: 'recuperar tag', msg: recovery.error })
           log(`! ${id}: no se pudo recuperar el tag: ${recovery.error}`)
@@ -430,14 +435,19 @@ export async function main({
     failed.forEach((f) => lines.push(`| \`${f.id}\` | ${f.step} | ${f.msg.replace(/\|/g, '\\|').replace(/\n/g, ' ')} |`))
     lines.push('')
   }
-  if (!direct.length && !staged.length && !pending.length && !failed.length) lines.push('Nada que preparar: todas las versiones ya estan publicadas.', '')
+  if (warnings.length) {
+    lines.push('### Tags sin recuperar (revision manual)', '')
+    warnings.forEach((w) => lines.push(`- \`${w.id}\`: ${w.msg.replace(/\n/g, ' ')}`))
+    lines.push('')
+  }
+  if (!direct.length && !staged.length && !pending.length && !failed.length && !warnings.length) lines.push('Nada que preparar: todas las versiones ya estan publicadas.', '')
   lines.push(`Ya publicados (omitidos): ${published.length}`)
   const summary = redact(lines.join('\n') + '\n')
   log('\n' + summary)
   if (summaryFile) {
     try { appendFileSync(summaryFile, summary) } catch (e) { log(`! no pude escribir el resumen: ${e.message}`) }
   }
-  return { direct, staged, pending, published, failed: failed.map((f) => ({ ...f, msg: redact(f.msg) })), exitCode: failed.length || staged.length || pending.length ? 1 : 0 }
+  return { direct, staged, pending, published, warnings, failed: failed.map((f) => ({ ...f, msg: redact(f.msg) })), exitCode: failed.length || staged.length || pending.length ? 1 : 0 }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

@@ -9,6 +9,7 @@ const REPO = 'https://github.com/asteby/metacore-sdk'
 const WORKFLOW = '.github/workflows/release-npm.yml'
 const PROVENANCE = 'https://slsa.dev/provenance/v1'
 const MAX_BYTES = 100 * 1024 * 1024
+class IntegrityError extends Error {}
 
 // npm audit signatures verifies registry signatures, Sigstore and the SLSA
 // bundle. Inspect only its verified output; a raw registry assertion is not proof.
@@ -38,9 +39,9 @@ async function publicBytes(pkg, fetchImpl) {
   const res = await fetchImpl(`${REGISTRY}${encodeURIComponent(pkg.name)}/${encodeURIComponent(pkg.version)}`, { ...opts(), headers: { 'cache-control': 'no-cache', accept: 'application/json' } })
   if (!res.ok) throw new Error(`registro HTTP ${res.status}`)
   const manifest = await res.json()
-  if (manifest.name !== pkg.name || manifest.version !== pkg.version) throw new Error('nombre o version no coinciden')
+  if (manifest.name !== pkg.name || manifest.version !== pkg.version) throw new IntegrityError('nombre o version no coinciden')
   const url = new URL(manifest.dist?.tarball)
-  if (url.origin !== 'https://registry.npmjs.org' || url.username || url.password) throw new Error('tarball fuera del registro publico')
+  if (url.origin !== 'https://registry.npmjs.org' || url.username || url.password) throw new IntegrityError('tarball fuera del registro publico')
   const response = await fetchImpl(url.href, opts())
   if (!response.ok || !response.body) throw new Error(`tarball HTTP ${response.status}`)
   const hash = createHash('sha512')
@@ -51,7 +52,7 @@ async function publicBytes(pkg, fetchImpl) {
     hash.update(chunk)
   }
   const bytes = hash.digest()
-  if (!String(manifest.dist.integrity ?? '').split(/\s+/).includes(`sha512-${bytes.toString('base64')}`)) throw new Error('integridad del tarball no coincide')
+  if (!String(manifest.dist.integrity ?? '').split(/\s+/).includes(`sha512-${bytes.toString('base64')}`)) throw new IntegrityError('integridad del tarball no coincide')
   return bytes.toString('hex')
 }
 
@@ -60,8 +61,9 @@ export async function recoverPublishedTag({ pkg, run, createTag, fetchImpl = fet
   const tag = run('git', ['show-ref', '--verify', '--quiet', `refs/tags/${id}`])
   if (tag.status === 0) return { tagged: false }
   if (tag.status !== 1) return { error: 'no se pudo consultar el tag existente' }
-  if (!/^@asteby\/[a-z0-9][a-z0-9._-]*$/.test(pkg.name)) return { error: 'nombre de paquete no admitido' }
+  if (!/^@asteby\/[a-z0-9][a-z0-9._-]*$/.test(pkg.name)) return { warning: 'nombre de paquete no admitido para recuperacion automatica' }
   const dir = mkdtempSync(join(tmpdir(), 'npm-release-proof-'))
+  let tagging = false
   try {
     const digest = await publicBytes(pkg, fetchImpl)
     const mod = join(dir, 'node_modules', ...pkg.name.split('/'))
@@ -71,8 +73,11 @@ export async function recoverPublishedTag({ pkg, run, createTag, fetchImpl = fet
     // transitive dependencies; npm verifies the registry's signed attestation.
     writeFileSync(join(mod, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version }))
     const audit = run('npm', ['audit', 'signatures', '--json', '--include-attestations', '--registry', REGISTRY], { cwd: dir, timeout: 90000 })
+    let auditData
+    try { auditData = JSON.parse(audit.stdout) } catch { /* npm may fail without JSON */ }
+    if (Array.isArray(auditData?.invalid) && auditData.invalid.length) throw new IntegrityError('npm detecto firmas o atestaciones invalidas')
     if (audit.status !== 0) throw new Error('npm no pudo verificar firmas y procedencia')
-    const commit = verifiedOrigin(JSON.parse(audit.stdout), pkg, digest)
+    const commit = verifiedOrigin(auditData, pkg, digest)
     const path = relative(repoRoot, pkg.path).split(sep).join('/')
     if (!path || path.startsWith('../') || isAbsolute(path)) throw new Error('ruta del paquete fuera del repositorio')
     if (run('git', ['merge-base', '--is-ancestor', commit, 'HEAD']).status !== 0) throw new Error('commit de procedencia no pertenece a la historia actual')
@@ -80,11 +85,13 @@ export async function recoverPublishedTag({ pkg, run, createTag, fetchImpl = fet
     if (source.status !== 0) throw new Error('manifiesto del commit de origen no disponible')
     const original = JSON.parse(source.stdout)
     if (original.name !== pkg.name || original.version !== pkg.version) throw new Error('version del commit de origen no coincide')
+    tagging = true
     const result = createTag(run, id, commit)
     if (!result.ok) throw new Error(result.msg)
     return { tagged: true, commit }
   } catch (e) {
-    return { error: `procedencia o integridad no confirmada: ${e.message}` }
+    const message = `tag sin recuperar; revisar procedencia e integridad: ${e.message}`
+    return tagging || e instanceof IntegrityError ? { error: message } : { warning: message }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
