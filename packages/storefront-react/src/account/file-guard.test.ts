@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoiceFileResponse } from './server.js'
-import { resetFileGuard } from './file-guard.js'
+import { once, resetFileGuard } from './file-guard.js'
 
 const file = { filename: 'f.pdf', content_type: 'application/pdf', content_base64: btoa('%PDF-1.4 hello') }
 const client = (impl: (...a: unknown[]) => Promise<unknown>) => ({ customer: { invoiceFile: impl } }) as never
@@ -12,7 +12,7 @@ describe('invoiceFileResponse guard', () => {
     const gate = new Promise<void>((r) => (release = r))
     const upstream = vi.fn(async () => (await gate, file))
     const sf = client(upstream)
-    const opts = { storefront: sf, orderId: 'o1', invoiceId: 'i1', kind: 'pdf', guard: { buyer: 'tok-A' } }
+    const opts = { storefront: sf, orderId: 'o1', invoiceId: 'i1', kind: 'pdf', guard: { buyer: 'tok-A', now: () => 1000 } }
     const all = Promise.all([1, 2, 3, 4, 5].map(() => invoiceFileResponse(opts)))
     release()
     const res = await all
@@ -21,6 +21,51 @@ describe('invoiceFileResponse guard', () => {
     await invoiceFileResponse(opts) // inside the 60 s: from memory
     expect(upstream).toHaveBeenCalledTimes(1)
     expect(res[0]!.headers.get('Cache-Control')).toContain('no-store') // the browser never caches it
+  })
+
+  it('shares an upstream request while it is still in flight even with caching disabled', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const upstream = vi.fn(async () => { await gate; return file })
+    const first = once('same-key', 0, 1000, upstream)
+    const second = once('same-key', 0, 1001, upstream)
+    expect(upstream).toHaveBeenCalledTimes(1)
+    release()
+    expect(await Promise.all([first, second])).toEqual([file, file])
+    await once('same-key', 0, 1002, upstream)
+    expect(upstream).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts and caches using the time after asynchronous key hashing completes', async () => {
+    let release!: () => void
+    let started!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const firstDigestStarted = new Promise<void>((resolve) => { started = resolve })
+    const digest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle)
+    let calls = 0
+    const spy = vi.spyOn(globalThis.crypto.subtle, 'digest').mockImplementation(async (...args) => {
+      if (++calls === 1) { started(); await gate }
+      return digest(...args)
+    })
+    let time = 1000
+    const upstream = vi.fn(async () => file)
+    const opts = { storefront: client(upstream), orderId: 'o1', invoiceId: 'i1', kind: 'pdf', guard: { buyer: 'tok-A', now: () => time } }
+    try {
+      const first = invoiceFileResponse(opts)
+      await firstDigestStarted
+      time = 1001
+      const second = await invoiceFileResponse(opts)
+      expect(second.status).toBe(200)
+      release()
+      expect((await first).status).toBe(200)
+      expect(upstream).toHaveBeenCalledTimes(1)
+      // Both requests must count, even though the earlier hash completed later.
+      for (let i = 0; i < 4; i++) expect((await invoiceFileResponse(opts)).status).toBe(200)
+      expect((await invoiceFileResponse(opts)).status).toBe(429)
+    } finally {
+      release()
+      spy.mockRestore()
+    }
   })
 
   it('never serves one buyer from another buyer\'s memory', async () => {
