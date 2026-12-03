@@ -14,13 +14,16 @@
 //      `npm stage publish`, ahora CON el token (NPM_STAGE_TOKEN) si existe; un
 //      humano aprueba en npmjs.com -> Staged Packages.
 //   3) Cualquier otro error es un fallo con el mensaje real de npm.
-// - Publicacion directa OK: crea el tag git local e imprime `New tag: n@v`, que
+// - Solo tras confirmar la version exacta en el registro publico crea el tag
+//   git local e imprime `New tag: n@v`, que
 //   changesets/action usa para empujar tags y crear GitHub Releases.
 //   Lo preparado en staging NO genera tag (no esta publicado hasta aprobar).
 // - Idempotente: omite versiones ya publicadas o con etapa pendiente.
-// - Un fallo no detiene a los demas; sale 1 si alguno fallo.
+// - Sale 1 si hay fallos o etapas pendientes; bloquea dependientes nuevos
+//   mientras una dependencia interna no este confirmada en el registro.
 // - Usa `pnpm pack` (resuelve `workspace:*` y publishConfig) y pasa el .tgz a npm.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +32,73 @@ import { fileURLToPath } from 'node:url'
 const DEAD_STATUSES = new Set([
   'rejected', 'failed', 'expired', 'cancelled', 'canceled', 'error', 'invalid',
 ])
+const REGISTRY = 'https://registry.npmjs.org/'
+
+// Bounded retry: npm can take time to make a newly published version visible.
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Independently verify the exact public version, its bytes and its tarball URL. */
+export async function verifyPublic(pkg, tgzPath, { fetchImpl = fetch } = {}) {
+  try {
+    const url = `${REGISTRY}${encodeURIComponent(pkg.name)}/${encodeURIComponent(pkg.version)}`
+    const options = { headers: { accept: 'application/json', 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(15000), redirect: 'error' }
+    const response = await fetchImpl(url, options)
+    if (response.status === 404) return { state: 'missing', msg: 'version no disponible en npm (404)' }
+    if (!response.ok) return { state: 'error', msg: `consulta del registro: HTTP ${response.status}` }
+    const manifest = await response.json()
+    if (manifest.name !== pkg.name || manifest.version !== pkg.version) return { state: 'error', msg: 'nombre o version no coinciden' }
+    const expected = `sha512-${createHash('sha512').update(readFileSync(tgzPath)).digest('base64')}`
+    if (!String(manifest.dist?.integrity ?? '').split(/\s+/).includes(expected)) return { state: 'error', msg: 'integridad del tarball publicado no coincide' }
+    const tarball = new URL(manifest.dist.tarball)
+    if (tarball.origin !== 'https://registry.npmjs.org' || tarball.username || tarball.password) return { state: 'error', msg: 'URL del tarball fuera del registro publico' }
+    const artifact = await fetchImpl(tarball.href, { method: 'HEAD', signal: AbortSignal.timeout(15000), redirect: 'error' })
+    if (!artifact.ok) return { state: 'error', msg: `tarball no disponible: HTTP ${artifact.status}` }
+    return { state: 'published' }
+  } catch (e) {
+    return { state: 'error', msg: `no pude verificar el registro o el tarball: ${e.message}` }
+  }
+}
+
+/** A successful command is not evidence unless npm returns the exact version. */
+export function registryVersion(run, pkg) {
+  const id = `${pkg.name}@${pkg.version}`
+  const res = run('npm', ['view', id, 'version', '--json', '--registry', REGISTRY, '--prefer-online', '--fetch-retries=0', '--fetch-timeout=15000'])
+  if (res.status === 0) {
+    let version
+    try { version = JSON.parse(res.stdout) } catch { /* invalid response */ }
+    if (version === pkg.version) return { state: 'published' }
+    return { state: 'error', msg: `respuesta inesperada para ${id}: no coincide la version exacta` }
+  }
+  const msg = npmErrorMessage(res)
+  const data = parseJson(`${res.stdout}\n${res.stderr}`)
+  if (data?.error?.code === 'E404' || /\b(?:code\s+)?E404\b/i.test(msg)) return { state: 'missing', msg }
+  return { state: 'error', msg }
+}
+
+export function stagedConflict(msg) {
+  return /cannot (?:publish|stage) over (?:a |the )?previously staged version/i.test(msg)
+}
+
+async function confirmVersion(checkPublic, pkg, tgzPath, sleep, attempts, delayMs) {
+  let result
+  for (let i = 0; i < attempts; i++) {
+    result = await checkPublic(pkg, tgzPath)
+    if (result.state === 'published') return result
+    if (i + 1 < attempts) await sleep(delayMs)
+  }
+  return result
+}
+
+// Do not advertise an existing tag pointing at an unrelated commit.
+function createTag(run, id) {
+  const result = run('git', ['tag', id])
+  if (result.status === 0) return { ok: true }
+  if (!/already exists/i.test(result.stderr ?? '')) return { ok: false, msg: npmErrorMessage(result) }
+  const existing = run('git', ['rev-list', '-n', '1', `refs/tags/${id}`])
+  const head = run('git', ['rev-parse', 'HEAD'])
+  if (existing.status === 0 && head.status === 0 && existing.stdout.trim() && existing.stdout.trim() === head.stdout.trim()) return { ok: true }
+  return { ok: false, msg: 'el tag existente no apunta al commit actual; revisarlo manualmente' }
+}
 
 /** Ejecucion real de un comando; en tests se inyecta un doble. */
 export function defaultRun(cmd, args, opts = {}) {
@@ -131,13 +201,17 @@ export function listPackages(run) {
     })
 }
 
-export function main({
+export async function main({
   run = defaultRun,
   log = console.log,
   summaryFile = process.env.GITHUB_STEP_SUMMARY,
   dryRun = process.env.DRY_RUN === '1' || process.argv.includes('--dry-run'),
   packages,
   stageToken = process.env.NPM_STAGE_TOKEN,
+  sleep = wait,
+  verifyAttempts = 4,
+  verifyDelayMs = 3000,
+  checkPublic = verifyPublic,
 } = {}) {
   const pkgs = sortByDeps(packages ?? listPackages(run))
   const direct = []
@@ -145,28 +219,42 @@ export function main({
   const pending = []
   const published = []
   const failed = []
+  const known = new Set(pkgs.map((p) => p.name))
+  const confirmed = new Set()
 
   for (const pkg of pkgs) {
     const id = `${pkg.name}@${pkg.version}`
     // 1) ya publicada? (misma comprobacion que `changeset publish`)
-    const view = run('npm', ['view', id, 'version', '--json'])
-    const viewOut = `${view.stdout}\n${view.stderr}`
-    if (view.status === 0 && String(view.stdout).trim() !== '') {
+    const view = registryVersion(run, pkg)
+    if (view.state === 'published') {
       published.push(id)
+      confirmed.add(pkg.name)
       log(`= ${id} ya publicado, omitido`)
       continue
     }
-    if (view.status !== 0 && !/E404|404 Not Found|is not in this registry/i.test(viewOut)) {
-      const msg = npmErrorMessage(view)
+
+    // Do not publish a new dependent against an internal version whose own
+    // release is pending or failed. Existing public packages were skipped above.
+    const deps = Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies })
+      .filter((name) => name !== pkg.name && known.has(name) && !confirmed.has(name))
+    if (deps.length) {
+      const msg = `dependencias internas aun no confirmadas: ${deps.join(', ')}`
+      failed.push({ id, step: 'dependencias', msg })
+      log(`x ${id} ${msg}`)
+      continue
+    }
+    if (view.state === 'error') {
+      const msg = view.msg
       failed.push({ id, step: 'npm view', msg })
       log(`x ${id} no pude consultar el registro: ${msg}`)
       continue
     }
 
     // 2) ya hay etapa pendiente?
-    const list = run('npm', ['stage', 'list', pkg.name, '--json'])
-    if (list.status === 0) {
-      const mine = collectStages(parseJson(list.stdout)).filter(
+    const list = run('npm', ['stage', 'list', pkg.name, '--json', '--registry', REGISTRY])
+    const stages = list.status === 0 ? parseJson(list.stdout) : undefined
+    if (stages && typeof stages === 'object') {
+      const mine = collectStages(stages).filter(
         (s) => s.version === pkg.version && !DEAD_STATUSES.has(String(s.status ?? '').toLowerCase()),
       )
       if (mine.length) {
@@ -176,7 +264,7 @@ export function main({
         continue
       }
     } else {
-      log(`! ${pkg.name}: 'npm stage list' fallo (${npmErrorMessage(list)}); continuo y preparo`)
+      log(`! ${pkg.name}: no pude consultar etapas (${list.status === 0 ? 'respuesta inesperada' : npmErrorMessage(list)}); el registro rechazara una etapa duplicada`)
     }
 
     if (dryRun) {
@@ -200,16 +288,40 @@ export function main({
       const extra = tag ? ['--tag', tag] : []
 
       // 1) intento directo (solo OIDC: entorno ambiente, sin NPM_STAGE_TOKEN)
-      const pub = run('npm', ['publish', tgzPath, '--access', 'public', ...extra], { cwd: pkg.path })
+      const pub = run('npm', ['publish', tgzPath, '--access', 'public', '--registry', REGISTRY, ...extra], { cwd: pkg.path })
       if (pub.status === 0 || alreadyPublishedError(npmErrorMessage(pub))) {
+        const verified = await confirmVersion(checkPublic, pkg, tgzPath, sleep, Math.max(1, verifyAttempts), verifyDelayMs)
+        if (verified.state !== 'published') {
+          const msg = `npm no confirmo la version publica tras ${Math.max(1, verifyAttempts)} consultas: ${verified.msg}; verificar staging o el registro antes de reintentar`
+          failed.push({ id, step: 'verificar registro', msg })
+          log(`x ${id} ${msg}`)
+          continue
+        }
+        confirmed.add(pkg.name)
+        if (pub.status !== 0) {
+          // A concurrent publisher may have uploaded different bytes. Its
+          // version exists but we cannot attribute it to this commit.
+          published.push(id)
+          failed.push({ id, step: 'git tag', msg: 'version publicada por otro proceso; verificar su origen antes de etiquetar' })
+          log(`! ${id} ya existe en npm; origen no verificado, sin tag`)
+          continue
+        }
         direct.push(id)
-        log(`+ ${id} publicado directo${pub.status === 0 ? '' : ' (ya estaba publicado)'}`)
-        const t = run('git', ['tag', id])
-        if (t.status === 0 || /already exists/i.test(`${t.stderr}`)) log(`New tag: ${id}`)
-        else log(`! ${id}: no pude crear el tag git: ${npmErrorMessage(t)}`)
+        log(`+ ${id} confirmado en el registro publico`)
+        const t = createTag(run, id)
+        if (t.ok) log(`New tag: ${id}`)
+        else {
+          failed.push({ id, step: 'git tag', msg: t.msg })
+          log(`x ${id}: no pude crear el tag git: ${t.msg}`)
+        }
         continue
       }
       const directMsg = npmErrorMessage(pub)
+      if (stagedConflict(directMsg)) {
+        pending.push({ id, status: 'staged (confirmado por conflicto npm)' })
+        log(`= ${id} ya tiene una etapa pendiente; no se volvio a publicar`)
+        continue
+      }
       if (!needsStaging(directMsg)) {
         failed.push({ id, step: 'npm publish', msg: directMsg })
         log(`x ${id} fallo la publicacion directa: ${directMsg}`)
@@ -219,9 +331,14 @@ export function main({
 
       // 2) fallback: staging, con token si existe
       const env = stageToken ? { NODE_AUTH_TOKEN: stageToken, NPM_TOKEN: stageToken } : undefined
-      const res = run('npm', ['stage', 'publish', tgzPath, '--access', 'public', '--json', ...extra], { cwd: pkg.path, env })
+      const res = run('npm', ['stage', 'publish', tgzPath, '--access', 'public', '--json', '--registry', REGISTRY, ...extra], { cwd: pkg.path, env })
       if (res.status !== 0) {
         const msg = npmErrorMessage(res)
+        if (stagedConflict(msg)) {
+          pending.push({ id, status: 'staged (confirmado por conflicto npm)' })
+          log(`= ${id} ya tiene una etapa pendiente; no se creo otra`)
+          continue
+        }
         failed.push({ id, step: 'npm stage publish', msg: `${msg} (publicacion directa: ${directMsg})` })
         log(`x ${id} fallo al preparar: ${msg}`)
         continue
@@ -263,12 +380,12 @@ export function main({
   if (summaryFile) {
     try { appendFileSync(summaryFile, summary) } catch (e) { log(`! no pude escribir el resumen: ${e.message}`) }
   }
-  return { direct, staged, pending, published, failed, exitCode: failed.length ? 1 : 0 }
+  return { direct, staged, pending, published, failed, exitCode: failed.length || staged.length || pending.length ? 1 : 0 }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
-    process.exit(main().exitCode)
+    process.exit((await main()).exitCode)
   } catch (e) {
     console.error(`publish-staged: ${e.message}`)
     process.exit(1)

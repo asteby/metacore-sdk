@@ -27,6 +27,8 @@ jobs:
       # OIDC (Trusted Publishing) y `npm stage` piden npm >= 11.5; Node 22 trae npm 10.
       - name: npm 11 (npm stage)
         run: npm install -g npm@11 && npm --version
+      - name: Test release verification
+        run: node --test scripts/publish-staged.test.mjs
       - run: pnpm install --frozen-lockfile=false
       - run: pnpm --filter "./packages/*" -r build
       # El tarball que se publicaria debe cargar en Node ESM (subpaths de `exports`).
@@ -35,7 +37,9 @@ jobs:
         uses: changesets/action@v1
         with:
           # Intenta publicar directo por Trusted Publishing (OIDC) y, si npm exige
-          # staging, prepara con `npm stage publish`; ver docs/PUBLISHING.md
+          # staging, prepara con `npm stage publish`. Solo etiqueta tras verificar
+          # la version y el tarball publicos; etapas pendientes dejan el job en rojo.
+          # Ver docs/PUBLISHING.md.
           publish: node scripts/publish-staged.mjs
           version: pnpm run version
           commit: "chore(release): version packages"
