@@ -6,11 +6,17 @@ on:
   # A mano: relanza la publicación si GitHub perdió el evento de push de un merge (incidente del 2026-11-25:
   # el commit del fix quedó en main sin corrida). Hace lo mismo que el push.
   workflow_dispatch:
+    inputs:
+      repair_support_latest:
+        description: 'Repair support package latest tags (incident 2026-12-03)'
+        type: boolean
+        default: false
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
 jobs:
   release:
+    if: ${{ !inputs.repair_support_latest }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -51,3 +57,18 @@ jobs:
           # Solo para consultar etapas y para el fallback de staging. NO se llama
           # NODE_AUTH_TOKEN/NPM_TOKEN: asi el intento directo solo puede usar OIDC.
           NPM_STAGE_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  repair-support-latest:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.repair_support_latest && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: npm install -g npm@11.21.0 && npm --version
+      - run: node --test scripts/repair-support-latest.test.mjs
+      - run: node scripts/repair-support-latest.mjs
