@@ -15,6 +15,36 @@ in the browser or Node with rules published by the region.
 React bindings (cart, prices, images, SEO, sections, theme) live in
 [`@asteby/storefront-react`](../storefront-react).
 
+## UTM visit snapshots
+
+`@asteby/storefront/merchant` offers UTM capture. Calling it enables capture and
+reading by default; pass `enabled: false` to disable them according to the
+store's activation policy. Call capture on each client-side
+navigation as well as the initial visit. No capture runs automatically.
+
+```ts
+import { captureUtm, readUtm, clearUtm } from '@asteby/storefront/merchant'
+
+const options = { store: 'store-id', market: 'mx', enabled: consentGranted }
+captureUtm(options) // reads window.location.search; optionally pass a search string
+const attribution = readUtm(options) // snapshot or null
+clearUtm(options) // works even when disabled; call on consent withdrawal
+```
+
+Only `utm_source`, `utm_medium`, `utm_campaign`, `utm_content` and `utm_term`
+are retained, each trimmed and limited to 256 characters. A tagged visit
+replaces the whole previous snapshot; an untagged visit leaves it untouched.
+It expires 30 days after capture; set `ttlMs` to another positive duration in
+milliseconds and use the same policy when reading. Store and market are both
+required and isolate snapshots on the same origin. No click IDs or full URL are
+stored. `localStorage` is used by default; an optional `storage` adapter can
+be provided. If storage is blocked or unavailable, capture still returns the
+current tagged visit for immediate use, but cannot preserve it for later reads
+or navigation. An untagged visit or unavailable stored snapshot returns null.
+SSR without an explicit search string is safe and returns null. Values are
+untrusted and can themselves contain personal data: the caller must decide
+whether and where to transmit them and how to meet its privacy obligations.
+
 ## Install
 
 ```bash
