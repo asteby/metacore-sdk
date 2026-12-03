@@ -20,10 +20,24 @@ export function decision(data) {
 }
 
 async function metadata(name) {
-  const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}?repair=${Date.now()}`, { headers: { 'cache-control': 'no-cache' } });
+  const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}?repair=${Date.now()}`, { headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`Registry read failed for ${name}: ${response.status}`);
   const data = await response.json();
   return { versions: Object.keys(data.versions || {}), 'dist-tags': data['dist-tags'] };
+}
+
+export async function verifyLatest(name, read = metadata, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const attempts = 12;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const after = await read(name);
+    const latest = after?.['dist-tags']?.latest;
+    if (latest === target) return;
+    // Only the observed previous tag can be propagation delay. Never mask a
+    // concurrent change to another version as an eventually consistent read.
+    if (latest !== '1.1.0') throw new Error(`Unexpected post-write latest for ${name}: ${latest}`);
+    if (attempt < attempts) await sleep(5000);
+  }
+  throw new Error(`Registry did not show latest=${target} for ${name} after ${attempts} reads`);
 }
 
 async function main() {
@@ -36,8 +50,7 @@ async function main() {
     console.log(`${name}: promoting ${target} to latest`);
     const result = spawnSync('npm', ['dist-tag', 'add', `${name}@${target}`, 'latest', '--registry=https://registry.npmjs.org/'], { stdio: 'inherit' });
     if (result.status !== 0) throw new Error(`dist-tag failed for ${name}`);
-    const after = await metadata(name);
-    if (after['dist-tags'].latest !== target) throw new Error(`Unexpected post-write latest for ${name}: ${after['dist-tags'].latest}`);
+    await verifyLatest(name);
     console.log(`${name}: verified latest=${target}`);
   }
 }
