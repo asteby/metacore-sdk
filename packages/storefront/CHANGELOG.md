@@ -1,5 +1,11 @@
 # @asteby/storefront
 
+## 0.60.0
+
+### Minor Changes
+
+- 791714f: Implement the newsletter lead operation in the in-memory Storefront mock, including scope checks and idempotent retries.
+
 ## 0.59.0
 
 ### Minor Changes
