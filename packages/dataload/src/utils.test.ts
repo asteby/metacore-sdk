@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { plan, media } from './fixtures'
+import type { DataloadSourceInput } from './types'
 import {
   SourceFileError,
   canApply,
@@ -13,11 +14,22 @@ import {
   progressPercent,
   readSourceFile,
   summarizePlan,
+  withJsonBundlePath,
 } from './utils'
 
 const file = (name: string, text: string, size = text.length) => ({ name, size, text: async () => text })
 
 describe('utils', () => {
+  it('changes the rows path only for JSON and bundle sources', () => {
+    const json: DataloadSourceInput = { format: 'json', name: 'a.json', content: '{}' }
+    expect(withJsonBundlePath(json, ' products ')).toEqual({ ...json, format: 'bundle', path: 'products' })
+    expect(withJsonBundlePath({ format: 'bundle', name: 'a.json', uploadId: 'id', path: 'old' }, '')).toEqual({ format: 'json', name: 'a.json', uploadId: 'id' })
+    const csv: DataloadSourceInput = { format: 'csv', name: 'a.csv', content: 'sku' }
+    expect(withJsonBundlePath(csv, 'products')).toBe(csv)
+    // Guard future/backend source formats even before the SDK adds them to SourceFormat.
+    const future = { format: 'xlsx', name: 'a.xlsx', uploadId: 'id' } as unknown as DataloadSourceInput
+    expect(withJsonBundlePath(future, 'products')).toBe(future)
+  })
   it('treats the kernel zero time as absent', () => {
     expect(parseTime('0001-01-01T00:00:00Z')).toBeNull()
     expect(parseTime(undefined)).toBeNull()

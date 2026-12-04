@@ -24,6 +24,15 @@ const workerCodes = new Set<IWorkStoredZipErrorCode>(['invalid_zip', 'unsupporte
  * module. No parser or launcher integration is implied by this operation.
  */
 export function extractStoredIWorkIwaInWorker(file: Blob, options: IWorkWorkerOptions = {}): Promise<IWorkIwaComponent[]> {
+  return runIWorkWorker(file, options, () => new Worker(new URL('./iwork-stored-zip.worker.js', import.meta.url), { type: 'module' }))
+}
+
+/** Extract the supported bounded DEFLATE and nested ZIP layouts in a Worker. */
+export function extractBoundedIWorkIwaInWorker(file: Blob, options: IWorkWorkerOptions = {}): Promise<IWorkIwaComponent[]> {
+  return runIWorkWorker(file, options, () => new Worker(new URL('./iwork-zip.worker.js', import.meta.url), { type: 'module' }))
+}
+
+function runIWorkWorker(file: Blob, options: IWorkWorkerOptions, createWorker: () => Worker): Promise<IWorkIwaComponent[]> {
   return new Promise((resolve, reject) => {
     const fail = (code: IWorkWorkerErrorCode) => reject(new IWorkWorkerError(code))
     if (options.signal?.aborted) return fail('aborted')
@@ -34,7 +43,7 @@ export function extractStoredIWorkIwaInWorker(file: Blob, options: IWorkWorkerOp
     if (typeof Worker === 'undefined') return fail('unsupported')
     let worker: Worker
     try {
-      worker = new Worker(new URL('./iwork-stored-zip.worker.js', import.meta.url), { type: 'module' })
+      worker = createWorker()
     } catch { return fail('unsupported') }
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined

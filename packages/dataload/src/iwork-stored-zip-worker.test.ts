@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { extractStoredIWorkIwaInWorker } from './iwork-stored-zip-worker'
+import { extractBoundedIWorkIwaInWorker, extractStoredIWorkIwaInWorker } from './iwork-stored-zip-worker'
 import { IWORK_STORED_ZIP_LIMITS } from './iwork-stored-zip'
 
 class FakeWorker {
@@ -25,6 +25,16 @@ describe('stored iWork worker', () => {
     await expect(pending).resolves.toEqual(components)
     expect(worker.terminate).toHaveBeenCalledOnce()
     expect(worker.postMessage).toHaveBeenCalledOnce()
+  })
+
+  it('runs bounded DEFLATE extraction in its own cancellable Worker', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    const controller = new AbortController()
+    const pending = extractBoundedIWorkIwaInWorker(file(), { signal: controller.signal })
+    const worker = FakeWorker.last
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'aborted' })
+    expect(worker.terminate).toHaveBeenCalledOnce()
   })
 
   it('rejects oversized files and pre-aborted requests without starting a worker', async () => {

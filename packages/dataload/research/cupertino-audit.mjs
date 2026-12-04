@@ -12,6 +12,7 @@ const moduleAt = (relativePath) => pathToFileURL(join(resolve(packageDir), 'dist
 const { NumbersDocument, inflateRaw } = await import(moduleAt('index.js'))
 const { snappyUncompressBlock } = await import(moduleAt('base/snappy.js'))
 const { packDecimal128, decodeDecimal128 } = await import(moduleAt('tst/cellrecord.js'))
+const { ZipReader, buildZip } = await import(moduleAt('base/zip.js'))
 
 function inspect(path, synthetic) {
   try {
@@ -42,6 +43,26 @@ function inspect(path, synthetic) {
 
 console.log('synthetic', JSON.stringify(inspect(syntheticPath, true)))
 if (privatePath && privatePath !== '-') console.log('private', JSON.stringify(inspect(privatePath, false)))
+
+// Remove one synthetic table tile at a time in memory. Only counts are
+// reported; this is intentionally never run on the optional private file.
+try {
+  const zip = ZipReader.parse(readFileSync(syntheticPath))
+  const entries = zip.entries.filter((entry) => !entry.isDirectory).map((entry) => ({ name: entry.name, data: zip.read(entry) }))
+  const baseline = inspect(syntheticPath, true)
+  let tested = 0, loaded = 0, partialWithoutOpaque = 0, rejected = 0
+  for (const dropped of entries.filter((entry) => /\/Tile[^/]*\.iwa$/.test(entry.name))) {
+    tested++
+    try {
+      const doc = NumbersDocument.load(buildZip(entries.filter((entry) => entry !== dropped)))
+      let cells = 0
+      for (const sheet of doc.sheets()) for (const table of doc.tables(sheet.id)) cells += table.cells().length
+      loaded++
+      if ('cells' in baseline && cells < baseline.cells && !doc.store.components.some((component) => component.isOpaque)) partialWithoutOpaque++
+    } catch { rejected++ }
+  }
+  console.log('removedSyntheticTiles', JSON.stringify({ tested, loaded, partialWithoutOpaque, rejected }))
+} catch { console.log('removedSyntheticTiles', JSON.stringify({ failed: 1 })) }
 
 // These use small, artificial data only. expectedSize is not an enforced limit.
 const compressed = deflateRawSync(new Uint8Array(1024 * 1024))

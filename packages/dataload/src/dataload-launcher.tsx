@@ -17,9 +17,9 @@ import { MediaBackupPanel } from './media-backup-panel'
 import { OverridesEditor } from './overrides-editor'
 import { PlanReview, RunProgressView } from './plan-review'
 import { ReviewQueue } from './review-queue'
-import type { DataloadOverrides, DataloadRun, DataloadSourceInput } from './types'
+import type { DataloadOverrides, DataloadRun } from './types'
 import { STATE_TONE, Step, checkCls, fieldCls, fmtDate } from './ui'
-import { canApply, formatBytes } from './utils'
+import { canApply, formatBytes, withJsonBundlePath } from './utils'
 
 export interface DataloadLauncherProps extends DataloadUiProps {
   api: DataloadApi
@@ -142,26 +142,20 @@ export function DataloadLauncher({
   const isJson = !!fileName && fileName.toLowerCase().endsWith('.json')
 
   // The rows path only changes how the server reads the JSON: patch the source, never re-read or re-upload.
-  const withPath = (src: DataloadSourceInput, path: string): DataloadSourceInput => {
-    if (src.format === 'csv') return src
-    const p = path.trim()
-    const { path: _old, ...rest } = src
-    return p ? { ...rest, format: 'bundle', path: p } : { ...rest, format: 'json' }
-  }
   const load = async (f: File | undefined) => {
     setFileName(f?.name)
     launcher.setSource(undefined)
     const s = await file.pick(f)
-    if (s) launcher.setSource(withPath(s, bundlePath))
+    if (s) launcher.setSource(withJsonBundlePath(s, bundlePath))
   }
   const retryUpload = async () => {
     const s = await file.retry()
-    if (s) launcher.setSource(withPath(s, bundlePath))
+    if (s) launcher.setSource(withJsonBundlePath(s, bundlePath))
   }
   const onFile = (e: ChangeEvent<HTMLInputElement>) => void load(e.target.files?.[0])
   const onPath = (v: string) => {
     setBundlePath(v)
-    if (launcher.source) launcher.setSource(withPath(launcher.source, v))
+    if (launcher.source) launcher.setSource(withJsonBundlePath(launcher.source, v))
   }
   // Keep the hook's profile in sync with the default (first render only).
   if (profile && !launcher.profile) launcher.setProfile(profile)

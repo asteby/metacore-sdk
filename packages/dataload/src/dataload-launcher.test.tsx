@@ -61,6 +61,14 @@ describe('DataloadLauncher', () => {
     expect(api.dryRun).not.toHaveBeenCalled()
   })
 
+  it.each(['synthetic.numbers', 'synthetic.zip'])('keeps %s disabled until a fail-closed cell reader is available', async (name) => {
+    const api = fakeApi()
+    wrap(<DataloadLauncher api={api} showMedia={false} showHistory={false} />)
+    pick(/Archivo/, name, 'not-a-document')
+    await screen.findByText(/Formato no soportado/)
+    expect(api.dryRun).not.toHaveBeenCalled()
+  })
+
   it('shows the dry-run error from the server', async () => {
     const api = fakeApi({ dryRun: vi.fn(async () => { throw { response: { data: { message: 'perfil inválido' } } } }) })
     const notify = { success: vi.fn(), error: vi.fn() }

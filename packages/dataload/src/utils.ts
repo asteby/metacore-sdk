@@ -1,6 +1,7 @@
 import { formatBytes as formatBytesShared } from '@asteby/metacore-lib'
 import type {
   DataloadPlan,
+  DataloadSourceInput,
   InlineSourceInput,
   MediaBackupStatus,
   PlanAction,
@@ -107,6 +108,14 @@ export function mediaHealth(s: MediaBackupStatus | undefined): MediaHealth {
 }
 
 export const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024
+
+/** Apply a rows path only to JSON inputs, preserving other source formats. */
+export function withJsonBundlePath(src: DataloadSourceInput, path: string): DataloadSourceInput {
+  if (src.format !== 'json' && src.format !== 'bundle') return src
+  const p = path.trim()
+  const { path: _old, ...rest } = src
+  return p ? { ...rest, format: 'bundle', path: p } : { ...rest, format: 'json' }
+}
 
 export class SourceFileError extends Error {
   constructor(public code: 'too_large' | 'unsupported' | 'empty') {
