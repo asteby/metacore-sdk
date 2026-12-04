@@ -1,0 +1,68 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { extractStoredIWorkIwaInWorker } from './iwork-stored-zip-worker'
+import { IWORK_STORED_ZIP_LIMITS } from './iwork-stored-zip'
+
+class FakeWorker {
+  static last: FakeWorker
+  onmessage: ((event: MessageEvent<unknown>) => void) | null = null
+  onerror: (() => void) | null = null
+  onmessageerror: (() => void) | null = null
+  terminate = vi.fn()
+  postMessage = vi.fn()
+  constructor(_url: URL, _options: WorkerOptions) { FakeWorker.last = this }
+  respond(data: unknown) { this.onmessage?.({ data } as MessageEvent<unknown>) }
+}
+const file = () => new Blob(['test'])
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+describe('stored iWork worker', () => {
+  it('returns components and terminates after success', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    const pending = extractStoredIWorkIwaInWorker(file())
+    const worker = FakeWorker.last
+    const components = [{ path: 'Index/Document.iwa', data: new Uint8Array([1]) }]
+    worker.respond({ ok: true, components })
+    await expect(pending).resolves.toEqual(components)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    expect(worker.postMessage).toHaveBeenCalledOnce()
+  })
+
+  it('rejects oversized files and pre-aborted requests without starting a worker', async () => {
+    const workerConstructor = vi.fn()
+    vi.stubGlobal('Worker', workerConstructor)
+    const oversized = new Blob([new Uint8Array(IWORK_STORED_ZIP_LIMITS.inputBytes + 1)])
+    await expect(extractStoredIWorkIwaInWorker(oversized)).rejects.toMatchObject({ code: 'limit_exceeded' })
+    const ctrl = new AbortController(); ctrl.abort()
+    await expect(extractStoredIWorkIwaInWorker(file(), { signal: ctrl.signal })).rejects.toMatchObject({ code: 'aborted' })
+    expect(workerConstructor).not.toHaveBeenCalled()
+  })
+
+  it('terminates on cancellation and timeout', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    const ctrl = new AbortController()
+    const aborting = extractStoredIWorkIwaInWorker(file(), { signal: ctrl.signal })
+    const first = FakeWorker.last
+    ctrl.abort()
+    await expect(aborting).rejects.toMatchObject({ code: 'aborted' })
+    expect(first.terminate).toHaveBeenCalledOnce()
+    vi.useFakeTimers()
+    const timing = extractStoredIWorkIwaInWorker(file(), { timeoutMs: 5 })
+    const assertion = expect(timing).rejects.toMatchObject({ code: 'timeout' })
+    const second = FakeWorker.last
+    await vi.advanceTimersByTimeAsync(5)
+    await assertion
+    expect(second.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('sanitizes worker errors and handles absent Workers', async () => {
+    vi.stubGlobal('Worker', undefined)
+    await expect(extractStoredIWorkIwaInWorker(file())).rejects.toMatchObject({ code: 'unsupported' })
+    vi.stubGlobal('Worker', FakeWorker)
+    const pending = extractStoredIWorkIwaInWorker(file())
+    FakeWorker.last.respond({ ok: false, code: 'private-content' })
+    const error = await pending.catch((e: unknown) => e)
+    expect(String(error)).toBe('IWorkWorkerError: failed')
+    expect(JSON.stringify(error)).not.toContain('private-content')
+    expect(FakeWorker.last.terminate).toHaveBeenCalledOnce()
+  })
+})
