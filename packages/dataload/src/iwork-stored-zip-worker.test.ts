@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { extractBoundedIWorkIwaInWorker, extractStoredIWorkIwaInWorker } from './iwork-stored-zip-worker'
+import { extractBoundedIWorkIwaInWorker, extractStoredIWorkIwaInWorker, inspectIWorkTablesInWorker } from './iwork-stored-zip-worker'
 import { IWORK_STORED_ZIP_LIMITS } from './iwork-stored-zip'
 
 class FakeWorker {
@@ -35,6 +35,25 @@ describe('stored iWork worker', () => {
     controller.abort()
     await expect(pending).rejects.toMatchObject({ code: 'aborted' })
     expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('returns table metadata from the inspection Worker without cells', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    const pending = inspectIWorkTablesInWorker(file())
+    const inspection = { sheets: [], summary: { sheets: 0, tables: 0, tiles: 0, rows: 0, records: 0, nonemptyCells: 0 } }
+    FakeWorker.last.respond({ ok: true, inspection })
+    await expect(pending).resolves.toEqual(inspection)
+    expect(FakeWorker.last.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('propagates only the fixed graph error code from the inspection Worker', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    const pending = inspectIWorkTablesInWorker(file())
+    FakeWorker.last.respond({ ok: false, code: 'invalid_graph', detail: 'private-content' })
+    const error = await pending.catch((e: unknown) => e)
+    expect(String(error)).toBe('IWorkWorkerError: invalid_graph')
+    expect(JSON.stringify(error)).not.toContain('private-content')
+    expect(FakeWorker.last.terminate).toHaveBeenCalledOnce()
   })
 
   it('rejects oversized files and pre-aborted requests without starting a worker', async () => {

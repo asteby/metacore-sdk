@@ -3,6 +3,9 @@
 The raw DEFLATE implementation in `src/iwork-deflate.ts` is adapted from
 [cupertino-files 0.7.0](https://github.com/den-frie-vilje/cupertino-files/blob/3fe15ebd4ae23ec1d5b9bcb58839a7daed3134ec/src/base/inflate.ts),
 with output limits, validation and error handling modified for this package.
+The restricted IWA graph scanner in `src/iwork-graph.ts` also uses the
+field layouts and decoding work documented by cupertino-files 0.7.0. It is
+an independently scoped integrity subset, not a complete upstream fork.
 The original project is licensed under the following MIT license:
 
 MIT License

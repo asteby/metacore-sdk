@@ -1,0 +1,162 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { extractBoundedIWorkIwa } from './iwork-zip'
+import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, selectIWorkTable, validateIWorkTableGraph } from './iwork-graph'
+import type { IWorkIwaComponent } from './iwork-stored-zip'
+
+const bytes = (...parts: Uint8Array[]) => Buffer.concat(parts.map((part) => Buffer.from(part)))
+function v(value: number | bigint): Buffer {
+  let n = BigInt(value); const out: number[] = []
+  do { const byte = Number(n & 127n); n >>= 7n; out.push(byte | (n ? 128 : 0)) } while (n)
+  return Buffer.from(out)
+}
+const num = (field: number, value: number | bigint) => bytes(v(field * 8), v(value))
+const bin = (field: number, value: Uint8Array) => bytes(v(field * 8 + 2), v(value.length), value)
+const ref = (id: number) => num(1, id)
+function object(id: number, type: number, payload: Buffer): Buffer {
+  const info = bytes(num(1, id), bin(2, bytes(num(1, type), num(3, payload.length))))
+  return bytes(v(info.length), info, payload)
+}
+function decimal(value: bigint): Buffer {
+  const out = Buffer.alloc(16); let mantissa = value
+  for (let i = 0; i < 14; i++) { out[i] = Number(mantissa & 255n); mantissa >>= 8n }
+  const biased = 6176
+  out[14] = Number(mantissa & 1n) | ((biased & 127) << 1); out[15] = biased >> 7
+  return out
+}
+function record(type: number, flags: number, value: Buffer): Buffer {
+  const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
+  return bytes(header, value)
+}
+interface Options { missingTile?: boolean; missingString?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; formula?: boolean; duplicate?: boolean; badUtf8?: boolean }
+function tiny(options: Options = {}): IWorkIwaComponent[] {
+  const text = record(3, 8, Buffer.from([1, 0, 0, 0]))
+  const numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : 1, options.formula ? bytes(decimal(options.number ?? 0n), Buffer.alloc(4)) : decimal(options.number ?? 0n))
+  const offsets = Buffer.alloc(4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0); offsets.writeUInt16LE(text.length, 2)
+  const row = bytes(num(1, 0), num(2, options.badCount ? 1 : 2), bin(6, bytes(text, numberValue)), bin(7, offsets))
+  const tile = bytes(num(3, options.badTileCount ? 1 : 0), num(4, 1), bin(5, row))
+  const tileEntry = bytes(num(1, 0), bin(2, ref(5)))
+  const store = bytes(bin(3, bytes(bin(1, tileEntry), num(2, 256))), bin(4, ref(6)))
+  const model = bytes(bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2))
+  const listEntry = bytes(num(1, 1), bin(3, options.badUtf8 ? Buffer.from([0xff]) : Buffer.from('00012')))
+  const all = [
+    object(1, 1, bin(1, ref(2))), object(2, 2, bin(2, ref(3))), object(3, 6000, bin(2, ref(4))),
+    object(4, 6001, model), ...(options.missingTile ? [] : [object(5, 6002, tile)]),
+    ...(options.missingString ? [] : [object(6, 6005, bin(3, listEntry))]),
+  ]
+  if (options.duplicate) all.push(object(5, 6002, tile))
+  return [{ path: 'Index/Document.iwa', data: bytes(...all) }]
+}
+const fixture = (name: string) => extractBoundedIWorkIwa(readFileSync(new URL(`./__fixtures__/iwork/${name}`, import.meta.url)))
+
+/** Test-only: reconstruct the stored synthetic ZIP after removing one IWA. */
+function encodedSyntheticEntries(): { path: string; data: Buffer }[] {
+  const zip = readFileSync(new URL('./__fixtures__/iwork/synthetic.numbers', import.meta.url))
+  let end = zip.length - 22
+  while (end >= 0 && zip.readUInt32LE(end) !== 0x06054b50) end--
+  if (end < 0) throw new Error('invalid synthetic fixture')
+  let pos = zip.readUInt32LE(end + 16)
+  const count = zip.readUInt16LE(end + 10), entries: { path: string; data: Buffer }[] = []
+  for (let i = 0; i < count; i++) {
+    if (zip.readUInt32LE(pos) !== 0x02014b50 || zip.readUInt16LE(pos + 10) !== 0) throw new Error('invalid synthetic fixture')
+    const nameLength = zip.readUInt16LE(pos + 28), extra = zip.readUInt16LE(pos + 30), comment = zip.readUInt16LE(pos + 32)
+    const path = zip.subarray(pos + 46, pos + 46 + nameLength).toString('utf8')
+    const local = zip.readUInt32LE(pos + 42), size = zip.readUInt32LE(pos + 20)
+    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
+    if (path.endsWith('.iwa')) entries.push({ path, data: zip.subarray(start, start + size) })
+    pos += 46 + nameLength + extra + comment
+  }
+  return entries
+}
+function crc32(data: Uint8Array): number {
+  let crc = 0xffffffff
+  for (const byte of data) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+function storedZip(entries: { path: string; data: Buffer }[]): Buffer {
+  const localParts: Buffer[] = [], centralParts: Buffer[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const name = Buffer.from(entry.path), data = entry.data, crc = crc32(data)
+    const local = Buffer.alloc(30), central = Buffer.alloc(46)
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26)
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt32LE(crc, 16)
+    central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(name.length, 28); central.writeUInt32LE(offset, 42)
+    localParts.push(local, name, data); centralParts.push(central, name); offset += local.length + name.length + data.length
+  }
+  const directory = Buffer.concat(centralParts), end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...localParts, directory, end])
+}
+
+describe('experimental bounded Numbers graph scan', () => {
+  it('validates the multi-sheet and multi-table synthetic fixtures', () => {
+    expect(validateIWorkTableGraph(fixture('synthetic.numbers'))).toEqual({ sheets: 3, tables: 3, tiles: 3, rows: 36, records: 288, nonemptyCells: 18 })
+    expect(validateIWorkTableGraph(fixture('synthetic-multitable.numbers'))).toEqual({ sheets: 3, tables: 4, tiles: 4, rows: 46, records: 338, nonemptyCells: 20 })
+  })
+
+  it('requires an explicit sheet and table when the fixture is ambiguous', () => {
+    const inspection = inspectIWorkTables(fixture('synthetic-multitable.numbers'))
+    const sheet = inspection.sheets.find((s) => s.tables.length === 2)!
+    expect(sheet).toBeDefined()
+    expect(() => selectIWorkTable(inspection)).toThrow('selection_required')
+    expect(() => selectIWorkTable(inspection, { sheetId: sheet.id })).toThrow('selection_required')
+    expect(() => selectIWorkTable(inspection, { sheetId: sheet.id, tableId: 'unknown' })).toThrow('invalid_selection')
+    expect(selectIWorkTable(inspection, { sheetId: sheet.id, tableId: sheet.tables[1]!.id }).table.id).toBe(sheet.tables[1]!.id)
+  })
+
+  it('rejects missing referenced tiles, including the two that caused partial reads', () => {
+    const components = encodedSyntheticEntries()
+    let candidates = 0, rejected = 0
+    for (const entry of components) if (/\/Tile[^/]*\.iwa$/.test(entry.path)) {
+      candidates++
+      try { validateIWorkTableGraph(extractBoundedIWorkIwa(storedZip(components.filter((component) => component !== entry)))) } catch (error) {
+        expect(error).toBeInstanceOf(IWorkGraphError)
+        expect(String(error)).toBe('IWorkGraphError: invalid_graph')
+        rejected++
+      }
+    }
+    expect(candidates).toBe(7)
+    expect(rejected).toBe(3)
+  })
+
+  it('validates row counts, references, offsets, and exact numeric representation', () => {
+    expect(validateIWorkTableGraph(tiny())).toEqual({ sheets: 1, tables: 1, tiles: 1, rows: 1, records: 2, nonemptyCells: 2 })
+    for (const options of [{ missingTile: true }, { missingString: true }, { badCount: true }, { badRows: true }, { badOffset: true }, { duplicate: true }, { badUtf8: true }]) {
+      expect(() => validateIWorkTableGraph(tiny(options))).toThrow('invalid_graph')
+    }
+  })
+
+  it('fails closed for error cells, formula records and lossy decimal values', () => {
+    for (const options of [{ cellType: 8 }, { formula: true }, { number: 9007199254740993n }, { cellType: 5 }, { badTileCount: true }]) {
+      expect(() => validateIWorkTableGraph(tiny(options))).toThrow('unsupported_variant')
+    }
+  })
+
+  it('bounds inputs and sanitizes malformed errors', () => {
+    const entry = tiny()[0]!
+    expect(() => validateIWorkTableGraph(new Array(IWORK_GRAPH_LIMITS.components + 1).fill(entry))).toThrow('limit_exceeded')
+    expect(() => validateIWorkTableGraph([{ path: `Index/${'x'.repeat(4096)}.iwa`, data: new Uint8Array() }])).toThrow('limit_exceeded')
+    expect(() => validateIWorkTableGraph([entry, { path: 'Index/Document.iwa', data: new Uint8Array() }])).toThrow('invalid_graph')
+    expect(() => validateIWorkTableGraph(tiny({ tooManyRows: true }))).toThrow('limit_exceeded')
+    expect(() => validateIWorkTableGraph(tiny({ tooManyColumns: true }))).toThrow('limit_exceeded')
+    const oversizedInfo = Buffer.alloc((IWORK_GRAPH_LIMITS.fields + 1) * 2)
+    for (let i = 0; i < oversizedInfo.length; i += 2) { oversizedInfo[i] = 8; oversizedInfo[i + 1] = 1 }
+    expect(() => validateIWorkTableGraph([{ path: 'Index/Document.iwa', data: bytes(v(oversizedInfo.length), oversizedInfo) }])).toThrow('limit_exceeded')
+    const noLength = bytes(num(1, 1), bin(2, num(1, 1)))
+    expect(() => validateIWorkTableGraph([{ path: 'Index/Document.iwa', data: bytes(v(noLength.length), noLength) }])).toThrow('invalid_graph')
+    const hiddenTable = bytes(num(1, 9), bin(2, bytes(num(1, 999), num(3, 0))), bin(2, bytes(num(1, 6000), num(3, 0))))
+    expect(() => validateIWorkTableGraph([{ path: 'Index/Document.iwa', data: bytes(v(hiddenTable.length), hiddenTable) }])).toThrow('unsupported_variant')
+    try { validateIWorkTableGraph([{ path: 'private-path', data: Buffer.from('private-content') }]) } catch (error) {
+      expect(error).toBeInstanceOf(IWorkGraphError)
+      expect(JSON.stringify(error)).not.toContain('private')
+      return
+    }
+    throw new Error('expected rejection')
+  })
+})
