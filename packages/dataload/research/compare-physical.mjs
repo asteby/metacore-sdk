@@ -3,8 +3,9 @@
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { extractBoundedIWorkIwa } from '../dist/iwork-zip.js'
-import { inspectIWorkTables, readIWorkPhysicalCellsForResearch, readIWorkProjectedForResearch } from '../dist/iwork-graph.js'
-import { iworkTableToProfileRows, iworkTableToRows, iworkTableToRowsForResearch } from '../dist/iwork-rows.js'
+import { inspectIWorkTables, readIWorkPhysicalCellsForResearch } from '../dist/iwork-graph.js'
+import { iworkTableToRows, iworkTableToRowsForResearch } from '../dist/iwork-rows.js'
+import { prepareIWorkPreview } from '../dist/iwork-preview.js'
 
 if (process.env.IWORK_COMPARISON_CHILD !== '1' || process.argv.length !== 3) process.exit(2)
 try {
@@ -54,13 +55,12 @@ try {
   const projectedPreviewDigests = projected.originalRows.map((row) => rowDigest(new Map(projected.headers.map((key, column) => [column, row[key]])), profileColumns.length))
   const inspection = inspectIWorkTables(components)
   if (inspection.sheets.length !== 1 || inspection.sheets[0].tables.length !== 1) throw new Error('ambiguous')
-  const checked = readIWorkProjectedForResearch(components, { sheetId: inspection.sheets[0].id, tableId: table.id, columns: profileColumns })
-  const profile = iworkTableToProfileRows({ ...checked.table, cells: checked.cells }, { requireUniqueIdentifiers: true, columns: [
+  const profile = prepareIWorkPreview(input, { sheetId: inspection.sheets[0].id, tableId: table.id, columns: profileColumns }, { requireUniqueIdentifiers: true, columns: [
     { sourceHeader: converted.headers[ids[0]], role: 'identifier', numericIdentifierPolicy: 'safe_nonnegative_integer' },
     { sourceHeader: converted.headers[descriptions[0]], role: 'text' },
     ...quantityColumns.map((column) => ({ sourceHeader: converted.headers[column], role: 'quantity', missingTextValues: ['#N/D'] })),
   ] })
-  const profileDigests = profile.rows.map((row) => rowDigest(new Map(profile.headers.map((key, column) => [column, row[key]])), profileColumns.length))
+  const profileDigests = JSON.parse(profile.json).map((row) => rowDigest(new Map(profile.headers.map((key, column) => [column, row[key]])), profileColumns.length))
   const profilePreviewDigests = profile.originalRows.map((row) => rowDigest(new Map(profile.headers.map((key, column) => [column, row[key]])), profileColumns.length))
   process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests, missingJsonDigests, previewDigests, projectedDigests, projectedPreviewDigests, profileDigests, profilePreviewDigests, quantityColumns, profileColumns }))
 } catch {

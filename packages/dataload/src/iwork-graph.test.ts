@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { extractBoundedIWorkIwa } from './iwork-zip'
-import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkMergesForResearch, readIWorkPhysicalCellsForResearch, readIWorkProjectedForResearch, selectIWorkTable, validateIWorkCellCombinations, validateIWorkFormats, validateIWorkMerges, validateIWorkProjectedCellCombinations, validateIWorkTableGraph } from './iwork-graph'
+import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkMergesForResearch, readIWorkPhysicalCellsForResearch, readIWorkProjectedSubset, selectIWorkTable, validateIWorkCellCombinations, validateIWorkFormats, validateIWorkMerges, validateIWorkProjectedCellCombinations, validateIWorkTableGraph } from './iwork-graph'
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 
 const bytes = (...parts: Uint8Array[]) => Buffer.concat(parts.map((part) => Buffer.from(part)))
@@ -163,13 +163,13 @@ describe('experimental bounded Numbers graph scan', () => {
   it('projects only selected cells after rejecting active or unknown table semantics', () => {
     const base: Options = { semantics: 'ok', format: 'ok', mergeSupport: true }
     const selection = { sheetId: '2', tableId: '4', columns: [0] }
-    expect(readIWorkProjectedForResearch(tiny(base), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
-    expect(readIWorkProjectedForResearch(tiny({ ...base, semantics: 'uidPacked' }), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
+    expect(readIWorkProjectedSubset(tiny(base), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
+    expect(readIWorkProjectedSubset(tiny({ ...base, semantics: 'uidPacked' }), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
     for (const mode of ['category', 'filter', 'hidden', 'hiddenHeader', 'headerCount', 'pivot', 'unknown', 'missing', 'rowVersion', 'tileVersion', 'tree', 'uidSize', 'uidInverse', 'uidDuplicate', 'legacyValue', 'legacyMissing', 'legacyOffset'] as const) {
-      expect(() => readIWorkProjectedForResearch(tiny({ ...base, semantics: mode }), selection)).toThrow(IWorkGraphError)
+      expect(() => readIWorkProjectedSubset(tiny({ ...base, semantics: mode }), selection)).toThrow(IWorkGraphError)
     }
-    expect(() => readIWorkProjectedForResearch(tiny({ ...base, format: 'reserved' }), selection)).toThrow('unsupported_cell_metadata')
-    expect(readIWorkProjectedForResearch(tiny({ ...base, format: 'reserved' }), { ...selection, columns: [1] }).cells).toEqual([{ row: 0, column: 1, value: 0 }])
+    expect(() => readIWorkProjectedSubset(tiny({ ...base, format: 'reserved' }), selection)).toThrow('unsupported_cell_metadata')
+    expect(readIWorkProjectedSubset(tiny({ ...base, format: 'reserved' }), { ...selection, columns: [1] }).cells).toEqual([{ row: 0, column: 1, value: 0 }])
   })
 
   it('keeps the synthetic multi-table fixture closed when its cell metadata is unvalidated', () => {
@@ -177,7 +177,7 @@ describe('experimental bounded Numbers graph scan', () => {
     const sheet = inspectIWorkTables(components).sheets[0]!
     expect(sheet.tables).toHaveLength(2)
     for (const table of sheet.tables) {
-      expect(() => readIWorkProjectedForResearch(components, { sheetId: sheet.id, tableId: table.id, columns: [0] })).toThrow('unsupported_cell_metadata')
+      expect(() => readIWorkProjectedSubset(components, { sheetId: sheet.id, tableId: table.id, columns: [0] })).toThrow('unsupported_cell_metadata')
     }
   })
   it('validates the multi-sheet and multi-table synthetic fixtures', () => {

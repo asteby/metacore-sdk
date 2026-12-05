@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DataloadLauncher } from './dataload-launcher'
 import { MediaBackupPanel } from './media-backup-panel'
 import { DATALOAD_MESSAGES_EN_US, DATALOAD_MESSAGES_ES_MX } from './messages'
 import { media, plan, run } from './fixtures'
 import { fakeApi, wrap } from './test-utils'
 import * as iworkWorker from './iwork-stored-zip-worker'
+import * as previewWorker from './iwork-preview-worker'
+import { prepareIWorkPreview } from './iwork-preview'
 import { readFileSync } from 'node:fs'
 import { extractBoundedIWorkIwa } from './iwork-zip'
 import { inspectIWorkTables, readIWorkPhysicalCellsForResearch } from './iwork-graph'
@@ -19,6 +22,12 @@ const pick = (label: RegExp, name: string, content: string) => {
   const f = new File([content], name, { type: 'text/csv' })
   fireEvent.change(input, { target: { files: [f] } })
 }
+const previewMapping = { requireUniqueIdentifiers: true, columns: [
+  { sourceHeader: 'SKU', role: 'identifier' as const, numericIdentifierPolicy: 'safe_nonnegative_integer' as const },
+  { sourceHeader: 'Description', role: 'text' as const },
+  { sourceHeader: 'Quantity', role: 'quantity' as const, missingTextValues: ['#N/D'] },
+  { sourceHeader: 'Reserve', role: 'quantity' as const, missingTextValues: ['#N/D'] },
+] }
 
 describe('DataloadLauncher', () => {
   it('walks pick -> dry-run -> diff -> apply -> finished', async () => {
@@ -117,6 +126,138 @@ describe('DataloadLauncher', () => {
     expect(table.value).toBe(multi.tables[1]!.id)
     expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true)
     expect(api.dryRun).not.toHaveBeenCalled()
+    expect(api.execute).not.toHaveBeenCalled()
+  })
+
+  it('selects a supported Numbers table and simulates projected rows without allowing apply', async () => {
+    const fixtureBytes = readFileSync('src/__fixtures__/iwork/synthetic-preview-multitable.numbers')
+    const inspection = inspectIWorkTables(extractBoundedIWorkIwa(fixtureBytes)), sheet = inspection.sheets[0]!
+    const api = fakeApi()
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockImplementation(async (file) => inspectIWorkTables(extractBoundedIWorkIwa(new Uint8Array(await file.arrayBuffer()))))
+    vi.spyOn(previewWorker, 'prepareIWorkPreviewInWorker').mockImplementation(async (file, selection, profile) => prepareIWorkPreview(new Uint8Array(await file.arrayBuffer()), selection, profile))
+    wrap(<DataloadLauncher api={api} defaultProfile='catalogo' capabilities={{ inspectNumbers: true, previewNumbers: true, launch: true }} numbersPreviewProfiles={[{ profile: 'catalogo@1', sourceColumns: [0, 1, 2, 3], mapping: previewMapping, unavailableFields: ['Observation'] }]} showMedia={false} showHistory={false} showReviews={false} />)
+    await waitFor(() => expect(screen.getByRole('option', { name: /catalogo/ })).toBeTruthy())
+    const original = new File([fixtureBytes], 'synthetic.numbers')
+    const input = screen.getByLabelText(/Archivo/) as HTMLInputElement
+    fireEvent.change(input, { target: { files: [original] } })
+    fireEvent.change(await screen.findByLabelText('Hoja Numbers'), { target: { value: sheet.id } })
+    const table = screen.getByLabelText('Tabla Numbers') as HTMLSelectElement
+    expect(table.value).toBe('')
+    expect(table.options.length).toBe(3)
+    fireEvent.change(table, { target: { value: sheet.tables[1]!.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar vista previa' }))
+    await screen.findByText(/Las columnas excluidas no están disponibles/)
+    expect(screen.getByText(/Observation/)).toBeTruthy()
+    expect(screen.getByText(/456 \(Identificador numérico\)/)).toBeTruthy()
+    expect(screen.getByText('#N/D')).toBeTruthy()
+    expect(input.files?.[0]).toBe(original)
+    const button = screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => expect(api.dryRun).toHaveBeenCalledTimes(1))
+    const source = vi.mocked(api.dryRun).mock.calls[0]![0].source as { format: string; content: string }
+    expect(source.format).toBe('json')
+    expect(JSON.parse(source.content)).toEqual([
+      { SKU: '00012', Description: 'Synthetic A', Quantity: 0, Reserve: null },
+      { SKU: '456', Description: 'Synthetic B', Quantity: null, Reserve: 0 },
+    ])
+    expect(source.content).not.toContain('Synthetic note')
+    await screen.findByText('SKU-2')
+    expect((screen.getByRole('button', { name: 'Aplicar carga' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar carga' }))
+    expect(api.execute).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Tabla Numbers'), { target: { value: sheet.tables[0]!.id } })
+    expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByText(/Identificador numérico/)).toBeNull()
+  })
+
+  it('cancels a pending Numbers preview and discards a late Worker response', async () => {
+    const bytes = readFileSync('src/__fixtures__/iwork/synthetic-preview-multitable.numbers')
+    const sheet = inspectIWorkTables(extractBoundedIWorkIwa(bytes)).sheets[0]!
+    const api = fakeApi()
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockResolvedValue(inspectIWorkTables(extractBoundedIWorkIwa(bytes)))
+    let resolve!: (value: ReturnType<typeof prepareIWorkPreview>) => void
+    const worker = vi.spyOn(previewWorker, 'prepareIWorkPreviewInWorker').mockImplementation(() => new Promise((r) => { resolve = r }))
+    wrap(<DataloadLauncher api={api} defaultProfile='catalogo' capabilities={{ inspectNumbers: true, previewNumbers: true, launch: true }} numbersPreviewProfiles={[{ profile: 'catalogo@1', sourceColumns: [0, 1, 2, 3], mapping: previewMapping }]} showMedia={false} showHistory={false} showReviews={false} />)
+    await waitFor(() => expect(screen.getByRole('option', { name: /catalogo/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText(/Archivo/), { target: { files: [new File([bytes], 'synthetic.numbers')] } })
+    fireEvent.change(await screen.findByLabelText('Hoja Numbers'), { target: { value: sheet.id } })
+    fireEvent.change(screen.getByLabelText('Tabla Numbers'), { target: { value: sheet.tables[0]!.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar vista previa' }))
+    const signal = worker.mock.calls[0]?.[3]?.signal
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(signal?.aborted).toBe(true)
+    resolve(prepareIWorkPreview(bytes, { sheetId: sheet.id, tableId: sheet.tables[0]!.id, columns: [0, 1, 2, 3] }, previewMapping))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true))
+    expect(screen.queryByText(/Identificador numérico/)).toBeNull()
+    expect(api.dryRun).not.toHaveBeenCalled()
+    expect(api.execute).not.toHaveBeenCalled()
+  })
+
+  it('does not expose a backend error containing private data for a Numbers dry-run', async () => {
+    const bytes = readFileSync('src/__fixtures__/iwork/synthetic-preview-multitable.numbers')
+    const inspection = inspectIWorkTables(extractBoundedIWorkIwa(bytes)), sheet = inspection.sheets[0]!
+    const api = fakeApi({ dryRun: vi.fn(async () => { throw new Error('private server value') }) })
+    const notify = { success: vi.fn(), error: vi.fn() }
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockResolvedValue(inspection)
+    vi.spyOn(previewWorker, 'prepareIWorkPreviewInWorker').mockImplementation(async (file, selection, profile) => prepareIWorkPreview(new Uint8Array(await file.arrayBuffer()), selection, profile))
+    const { container } = wrap(<DataloadLauncher api={api} notify={notify} defaultProfile='catalogo' capabilities={{ inspectNumbers: true, previewNumbers: true }} numbersPreviewProfiles={[{ profile: 'catalogo@1', sourceColumns: [0, 1, 2, 3], mapping: previewMapping }]} showMedia={false} showHistory={false} showReviews={false} />)
+    await waitFor(() => expect(screen.getByRole('option', { name: /catalogo/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText(/Archivo/), { target: { files: [new File([bytes], 'synthetic.numbers')] } })
+    fireEvent.change(await screen.findByLabelText('Hoja Numbers'), { target: { value: sheet.id } })
+    fireEvent.change(screen.getByLabelText('Tabla Numbers'), { target: { value: sheet.tables[0]!.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar vista previa' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Simular carga' }))
+    await screen.findByText('No se pudo simular la carga.')
+    expect(notify.error).toHaveBeenCalledWith('No se pudo simular la carga.')
+    expect(container.textContent).not.toContain('private server value')
+    expect(api.execute).not.toHaveBeenCalled()
+  })
+
+  it('reports an unsupported preview without leaking the error and keeps table selection available', async () => {
+    const bytes = readFileSync('src/__fixtures__/iwork/synthetic-preview-multitable.numbers')
+    const inspection = inspectIWorkTables(extractBoundedIWorkIwa(bytes)), sheet = inspection.sheets[0]!
+    const api = fakeApi()
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockResolvedValue(inspection)
+    vi.spyOn(previewWorker, 'prepareIWorkPreviewInWorker').mockRejectedValue(new Error('private source value'))
+    const { container } = wrap(<DataloadLauncher api={api} defaultProfile='catalogo' capabilities={{ inspectNumbers: true, previewNumbers: true }} numbersPreviewProfiles={[{ profile: 'catalogo@1', sourceColumns: [0, 1, 2, 3], mapping: previewMapping }]} showMedia={false} showHistory={false} showReviews={false} />)
+    await waitFor(() => expect(screen.getByRole('option', { name: /catalogo/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText(/Archivo/), { target: { files: [new File([bytes], 'synthetic.numbers')] } })
+    fireEvent.change(await screen.findByLabelText('Hoja Numbers'), { target: { value: sheet.id } })
+    fireEvent.change(screen.getByLabelText('Tabla Numbers'), { target: { value: sheet.tables[0]!.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar vista previa' }))
+    await screen.findByText(/No se pudo preparar la selección/)
+    expect(container.textContent).not.toContain('private source value')
+    expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Tabla Numbers'), { target: { value: sheet.tables[1]!.id } })
+    expect(screen.queryByText(/No se pudo preparar la selección/)).toBeNull()
+    expect(api.dryRun).not.toHaveBeenCalled()
+  })
+
+  it('keeps apply disabled if Numbers capability is revoked during a pending dry-run', async () => {
+    const bytes = readFileSync('src/__fixtures__/iwork/synthetic-preview-multitable.numbers')
+    const inspection = inspectIWorkTables(extractBoundedIWorkIwa(bytes)), sheet = inspection.sheets[0]!
+    let finish!: (value: { plan: typeof plan; run: ReturnType<typeof run> }) => void
+    const api = fakeApi({ dryRun: vi.fn(() => new Promise((resolve) => { finish = resolve })) })
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockResolvedValue(inspection)
+    vi.spyOn(previewWorker, 'prepareIWorkPreviewInWorker').mockImplementation(async (file, selection, profile) => prepareIWorkPreview(new Uint8Array(await file.arrayBuffer()), selection, profile))
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const profiles = [{ profile: 'catalogo@1', sourceColumns: [0, 1, 2, 3], mapping: previewMapping }]
+    const view = (enabled: boolean) => <QueryClientProvider client={qc}><DataloadLauncher api={api} defaultProfile='catalogo' capabilities={{ inspectNumbers: enabled, previewNumbers: enabled, launch: true }} numbersPreviewProfiles={profiles} showMedia={false} showHistory={false} showReviews={false} /></QueryClientProvider>
+    const mounted = render(view(true))
+    await waitFor(() => expect(screen.getByRole('option', { name: /catalogo/ })).toBeTruthy())
+    fireEvent.change(screen.getByLabelText(/Archivo/), { target: { files: [new File([bytes], 'synthetic.numbers')] } })
+    fireEvent.change(await screen.findByLabelText('Hoja Numbers'), { target: { value: sheet.id } })
+    fireEvent.change(screen.getByLabelText('Tabla Numbers'), { target: { value: sheet.tables[0]!.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar vista previa' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Simular carga' }))
+    await waitFor(() => expect(api.dryRun).toHaveBeenCalledTimes(1))
+    mounted.rerender(view(false))
+    finish({ plan, run: run({ mode: 'dry_run' }) })
+    await screen.findByText('SKU-2')
+    expect((screen.getByRole('button', { name: 'Aplicar carga' }) as HTMLButtonElement).disabled).toBe(true)
     expect(api.execute).not.toHaveBeenCalled()
   })
 

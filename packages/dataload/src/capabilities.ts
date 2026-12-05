@@ -18,6 +18,8 @@ export interface DataloadCapabilities {
   editOverrides: boolean
   /** Opt in to experimental Numbers sheet/table inspection; import remains unavailable. */
   inspectNumbers?: boolean
+  /** Opt in to restricted Numbers dry-run preview; never enables apply. */
+  previewNumbers?: boolean
 }
 
 export const ALL_CAPABILITIES: DataloadCapabilities = {
@@ -28,6 +30,7 @@ export const ALL_CAPABILITIES: DataloadCapabilities = {
   verifyMedia: true,
   editOverrides: true,
   inspectNumbers: false,
+  previewNumbers: false,
 }
 
 /**
@@ -45,5 +48,6 @@ export function resolveCapabilities(c?: Partial<DataloadCapabilities>): Dataload
     verifyMedia: !!c.verifyMedia,
     editOverrides: !!c.editOverrides,
     inspectNumbers: !!c.inspectNumbers,
+    previewNumbers: !!c.previewNumbers,
   }
 }

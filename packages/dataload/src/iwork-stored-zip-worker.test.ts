@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { extractBoundedIWorkIwaInWorker, extractStoredIWorkIwaInWorker, inspectIWorkTablesInWorker } from './iwork-stored-zip-worker'
 import { IWORK_STORED_ZIP_LIMITS } from './iwork-stored-zip'
+import { prepareIWorkPreviewInWorker } from './iwork-preview-worker'
 
 class FakeWorker {
   static last: FakeWorker
@@ -16,6 +17,22 @@ const file = () => new Blob(['test'])
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('stored iWork worker', () => {
+  it('cancels the preview Worker and never exposes its errors', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    const selection = { sheetId: '1', tableId: '2', columns: [0] }
+    const profile = { requireUniqueIdentifiers: true, columns: [{ sourceHeader: 'SKU', role: 'identifier' as const }] }
+    const controller = new AbortController()
+    const pending = prepareIWorkPreviewInWorker(file(), selection, profile, { signal: controller.signal })
+    const worker = FakeWorker.last
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'aborted' })
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    const failed = prepareIWorkPreviewInWorker(file(), selection, profile)
+    FakeWorker.last.respond({ ok: false, detail: 'private data' })
+    const error = await failed.catch((e: unknown) => e)
+    expect(String(error)).toBe('IWorkWorkerError: failed')
+    expect(JSON.stringify(error)).not.toContain('private data')
+  })
   it('returns components and terminates after success', async () => {
     vi.stubGlobal('Worker', FakeWorker)
     const pending = extractStoredIWorkIwaInWorker(file())

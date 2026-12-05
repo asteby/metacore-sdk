@@ -1,14 +1,14 @@
 /**
  * Experimental, fail-closed integrity scan for the measured Numbers v5 subset.
  * Format field layouts are informed by cupertino-files 0.7.0 (MIT); see
- * THIRD-PARTY-NOTICES.md. This scanner does not expose cell contents and is
- * not a complete Numbers parser or an authorization to import.
+ * THIRD-PARTY-NOTICES.md. Inspection returns metadata only; the restricted
+ * projection is intended for explicit dry-run preview, not general import.
  */
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 import { validateIWorkMergeRanges, type IWorkMergeRange } from './iwork-rows'
 
 /** Version of the measured, deliberately restricted v5 integrity subset. */
-export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-6'
+export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-7'
 export const IWORK_GRAPH_LIMITS = Object.freeze({
   componentBytes: 16 * 1024 * 1024,
   components: 1024,
@@ -671,12 +671,11 @@ export function validateIWorkProjectedCellCombinations(input: readonly IWorkIwaC
 }
 
 /**
- * Research-only projection. In addition to record/format/merge checks, reject
- * the known active table-level category, filter, hidden, pivot and spill
- * encodings. Further table-level encodings have not yet been verified: do
- * not use this result as an import source or export it from the package root.
+ * Project a deliberately restricted v5 subset, rejecting active or unknown
+ * categories, filters, hidden states, pivots, spills, storage and cell forms.
+ * This is not a general Numbers reader and is kept internal to the package.
  */
-export function readIWorkProjectedForResearch(input: readonly IWorkIwaComponent[], selection: { sheetId: string; tableId: string; columns: readonly number[] }): { table: IWorkTableDescriptor; cells: PhysicalCell[] } {
+export function readIWorkProjectedSubset(input: readonly IWorkIwaComponent[], selection: { sheetId: string; tableId: string; columns: readonly number[] }): { table: IWorkTableDescriptor; cells: PhysicalCell[] } {
   try {
     if (!Array.isArray(input) || input.length > IWORK_GRAPH_LIMITS.components) return exceeded()
     let total = 0
