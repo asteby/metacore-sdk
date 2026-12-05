@@ -1,5 +1,11 @@
 # @asteby/metacore-dataload
 
+## 0.2.0
+
+### Minor Changes
+
+- 7849ea6: Add opt-in Numbers and iWork ZIP dry-run preview with bounded decoding, explicit table and column selection, and typed identifiers. Applying Numbers sources remains disabled.
+
 ## 0.1.4
 
 ### Patch Changes
