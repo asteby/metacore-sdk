@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { iworkTableToRows, IWorkRowsError, validateIWorkBasicFormat, validateIWorkMergeRanges, type IWorkSourceTable } from './iwork-rows'
+import { iworkTableToProfileRows, iworkTableToRows, iworkTableToRowsForResearch, IWorkRowsError, validateIWorkBasicFormat, validateIWorkMergeRanges, type IWorkImportProfile, type IWorkSourceTable } from './iwork-rows'
 import { extractBoundedIWorkIwa } from './iwork-zip'
 import { inspectIWorkTables, readIWorkPhysicalCellsForResearch } from './iwork-graph'
 
@@ -27,7 +27,7 @@ describe('typed iWork row conversion', () => {
   })
 
   it('maps an explicitly configured missing marker to null without converting zero or losing the source kind', () => {
-    const converted = iworkTableToRows(table(), { textOnlyColumns: [0], missingTextValues: ['#N/D'] })
+    const converted = iworkTableToRowsForResearch(table(), { textOnlyColumns: [0], missingTextByColumn: [{ column: 2, values: ['#N/D'] }] })
     expect(JSON.parse(JSON.stringify(converted.rows))).toEqual([
       { sku: '00012', price: 0, note: null },
       { sku: '456', price: null, note: '' },
@@ -35,10 +35,61 @@ describe('typed iWork row conversion', () => {
     ])
     expect(converted.sourceKinds[0]).toEqual(['text', 'number', 'text'])
     expect(converted.sourceKinds[1]).toEqual(['text', 'missing', 'text'])
+    expect(converted.originalRows[0]).toMatchObject({ sku: '00012', price: 0, note: '#N/D' })
+    const mixed = table(); mixed.cells = [...mixed.cells, { row: 3, column: 0, value: '#N/D' }]
+    const projected = iworkTableToRowsForResearch(mixed, { missingTextByColumn: [{ column: 2, values: ['#N/D'] }] })
+    expect(projected.rows[3 - 1]?.sku).toBe('#N/D')
+    expect(projected.originalRows[0]?.note).toBe('#N/D')
     expect(iworkTableToRows(table()).rows[0]?.note).toBe('#N/D')
-    expect(() => iworkTableToRows(table(), { missingTextValues: ['#N/D', '#N/D'] })).toThrow('invalid_table')
-    expect(() => iworkTableToRows(table(), { missingTextValues: ['x'.repeat(257)] })).toThrow('invalid_table')
-    expect(() => iworkTableToRows(table(), { missingTextValues: Array(129).fill('x') })).toThrow('limit_exceeded')
+    expect(() => iworkTableToRows(table(), { missingTextByColumn: [{ column: 2, values: ['#N/D'] }] } as never)).toThrow('invalid_table')
+    expect(() => iworkTableToRowsForResearch(table(), { missingTextByColumn: [{ column: 2, values: ['#N/D', '#N/D'] }] })).toThrow('invalid_table')
+    expect(() => iworkTableToRowsForResearch(table(), { missingTextByColumn: [{ column: 2, values: ['x'.repeat(257)] }] })).toThrow('invalid_table')
+    expect(() => iworkTableToRowsForResearch(table(), { missingTextByColumn: [{ column: 3, values: ['#N/D'] }] })).toThrow('invalid_table')
+    expect(() => iworkTableToRowsForResearch(table(), { missingTextByColumn: [{ column: 2, values: ['#N/D'] }, { column: 2, values: [] }] })).toThrow('invalid_table')
+    expect(() => iworkTableToRowsForResearch(table(), { missingTextByColumn: [{ column: 2, values: Array.from({ length: 129 }, (_, i) => `${i}`) }] })).toThrow('limit_exceeded')
+  })
+
+  it('projects only explicit columns while retaining original rows and source-column mapping', () => {
+    const result = iworkTableToRowsForResearch(table(), { columns: [2, 0], textOnlyColumns: [0], missingTextByColumn: [{ column: 2, values: ['#N/D'] }] })
+    expect(result.headers).toEqual(['note', 'sku'])
+    expect(result.sourceColumns).toEqual([2, 0])
+    expect(result.rows[0]).toEqual({ note: null, sku: '00012' })
+    expect(result.originalRows[0]).toEqual({ note: '#N/D', sku: '00012' })
+    expect(result.sourceKinds[0]).toEqual(['text', 'text'])
+    expect('price' in result.rows[0]!).toBe(false)
+    for (const columns of [[], [0, 0], [-1], [3]]) {
+      expect(() => iworkTableToRows(table(), { columns })).toThrow('invalid_table')
+    }
+    expect(() => iworkTableToRows(table(), { columns: [0], textOnlyColumns: [1] })).toThrow('invalid_table')
+    expect(() => iworkTableToRowsForResearch(table(), { columns: [0], missingTextByColumn: [{ column: 2, values: ['#N/D'] }] })).toThrow('invalid_table')
+    const malformed = table(); malformed.cells = [...malformed.cells, { row: 0, column: 2, value: 'duplicate' }]
+    expect(() => iworkTableToRows(malformed, { columns: [0] })).toThrow('invalid_table')
+  })
+
+  it('applies an explicit profile marker only to a mapped quantity column', () => {
+    const profile: IWorkImportProfile = { columns: [
+      { sourceHeader: 'sku', role: 'identifier' },
+      { sourceHeader: 'price', role: 'quantity', missingTextValues: ['#N/D'] },
+      { sourceHeader: 'note', role: 'text' },
+    ] }
+    const input = table(); input.cells = [...input.cells, { row: 2, column: 1, value: '#N/D' }]
+    const result = iworkTableToProfileRows(input, profile)
+    expect(result.rows[0]).toEqual({ sku: '00012', price: 0, note: '#N/D' })
+    expect(result.rows[1]).toEqual({ sku: '456', price: null, note: '' })
+    expect(result.originalRows[1]).toEqual({ sku: '456', price: '#N/D', note: '' })
+    expect(result.sourceKinds[1]).toEqual(['text', 'text', 'text'])
+    expect(() => iworkTableToProfileRows(input, { columns: [{ sourceHeader: 'price', role: 'quantity' }] })).toThrow('quantity_requires_number')
+    expect(() => iworkTableToProfileRows(input, { columns: [{ sourceHeader: 'note', role: 'text', missingTextValues: ['#N/D'] }] })).toThrow('invalid_table')
+    expect(() => iworkTableToProfileRows(input, { columns: [{ sourceHeader: 'missing', role: 'quantity' }] })).toThrow('invalid_header')
+    expect(() => iworkTableToProfileRows(input, { columns: [{ sourceHeader: 'sku', role: 'identifier' }, { sourceHeader: 'sku', role: 'text' }] })).toThrow('invalid_header')
+    const numericId = table(); numericId.cells = [...numericId.cells, { row: 3, column: 0, value: 456 }]
+    expect(() => iworkTableToProfileRows(numericId, profile)).toThrow('identifier_requires_text')
+    const numericText = table(); numericText.cells = [...numericText.cells, { row: 3, column: 2, value: 456 }]
+    expect(() => iworkTableToProfileRows(numericText, profile)).toThrow('text_requires_text')
+    const otherQuantity = table(); otherQuantity.cells = [...otherQuantity.cells, { row: 3, column: 1, value: '123' }]
+    expect(() => iworkTableToProfileRows(otherQuantity, profile)).toThrow('quantity_requires_number')
+    const ambiguous = table(); ambiguous.cells = ambiguous.cells.map((cell) => cell.row === 0 && cell.column === 1 ? { ...cell, value: 'sku' } : cell)
+    expect(() => iworkTableToProfileRows(ambiguous, profile)).toThrow('invalid_header')
   })
 
   it('fails on numeric identifiers without leaking values', () => {
@@ -110,9 +161,10 @@ describe('typed iWork row conversion', () => {
     expect(results[1]!.rows[0]).toMatchObject({ column_0: 'other', column_1: 456 })
     const first = readIWorkPhysicalCellsForResearch(components, { sheetId: sheet.id, tableId: sheet.tables[0]!.id })
     expect(() => validateIWorkMergeRanges({ ...first.table, cells: first.cells }, [{ row: 3, column: 1, rowCount: 2, columnCount: 1 }])).not.toThrow()
-    const normalized = iworkTableToRows({ ...first.table, cells: first.cells }, { missingTextValues: ['#N/D'], textOnlyColumns: [0] })
+    const normalized = iworkTableToRowsForResearch({ ...first.table, cells: first.cells }, { missingTextByColumn: [{ column: 0, values: ['#N/D'] }], textOnlyColumns: [0] })
     expect(normalized.rows[0]).toMatchObject({ column_0: '00012', column_1: 0 })
     expect(normalized.rows[1]).toMatchObject({ column_0: null, column_1: null })
     expect(normalized.sourceKinds[1]).toEqual(['text', 'missing'])
+    expect(normalized.originalRows[1]).toMatchObject({ column_0: '#N/D', column_1: null })
   })
 })

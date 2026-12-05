@@ -9,7 +9,8 @@ import { fakeApi, wrap } from './test-utils'
 import * as iworkWorker from './iwork-stored-zip-worker'
 import { readFileSync } from 'node:fs'
 import { extractBoundedIWorkIwa } from './iwork-zip'
-import { inspectIWorkTables } from './iwork-graph'
+import { inspectIWorkTables, readIWorkPhysicalCellsForResearch } from './iwork-graph'
+import { iworkTableToProfileRows } from './iwork-rows'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -116,6 +117,35 @@ describe('DataloadLauncher', () => {
     expect(table.value).toBe(multi.tables[1]!.id)
     expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true)
     expect(api.dryRun).not.toHaveBeenCalled()
+    expect(api.execute).not.toHaveBeenCalled()
+  })
+
+  it('simulates projected synthetic rows through the existing JSON launcher path without applying', async () => {
+    const fixtureBytes = readFileSync('src/__fixtures__/iwork/synthetic-rows-multitable.numbers')
+    const components = extractBoundedIWorkIwa(fixtureBytes)
+    const sheet = inspectIWorkTables(components).sheets[0]!
+    const selected = readIWorkPhysicalCellsForResearch(components, { sheetId: sheet.id, tableId: sheet.tables[0]!.id })
+    // This test constructs only synthetic data. It does not make the
+    // research-only cell reader an authorization to import Numbers files.
+    const cells = selected.cells.filter((cell) => cell.row !== 2 || cell.column !== 1)
+    cells.push({ row: 2, column: 1, value: '#N/D' })
+    const converted = iworkTableToProfileRows({ ...selected.table, cells }, { columns: [
+      { sourceHeader: 'column_0', role: 'identifier' },
+      { sourceHeader: 'column_1', role: 'quantity', missingTextValues: ['#N/D'] },
+    ] })
+    expect(converted.originalRows[1]).toMatchObject({ column_0: '#N/D', column_1: '#N/D' })
+    expect(converted.rows[1]).toMatchObject({ column_0: '#N/D', column_1: null })
+    expect(converted.rows[0]).toMatchObject({ column_0: '00012', column_1: 0 })
+    const api = fakeApi()
+    wrap(<DataloadLauncher api={api} defaultProfile='catalogo' showMedia={false} showHistory={false} />)
+    await waitFor(() => expect(screen.getByRole('option', { name: /catalogo/ })).toBeTruthy())
+    const input = screen.getByLabelText(/Archivo/) as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File([JSON.stringify(converted.rows)], 'synthetic.json', { type: 'application/json' })] } })
+    const button = screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    await waitFor(() => expect(api.dryRun).toHaveBeenCalledTimes(1))
+    expect(api.dryRun).toHaveBeenCalledWith(expect.objectContaining({ source: { format: 'json', name: 'synthetic.json', content: JSON.stringify(converted.rows) } }))
     expect(api.execute).not.toHaveBeenCalled()
   })
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { extractBoundedIWorkIwa } from './iwork-zip'
-import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkMergesForResearch, readIWorkPhysicalCellsForResearch, selectIWorkTable, validateIWorkCellCombinations, validateIWorkFormats, validateIWorkMerges, validateIWorkTableGraph } from './iwork-graph'
+import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkMergesForResearch, readIWorkPhysicalCellsForResearch, selectIWorkTable, validateIWorkCellCombinations, validateIWorkFormats, validateIWorkMerges, validateIWorkProjectedCellCombinations, validateIWorkTableGraph } from './iwork-graph'
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 
 const bytes = (...parts: Uint8Array[]) => Buffer.concat(parts.map((part) => Buffer.from(part)))
@@ -28,7 +28,7 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; textValue?: string; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
+interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; mergeSupport?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; textValue?: string; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
   const textParts = options.format ? (options.format === 'combo' || options.format === 'suggest' || options.textSuggest !== undefined ? [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0] : [1, 0, 0, 0, 1, 0, 0, 0]) : [1, 0, 0, 0]
   const text = record(3, options.format ? (options.format === 'combo' ? 0x22008 : options.format === 'suggest' || options.textSuggest !== undefined ? 0x21008 : 0x20008) : 8, Buffer.from(textParts))
@@ -48,7 +48,7 @@ function tiny(options: Options = {}): IWorkIwaComponent[] {
   const tile = bytes(num(3, options.badTileCount ? 1 : 0), num(4, 1), bin(5, row))
   const tileEntry = bytes(num(1, 0), bin(2, ref(5)))
   const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)), ...(options.format ? [bin(22, ref(7))] : []))
-  const model = bytes(bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows || options.reusedTile ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2))
+  const model = bytes(...(options.mergeSupport ? [bin(1, Buffer.from('00112233-4455-6677-8899-aabbccddeeff'))] : []), bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows || options.reusedTile ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2), ...(options.mergeSupport ? [bin(47, bytes(bin(1, bytes(num(2, 1), num(3, 2), num(4, 3), num(5, 4))), bin(2, num(2, 1))))] : []))
   const listEntry = bytes(num(1, 1), bin(3, options.badUtf8 ? Buffer.from([0xff]) : Buffer.from(options.textValue ?? '00012')))
   const all = [
     object(1, 1, bin(1, ref(2))), object(2, 2, bin(2, ref(3))), object(3, 6000, bin(2, ref(4))),
@@ -247,6 +247,27 @@ describe('experimental bounded Numbers graph scan', () => {
     expect(readIWorkPhysicalCellsForResearch(reserved).cells.map((cell) => cell.value)).toEqual(['#N/D', 0])
     expect(() => validateIWorkCellCombinations(reserved)).toThrow('unsupported_cell_metadata')
     expect(() => validateIWorkCellCombinations(tiny({ format: 'ok', textValue: '#N/D', cellType: 8 }))).toThrow('unsupported_variant')
+  })
+
+  it('validates explicit projected columns while retaining whole-graph structural checks', () => {
+    const input = tiny({ format: 'reserved', numberSuggest: 1, textSuggest: 5, mergeSupport: true })
+    const chosen = { sheetId: '2', tableId: '4', columns: [1] }
+    expect(() => validateIWorkCellCombinations(input)).toThrow('unsupported_cell_metadata')
+    expect(validateIWorkProjectedCellCombinations(input, chosen).selectedColumns).toBe(1)
+    expect(() => validateIWorkProjectedCellCombinations(input, { ...chosen, columns: [0] })).toThrow('unsupported_cell_metadata')
+    expect(() => validateIWorkProjectedCellCombinations(input, { ...chosen, columns: [0, 1] })).toThrow('unsupported_cell_metadata')
+    expect(() => validateIWorkProjectedCellCombinations(tiny({ format: 'reserved', missingString: true, mergeSupport: true }), chosen)).toThrow('invalid_graph')
+    expect(() => validateIWorkProjectedCellCombinations(tiny({ format: 'reserved', badCount: true, mergeSupport: true }), chosen)).toThrow('invalid_graph')
+    expect(() => validateIWorkProjectedCellCombinations(tiny({ format: 'reserved', badOffset: true, mergeSupport: true }), chosen)).toThrow('invalid_graph')
+    expect(() => validateIWorkProjectedCellCombinations(tiny({ format: 'wrong', mergeSupport: true }), chosen)).toThrow('unsupported_variant')
+    expect(validateIWorkProjectedCellCombinations(tiny({ format: 'wrong', mergeSupport: true }), { ...chosen, columns: [0] }).selectedColumns).toBe(1)
+    expect(() => validateIWorkProjectedCellCombinations(tiny({ format: 'ok', textSuggest: 2, mergeSupport: true }), { ...chosen, columns: [0] })).toThrow('unsupported_cell_metadata')
+    expect(() => validateIWorkProjectedCellCombinations(tiny({ format: 'ok', cellType: 8, mergeSupport: true }), { ...chosen, columns: [0] })).toThrow('unsupported_variant')
+    expect(() => validateIWorkProjectedCellCombinations(tiny({ format: 'reserved' }), chosen)).toThrow('invalid_graph')
+    for (const columns of [[], [1, 1], [-1], [2], [NaN]]) {
+      expect(() => validateIWorkProjectedCellCombinations(input, { ...chosen, columns })).toThrow('invalid_selection')
+    }
+    expect(() => validateIWorkProjectedCellCombinations(input, { ...chosen, tableId: 'unknown' })).toThrow('invalid_selection')
   })
 
   it('decodes and validates merge formulas, table identities and covered cells', () => {

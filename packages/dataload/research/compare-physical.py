@@ -59,10 +59,23 @@ def main():
     json_mismatches = sum(digest(row) != actual['jsonDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
     if len(actual['missingJsonDigests']) != max(0, len(rows) - 1):
         raise ValueError('normalized row count')
-    normalized_mismatches = sum(digest([None if value == '#N/D' else value for value in row]) != actual['missingJsonDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
-    markers = sum(value == '#N/D' for row in rows[1:] for value in row)
-    zeros = sum(isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0 for row in rows[1:] for value in row)
-    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches, 'mismatchedJsonRows': json_mismatches, 'mismatchedNormalizedRows': normalized_mismatches, 'missingMarkers': markers, 'numericZeros': zeros}))
+    quantity_columns = set(actual['quantityColumns'])
+    if len(quantity_columns) != 2 or any(not isinstance(c, int) or c < 0 or c >= actual['columns'] for c in quantity_columns):
+        raise ValueError('quantity selection')
+    normalized_mismatches = sum(digest([None if col in quantity_columns and value == '#N/D' else value for col, value in enumerate(row)]) != actual['missingJsonDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    if len(actual['previewDigests']) != max(0, len(rows) - 1):
+        raise ValueError('preview row count')
+    preview_mismatches = sum(digest(row) != actual['previewDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    profile_columns = actual['profileColumns']
+    if len(profile_columns) != 4 or len(set(profile_columns)) != 4 or not quantity_columns.issubset(profile_columns):
+        raise ValueError('profile selection')
+    if len(actual['projectedDigests']) != max(0, len(rows) - 1) or len(actual['projectedPreviewDigests']) != max(0, len(rows) - 1):
+        raise ValueError('projected row count')
+    projected_mismatches = sum(digest([None if col in quantity_columns and row[col] == '#N/D' else row[col] for col in profile_columns]) != actual['projectedDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    projected_preview_mismatches = sum(digest([row[col] for col in profile_columns]) != actual['projectedPreviewDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    markers = sum(value == '#N/D' for row in rows[1:] for col, value in enumerate(row) if col in quantity_columns)
+    zeros = sum(isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0 for row in rows[1:] for col, value in enumerate(row) if col in quantity_columns)
+    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches, 'mismatchedJsonRows': json_mismatches, 'mismatchedNormalizedRows': normalized_mismatches, 'mismatchedPreviewRows': preview_mismatches, 'mismatchedProjectedRows': projected_mismatches, 'mismatchedProjectedPreviewRows': projected_preview_mismatches, 'missingMarkers': markers, 'numericZeros': zeros}))
 
 
 if __name__ == '__main__':

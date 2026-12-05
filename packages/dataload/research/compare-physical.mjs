@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { extractBoundedIWorkIwa } from '../dist/iwork-zip.js'
 import { readIWorkPhysicalCellsForResearch } from '../dist/iwork-graph.js'
-import { iworkTableToRows } from '../dist/iwork-rows.js'
+import { iworkTableToRows, iworkTableToRowsForResearch } from '../dist/iwork-rows.js'
 
 if (process.env.IWORK_COMPARISON_CHILD !== '1' || process.argv.length !== 3) process.exit(2)
 try {
@@ -13,9 +13,9 @@ try {
   if (table.rows * table.columns > 250000) throw new Error('limit')
   const byRow = Array.from({ length: table.rows }, () => new Map())
   for (const cell of cells) byRow[cell.row].set(cell.column, cell.value)
-  const rowDigest = (row) => {
+  const rowDigest = (row, width = table.columns) => {
     const hash = createHash('sha256')
-    for (let c = 0; c < table.columns; c++) {
+    for (let c = 0; c < width; c++) {
       const value = row.get(c) ?? null
       if (value === null) hash.update(Buffer.from([0]))
       else if (typeof value === 'string') {
@@ -29,15 +29,29 @@ try {
     }
     return hash.digest('hex')
   }
-  const digests = byRow.map(rowDigest)
+  const digests = byRow.map((row) => rowDigest(row))
   // Research-only: conversion here does not assert the input's display semantics.
   const converted = iworkTableToRows({ rows: table.rows, columns: table.columns, cells })
   const jsonRows = JSON.parse(JSON.stringify(converted.rows))
   const jsonDigests = jsonRows.map((row) => rowDigest(new Map(converted.headers.map((key, column) => [column, row[key]]))))
-  const missingConverted = iworkTableToRows({ rows: table.rows, columns: table.columns, cells }, { missingTextValues: ['#N/D'] })
+  // Research-only discovery for this one local comparison. Production must
+  // receive explicit quantity-column mappings from the host profile.
+  const quantityColumns = converted.headers.flatMap((header, column) => /existenc|stock|inventario|almacen|disponib/.test(header.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()) ? [column] : [])
+  if (quantityColumns.length !== 2) throw new Error('quantity columns ambiguous')
+  const normal = (header) => header.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+  const ids = converted.headers.flatMap((header, column) => normal(header) === 'codigo' ? [column] : [])
+  const descriptions = converted.headers.flatMap((header, column) => normal(header) === 'nueva descripcion' ? [column] : [])
+  if (ids.length !== 1 || descriptions.length !== 1) throw new Error('profile columns ambiguous')
+  const profileColumns = [...ids, ...descriptions, ...quantityColumns]
+  if (new Set(profileColumns).size !== 4) throw new Error('profile columns overlap')
+  const missingConverted = iworkTableToRowsForResearch({ rows: table.rows, columns: table.columns, cells }, { missingTextByColumn: quantityColumns.map((column) => ({ column, values: ['#N/D'] })) })
   const missingRows = JSON.parse(JSON.stringify(missingConverted.rows))
   const missingJsonDigests = missingRows.map((row) => rowDigest(new Map(missingConverted.headers.map((key, column) => [column, row[key]]))))
-  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests, missingJsonDigests }))
+  const previewDigests = missingConverted.originalRows.map((row) => rowDigest(new Map(missingConverted.headers.map((key, column) => [column, row[key]]))))
+  const projected = iworkTableToRowsForResearch({ rows: table.rows, columns: table.columns, cells }, { columns: profileColumns, missingTextByColumn: quantityColumns.map((column) => ({ column, values: ['#N/D'] })) })
+  const projectedDigests = projected.rows.map((row) => rowDigest(new Map(projected.headers.map((key, column) => [column, row[key]])), profileColumns.length))
+  const projectedPreviewDigests = projected.originalRows.map((row) => rowDigest(new Map(projected.headers.map((key, column) => [column, row[key]])), profileColumns.length))
+  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests, missingJsonDigests, previewDigests, projectedDigests, projectedPreviewDigests, quantityColumns, profileColumns }))
 } catch {
   process.stderr.write('comparison child failed\n')
   process.exitCode = 1

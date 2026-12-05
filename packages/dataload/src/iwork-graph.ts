@@ -8,7 +8,7 @@ import type { IWorkIwaComponent } from './iwork-stored-zip'
 import { validateIWorkMergeRanges, type IWorkMergeRange } from './iwork-rows'
 
 /** Version of the measured, deliberately restricted v5 integrity subset. */
-export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-5'
+export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-6'
 export const IWORK_GRAPH_LIMITS = Object.freeze({
   componentBytes: 16 * 1024 * 1024,
   components: 1024,
@@ -221,8 +221,9 @@ export function selectIWorkTable(inspection: IWorkTableInspection, selection: IW
  */
 type PhysicalCell = { row: number; column: number; value: string | number | null }
 type PhysicalTable = { cells: PhysicalCell[] }
+type Projection = { tableId: string; columns: ReadonlySet<number> }
 
-function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<string, PhysicalTable>, validateFormats = false, mergeTables?: Map<string, IWorkMergeRange[]>, validateCombinations = false): IWorkTableInspection {
+function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<string, PhysicalTable>, validateFormats = false, mergeTables?: Map<string, IWorkMergeRange[]>, validateCombinations = false, projection?: Projection): IWorkTableInspection {
   try {
     if (input.length > IWORK_GRAPH_LIMITS.components) return exceeded()
     const budget: Budget = { fields: 0, bytes: 0, records: 0, rows: 0, tables: 0 }
@@ -402,7 +403,7 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
               if (offset >= 0x8000) { if (offset !== 0xffff) return unsupported(); continue }
               if (col >= columns) return invalid()
               starts.push(offset * scale)
-              if (physicalTable) cellColumns.push(col)
+              if (physicalTable || projection) cellColumns.push(col)
             }
             if (starts.length !== expected || (starts.length === 0 && storageBytes.length !== 0) || (starts.length && starts[0] !== 0)) return invalid()
             budget.records += starts.length
@@ -413,12 +414,13 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
               const record = storageBytes.subarray(start, end)
               if (record[0] !== 5) return unsupported()
               const type = record[1]!, view = new DataView(record.buffer, record.byteOffset, record.byteLength), flags = view.getUint32(8, true)
+              const selected = !projection || (projection.tableId === modelId.toString() && projection.columns.has(cellColumns[i]!))
               if ((flags & ~0x1fffff) !== 0 || (flags & 0xe00) !== 0) return unsupported()
               if (type !== 0 && type !== 2 && type !== 3) return unsupported()
               const valueFlags = flags & 0x1f
               if ((type === 0 && valueFlags !== 0) || (type === 2 && valueFlags !== 1) || (type === 3 && valueFlags !== 8)) return unsupported()
               let pos = 12, stringId: number | undefined, decimal: Uint8Array | undefined, formatId: number | undefined, suggestId: number | undefined
-              if (validateFormats && type !== 0) {
+              if (validateFormats && selected && type !== 0) {
                 const formatFlags = flags & 0x7e000
                 if (formatFlags !== (type === 2 ? 0x2000 : 0x20000)) return unsupported()
               }
@@ -432,7 +434,7 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
                 pos += size
               }
               if (pos !== record.length) return unsupported()
-              if (validateCombinations) {
+              if (validateCombinations && selected) {
                 const acceptedFlags = type === 0 ? 0 : type === 2 ? 0x2001 : 0x20008
                 // The measured v5 literal subset uses suggest_id=1 for
                 // numbers and =5 for text. Other IDs, styles, and unvalidated
@@ -446,7 +448,7 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
               const numberValue = type === 2 && decimal ? exactDecimal(decimal) : undefined
               if (type === 2 && numberValue === undefined) return unsupported()
               if (type === 3 && (stringId === undefined || !getStrings().has(stringId))) return invalid()
-              if (validateFormats && type !== 0) validateFormat(type, formatId)
+              if (validateFormats && selected && type !== 0) validateFormat(type, formatId)
               if (physicalTable) {
                 const value = type === 0 ? null : type === 2 ? numberValue! : getStrings().get(stringId!)!
                 physicalTable.cells.push({ row: rowIndex, column: cellColumns[i]!, value })
@@ -488,6 +490,40 @@ export function validateIWorkFormats(input: readonly IWorkIwaComponent[]): IWork
 /** Strict record-combination check; does not validate table-level semantics or authorize import. */
 export function validateIWorkCellCombinations(input: readonly IWorkIwaComponent[]): IWorkGraphSummary {
   return scanIWorkTables(input, undefined, true, undefined, true).summary
+}
+
+/**
+ * Diagnostic only: validate the whole graph and supported merge ranges, and
+ * apply strict format/record checks to chosen column indices of one table.
+ * It does not validate all table semantics, return cells, or authorize import.
+ * Column indexes are zero-based; the caller is responsible for choosing them.
+ */
+export function validateIWorkProjectedCellCombinations(input: readonly IWorkIwaComponent[], selection: { sheetId: string; tableId: string; columns: readonly number[] }): { summary: IWorkGraphSummary; selectedColumns: number } {
+  try {
+    if (!Array.isArray(input) || input.length > IWORK_GRAPH_LIMITS.components) return exceeded()
+    let totalBytes = 0
+    const snapshot = input.map((component) => {
+      if (!component || typeof component.path !== 'string' || !(component.data instanceof Uint8Array)) return invalid()
+      totalBytes += component.data.byteLength
+      if (totalBytes > IWORK_GRAPH_LIMITS.componentBytes) return exceeded()
+      return { path: component.path, data: new Uint8Array(component.data) }
+    })
+    if (!selection || typeof selection.sheetId !== 'string' || typeof selection.tableId !== 'string' || !Array.isArray(selection.columns)) throw new IWorkGraphError('invalid_selection')
+    const inspection = scanIWorkTables(snapshot)
+    const { table } = selectIWorkTable(inspection, selection)
+    if (!selection.columns.length || selection.columns.length > table.columns) throw new IWorkGraphError('invalid_selection')
+    const columns = new Set<number>()
+    for (const column of selection.columns) {
+      if (!Number.isSafeInteger(column) || column < 0 || column >= table.columns || columns.has(column)) throw new IWorkGraphError('invalid_selection')
+      columns.add(column)
+    }
+    const physical = new Map<string, PhysicalTable>(), merges = new Map<string, IWorkMergeRange[]>()
+    const summary = scanIWorkTables(snapshot, physical, true, merges, true, { tableId: table.id, columns }).summary
+    return { summary, selectedColumns: columns.size }
+  } catch (error) {
+    if (error instanceof IWorkGraphError) throw error
+    throw new IWorkGraphError('invalid_graph')
+  }
 }
 
 /** Experimental merge scan for the measured formula encoding; no import authorization. */

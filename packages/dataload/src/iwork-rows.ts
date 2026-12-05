@@ -12,22 +12,36 @@ export interface IWorkSourceTable {
 }
 
 export type IWorkSourceKind = 'missing' | 'text' | 'number'
-export type IWorkRowsErrorCode = 'invalid_table' | 'invalid_header' | 'identifier_requires_text' | 'unsupported_merge' | 'unsupported_format' | 'limit_exceeded'
+export type IWorkRowsErrorCode = 'invalid_table' | 'invalid_header' | 'identifier_requires_text' | 'text_requires_text' | 'quantity_requires_number' | 'unsupported_merge' | 'unsupported_format' | 'limit_exceeded'
 
 export class IWorkRowsError extends Error {
   constructor(public readonly code: IWorkRowsErrorCode) { super(code); this.name = 'IWorkRowsError' }
 }
 
 export interface IWorkRowsResult {
-  /** Indexed in the same order as the source table, with no trimming or renaming. */
+  /** Headers in the requested column order, with no trimming or renaming. */
   headers: string[]
+  /** Zero-based source column indices, in the same order as headers. */
+  sourceColumns: number[]
   /** Data starts after the first row; missing cells and opted-in markers are null. */
   rows: Record<string, string | number | null>[]
+  /** Original data cells, before marker conversion, for local preview. */
+  originalRows: Record<string, string | number | null>[]
   /** One entry per data row and column, kept separately from the JSON payload. */
   sourceKinds: IWorkSourceKind[][]
 }
 
 export interface IWorkMergeRange { row: number; column: number; rowCount: number; columnCount: number }
+
+/** Explicit SDK-side mapping; it is not a kernel profile or a parser proof. */
+export interface IWorkImportProfile {
+  columns: readonly {
+    sourceHeader: string
+    role: 'identifier' | 'quantity' | 'text'
+    /** Only quantity columns may map exact stored text markers to null. */
+    missingTextValues?: readonly string[]
+  }[]
+}
 
 /**
  * Validate a losslessly decoded format descriptor, not an unchecked library's
@@ -79,28 +93,39 @@ export function validateIWorkMergeRanges(table: IWorkSourceTable, ranges: readon
   }
 }
 
-/**
- * Convert a semantically validated physical table to JSON-compatible rows.
- * This does not validate Numbers formats, merges, categories or parser output.
- * Hosts must identify columns that cannot safely accept a numeric identifier.
- * A text marker becomes null only if the caller explicitly opts into it; the
- * source kind remains `text` so a mapped marker differs from a missing cell.
- */
-export function iworkTableToRows(table: IWorkSourceTable, options: { textOnlyColumns?: readonly number[]; missingTextValues?: readonly string[] } = {}): IWorkRowsResult {
+export interface IWorkRowOptions { columns?: readonly number[]; textOnlyColumns?: readonly number[] }
+interface IWorkInternalRowOptions extends IWorkRowOptions { missingTextByColumn?: readonly { column: number; values: readonly string[] }[] }
+
+function convertTable(table: IWorkSourceTable, options: IWorkInternalRowOptions = {}): IWorkRowsResult {
   const fail = (code: IWorkRowsErrorCode): never => { throw new IWorkRowsError(code) }
   if (!table || !Number.isSafeInteger(table.rows) || !Number.isSafeInteger(table.columns) || table.rows < 1 || table.columns < 1 || !Array.isArray(table.cells)) return fail('invalid_table')
   if (table.rows > 100000 || table.columns > 1000 || table.rows * table.columns > 250000 || table.cells.length > 250000) return fail('limit_exceeded')
+  if (options.columns !== undefined && !Array.isArray(options.columns)) return fail('invalid_table')
+  const sourceColumns = options.columns === undefined ? Array.from({ length: table.columns }, (_, i) => i) : [...options.columns]
+  if (!sourceColumns.length || sourceColumns.length > table.columns) return fail('invalid_table')
+  const selected = new Set<number>()
+  for (const col of sourceColumns) {
+    if (!Number.isSafeInteger(col) || col < 0 || col >= table.columns || selected.has(col)) return fail('invalid_table')
+    selected.add(col)
+  }
+  if (options.textOnlyColumns !== undefined && !Array.isArray(options.textOnlyColumns)) return fail('invalid_table')
   const textOnly = new Set<number>()
   for (const col of options.textOnlyColumns ?? []) {
-    if (!Number.isSafeInteger(col) || col < 0 || col >= table.columns || textOnly.has(col)) return fail('invalid_table')
+    if (!Number.isSafeInteger(col) || !selected.has(col) || textOnly.has(col)) return fail('invalid_table')
     textOnly.add(col)
   }
-  if (options.missingTextValues !== undefined && !Array.isArray(options.missingTextValues)) return fail('invalid_table')
-  const missingText = new Set<string>()
-  if ((options.missingTextValues?.length ?? 0) > 128) return fail('limit_exceeded')
-  for (const marker of options.missingTextValues ?? []) {
-    if (typeof marker !== 'string' || marker.length > 256 || missingText.has(marker)) return fail('invalid_table')
-    missingText.add(marker)
+  if (options.missingTextByColumn !== undefined && !Array.isArray(options.missingTextByColumn)) return fail('invalid_table')
+  const missingText = new Map<number, Set<string>>()
+  let markerCount = 0
+  for (const mapping of options.missingTextByColumn ?? []) {
+    if (!mapping || !Number.isSafeInteger(mapping.column) || !selected.has(mapping.column) || missingText.has(mapping.column) || !Array.isArray(mapping.values)) return fail('invalid_table')
+    const markers = new Set<string>()
+    for (const marker of mapping.values) {
+      if (++markerCount > 128) return fail('limit_exceeded')
+      if (typeof marker !== 'string' || marker.length > 256 || markers.has(marker)) return fail('invalid_table')
+      markers.add(marker)
+    }
+    missingText.set(mapping.column, markers)
   }
   const grid: (string | number | null)[][] = Array.from({ length: table.rows }, () => Array(table.columns).fill(null))
   const seen = new Set<number>()
@@ -119,23 +144,77 @@ export function iworkTableToRows(table: IWorkSourceTable, options: { textOnlyCol
   }
   const headers: string[] = []
   const seenHeaders = new Set<string>()
-  for (const value of grid[0]!) {
+  for (const column of sourceColumns) {
+    const value = grid[0]![column]!
     if (typeof value !== 'string' || !value.trim() || seenHeaders.has(value) || value === '__proto__' || value === 'constructor' || value === 'prototype') return fail('invalid_header')
     seenHeaders.add(value)
     headers.push(value)
   }
-  const rows: IWorkRowsResult['rows'] = [], sourceKinds: IWorkSourceKind[][] = []
+  const rows: IWorkRowsResult['rows'] = [], originalRows: IWorkRowsResult['originalRows'] = [], sourceKinds: IWorkSourceKind[][] = []
   for (let r = 1; r < table.rows; r++) {
     const output = Object.create(null) as Record<string, string | number | null>
+    const original = Object.create(null) as Record<string, string | number | null>
     const kinds: IWorkSourceKind[] = []
-    for (let c = 0; c < table.columns; c++) {
+    for (let i = 0; i < sourceColumns.length; i++) {
+      const c = sourceColumns[i]!
       const value = grid[r]![c]!
       if (typeof value === 'number' && textOnly.has(c)) return fail('identifier_requires_text')
-      output[headers[c]!] = typeof value === 'string' && missingText.has(value) ? null : value
+      original[headers[i]!] = value
+      output[headers[i]!] = typeof value === 'string' && missingText.get(c)?.has(value) ? null : value
       kinds.push(value === null ? 'missing' : typeof value === 'string' ? 'text' : 'number')
     }
     rows.push(output)
+    originalRows.push(original)
     sourceKinds.push(kinds)
   }
-  return { headers, rows, sourceKinds }
+  return { headers, sourceColumns, rows, originalRows, sourceKinds }
+}
+
+/** Convert an independently validated table without changing any text. */
+export function iworkTableToRows(table: IWorkSourceTable, options: IWorkRowOptions = {}): IWorkRowsResult {
+  if (!options || typeof options !== 'object' || Object.keys(options).some((key) => key !== 'columns' && key !== 'textOnlyColumns')) throw new IWorkRowsError('invalid_table')
+  return convertTable(table, { columns: options.columns, textOnlyColumns: options.textOnlyColumns })
+}
+
+/** Internal comparison helper, excluded from the package root. */
+export function iworkTableToRowsForResearch(table: IWorkSourceTable, options: IWorkInternalRowOptions): IWorkRowsResult {
+  return convertTable(table, options)
+}
+
+/**
+ * Apply an explicit profile to an independently validated physical table.
+ * Exact header matches are required; no name guessing or global marker mapping.
+ */
+export function iworkTableToProfileRows(table: IWorkSourceTable, profile: IWorkImportProfile): IWorkRowsResult {
+  const fail = (code: IWorkRowsErrorCode): never => { throw new IWorkRowsError(code) }
+  if (!table || !Number.isSafeInteger(table.rows) || !Number.isSafeInteger(table.columns) || table.rows < 1 || table.columns < 1 || !Array.isArray(table.cells) || !profile || !Array.isArray(profile.columns) || !profile.columns.length || Object.keys(profile).some((key) => key !== 'columns')) return fail('invalid_table')
+  if (table.rows > 100000 || table.columns > 1000 || table.rows * table.columns > 250000 || table.cells.length > 250000 || profile.columns.length > table.columns) return fail('limit_exceeded')
+  const headers = new Map<string, number[]>()
+  for (const cell of table.cells) {
+    if (!cell || cell.row !== 0 || typeof cell.value !== 'string') continue
+    if (!Number.isSafeInteger(cell.column) || cell.column < 0 || cell.column >= table.columns) return fail('invalid_table')
+    if (cell.value.length > 4 * 1024 * 1024) return fail('limit_exceeded')
+    const columns = headers.get(cell.value) ?? []
+    columns.push(cell.column)
+    headers.set(cell.value, columns)
+  }
+  const columns: number[] = [], textOnlyColumns: number[] = [], missingTextByColumn: { column: number; values: readonly string[] }[] = []
+  const used = new Set<number>()
+  for (const mapping of profile.columns) {
+    if (!mapping || typeof mapping.sourceHeader !== 'string' || !mapping.sourceHeader.trim() || !['identifier', 'quantity', 'text'].includes(mapping.role) || Object.keys(mapping).some((key) => !['sourceHeader', 'role', 'missingTextValues'].includes(key))) return fail('invalid_table')
+    if (mapping.role !== 'quantity' && mapping.missingTextValues !== undefined) return fail('invalid_table')
+    const found = headers.get(mapping.sourceHeader)
+    if (!found || found.length !== 1 || used.has(found[0]!)) return fail('invalid_header')
+    const column = found[0]!
+    used.add(column); columns.push(column)
+    if (mapping.role === 'identifier') textOnlyColumns.push(column)
+    if (mapping.role === 'quantity' && mapping.missingTextValues !== undefined) missingTextByColumn.push({ column, values: mapping.missingTextValues })
+  }
+  const result = convertTable(table, { columns, textOnlyColumns, missingTextByColumn })
+  for (const row of result.rows) for (let i = 0; i < profile.columns.length; i++) {
+    const value = row[result.headers[i]!]!, role = profile.columns[i]!.role
+    if (role === 'text' && typeof value === 'number') return fail('text_requires_text')
+    if (role === 'quantity' && typeof value === 'string') return fail('quantity_requires_number')
+  }
+  return result
 }
