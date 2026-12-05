@@ -54,7 +54,10 @@ def main():
         raise ValueError('dimensions')
     mismatches = sum(digest(row) != actual['digests'][i] for i, row in enumerate(rows))
     data_mismatches = sum(digest(row) != actual['digests'][i] for i, row in enumerate(rows) if i > 0)
-    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches}))
+    if len(actual['jsonDigests']) != max(0, len(rows) - 1):
+        raise ValueError('json row count')
+    json_mismatches = sum(digest(row) != actual['jsonDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches, 'mismatchedJsonRows': json_mismatches}))
 
 
 if __name__ == '__main__':

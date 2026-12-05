@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { extractBoundedIWorkIwa } from '../dist/iwork-zip.js'
 import { readIWorkPhysicalCellsForResearch } from '../dist/iwork-graph.js'
+import { iworkTableToRows } from '../dist/iwork-rows.js'
 
 if (process.env.IWORK_COMPARISON_CHILD !== '1' || process.argv.length !== 3) process.exit(2)
 try {
@@ -12,7 +13,7 @@ try {
   if (table.rows * table.columns > 250000) throw new Error('limit')
   const byRow = Array.from({ length: table.rows }, () => new Map())
   for (const cell of cells) byRow[cell.row].set(cell.column, cell.value)
-  const digests = byRow.map((row) => {
+  const rowDigest = (row) => {
     const hash = createHash('sha256')
     for (let c = 0; c < table.columns; c++) {
       const value = row.get(c) ?? null
@@ -27,8 +28,13 @@ try {
       }
     }
     return hash.digest('hex')
-  })
-  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests }))
+  }
+  const digests = byRow.map(rowDigest)
+  // Research-only: conversion here does not assert the input's display semantics.
+  const converted = iworkTableToRows({ rows: table.rows, columns: table.columns, cells })
+  const jsonRows = JSON.parse(JSON.stringify(converted.rows))
+  const jsonDigests = jsonRows.map((row) => rowDigest(new Map(converted.headers.map((key, column) => [column, row[key]]))))
+  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests }))
 } catch {
   process.stderr.write('comparison child failed\n')
   process.exitCode = 1

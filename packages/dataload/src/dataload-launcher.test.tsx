@@ -7,6 +7,9 @@ import { DATALOAD_MESSAGES_EN_US, DATALOAD_MESSAGES_ES_MX } from './messages'
 import { media, plan, run } from './fixtures'
 import { fakeApi, wrap } from './test-utils'
 import * as iworkWorker from './iwork-stored-zip-worker'
+import { readFileSync } from 'node:fs'
+import { extractBoundedIWorkIwa } from './iwork-zip'
+import { inspectIWorkTables } from './iwork-graph'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -92,6 +95,28 @@ describe('DataloadLauncher', () => {
     expect(screen.getByText('La importación Numbers aún no está disponible.')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true)
     expect(api.dryRun).not.toHaveBeenCalled()
+  })
+
+  it('inspects the real synthetic multi-table fixture through the launcher without writes', async () => {
+    const fixtureBytes = readFileSync('src/__fixtures__/iwork/synthetic-multitable.numbers')
+    const expected = inspectIWorkTables(extractBoundedIWorkIwa(fixtureBytes))
+    const multi = expected.sheets.find((sheet) => sheet.tables.length === 2)!
+    const api = fakeApi()
+    // happy-dom has no module Worker; only the worker transport is replaced.
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockImplementation(async (file) => inspectIWorkTables(extractBoundedIWorkIwa(new Uint8Array(await file.arrayBuffer()))))
+    wrap(<DataloadLauncher api={api} defaultProfile='catalogo' capabilities={{ inspectNumbers: true }} showMedia={false} showHistory={false} />)
+    const input = screen.getByLabelText(/Archivo/) as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File([fixtureBytes], 'synthetic.numbers')] } })
+    const sheet = await screen.findByLabelText('Hoja Numbers')
+    fireEvent.change(sheet, { target: { value: multi.id } })
+    const table = screen.getByLabelText('Tabla Numbers') as HTMLSelectElement
+    expect(table.options.length).toBe(3)
+    expect(table.value).toBe('')
+    fireEvent.change(table, { target: { value: multi.tables[1]!.id } })
+    expect(table.value).toBe(multi.tables[1]!.id)
+    expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.dryRun).not.toHaveBeenCalled()
+    expect(api.execute).not.toHaveBeenCalled()
   })
 
   it('discards a stale Numbers inspection after another file is selected', async () => {
