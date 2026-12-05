@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { extractBoundedIWorkIwa } from './iwork-zip'
-import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, selectIWorkTable, validateIWorkTableGraph } from './iwork-graph'
+import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkPhysicalCellsForResearch, selectIWorkTable, validateIWorkTableGraph } from './iwork-graph'
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 
 const bytes = (...parts: Uint8Array[]) => Buffer.concat(parts.map((part) => Buffer.from(part)))
@@ -28,10 +28,13 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; formula?: boolean; duplicate?: boolean; badUtf8?: boolean }
+interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
   const text = record(3, 8, Buffer.from([1, 0, 0, 0]))
-  const numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : 1, options.formula ? bytes(decimal(options.number ?? 0n), Buffer.alloc(4)) : decimal(options.number ?? 0n))
+  const decimalValue = decimal(options.number ?? 0n)
+  if (options.specialDecimal) decimalValue[15] = 0x7f
+  if (options.negativeZero) decimalValue[15] = decimalValue[15]! | 0x80
+  const numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : 1, options.formula ? bytes(decimalValue, Buffer.alloc(4)) : decimalValue)
   const cellData = options.unusedString ? numberValue : bytes(text, numberValue)
   const offsets = Buffer.alloc(options.unusedString ? 2 : 4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0)
   if (!options.unusedString) offsets.writeUInt16LE(text.length, 2)
@@ -112,6 +115,24 @@ describe('experimental bounded Numbers graph scan', () => {
     expect(selectIWorkTable(inspection, { sheetId: sheet.id, tableId: sheet.tables[1]!.id }).table.id).toBe(sheet.tables[1]!.id)
   })
 
+  it('reads validated physical records for research only, without defaulting an ambiguous selection', () => {
+    const components = fixture('synthetic-multitable.numbers')
+    const inspection = inspectIWorkTables(components)
+    expect(() => readIWorkPhysicalCellsForResearch(components)).toThrow('selection_required')
+    const values: (string | number | null)[] = []
+    for (const sheet of inspection.sheets) for (const table of sheet.tables) {
+      const result = readIWorkPhysicalCellsForResearch(components, { sheetId: sheet.id, tableId: table.id })
+      expect(result.table.id).toBe(table.id)
+      expect(result.cells.every((c) => c.row < table.rows && c.column < table.columns)).toBe(true)
+      values.push(...result.cells.map((c) => c.value))
+    }
+    expect(values).toEqual(expect.arrayContaining(['00012', 456, '#N/D', 0, null]))
+    expect(readIWorkPhysicalCellsForResearch(tiny()).cells.map((c) => c.value)).toEqual(['00012', 0])
+    for (const options of [{ missingTile: true }, { cellType: 8 }, { formula: true }, { number: 9007199254740993n }]) {
+      expect(() => readIWorkPhysicalCellsForResearch(tiny(options))).toThrow(IWorkGraphError)
+    }
+  })
+
   it('rejects missing referenced tiles, including the two that caused partial reads', () => {
     const components = encodedSyntheticEntries()
     let candidates = 0, rejected = 0
@@ -141,7 +162,7 @@ describe('experimental bounded Numbers graph scan', () => {
   })
 
   it('fails closed for error cells, formula records and lossy decimal values', () => {
-    for (const options of [{ cellType: 8 }, { formula: true }, { number: 9007199254740993n }, { cellType: 5 }, { badTileCount: true }]) {
+    for (const options of [{ cellType: 8 }, { formula: true }, { number: 9007199254740993n }, { number: 10n ** 34n }, { specialDecimal: true }, { negativeZero: true }, { cellType: 5 }, { badTileCount: true }]) {
       expect(() => validateIWorkTableGraph(tiny(options))).toThrow('unsupported_variant')
     }
   })

@@ -7,7 +7,7 @@
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 
 /** Version of the measured, deliberately restricted v5 integrity subset. */
-export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-2'
+export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-3'
 export const IWORK_GRAPH_LIMITS = Object.freeze({
   componentBytes: 16 * 1024 * 1024,
   components: 1024,
@@ -109,23 +109,27 @@ function ref(m: Message | undefined, budget: Budget): bigint {
   if (!id) return invalid()
   return id
 }
-function exactDecimal(data: Uint8Array): boolean {
-  if (data.length !== 16) return false
+function exactDecimal(data: Uint8Array): number | undefined {
+  if (data.length !== 16) return undefined
   let mantissa = BigInt(data[14]! & 1)
   for (let i = 13; i >= 0; i--) mantissa = mantissa * 256n + BigInt(data[i]!)
-  let exponent = (((data[15]! & 0x7f) << 7) | (data[14]! >> 1)) - 6176
+  const biased = ((data[15]! & 0x7f) << 7) | (data[14]! >> 1)
+  // Values outside the finite exponent range and non-canonical significands
+  // are not part of the measured finite Decimal128 subset, even for zero.
+  if (biased > 0x2fff || mantissa >= 10n ** 34n) return undefined
+  let exponent = biased - 6176
   const negative = (data[15]! & 0x80) !== 0
-  if (mantissa === 0n) return !negative
+  if (mantissa === 0n) return negative ? undefined : 0
   while (mantissa % 10n === 0n) { mantissa /= 10n; exponent++ }
   const number = Number(`${negative ? '-' : ''}${mantissa}e${exponent}`)
-  if (!Number.isFinite(number) || number === 0) return false
+  if (!Number.isFinite(number) || number === 0) return undefined
   const [digits, exp] = number.toString().toLowerCase().split('e')
   const sign = digits!.startsWith('-')
   const [whole, fraction = ''] = (sign ? digits!.slice(1) : digits!).split('.')
   let decoded = BigInt(whole! + fraction)
   let power = Number(exp ?? 0) - fraction.length
   while (decoded % 10n === 0n) { decoded /= 10n; power++ }
-  return sign === negative && decoded === mantissa && power === exponent
+  return sign === negative && decoded === mantissa && power === exponent ? number : undefined
 }
 const WIDTHS = [16, 8, 8, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4] as const
 
@@ -154,7 +158,10 @@ export function selectIWorkTable(inspection: IWorkTableInspection, selection: IW
  * invariants. Rejects unvalidated types, formulas, errors and lossy decimals.
  * Does not return cells or validate merges, categories or all object types.
  */
-export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTableInspection {
+type PhysicalCell = { row: number; column: number; value: string | number | null }
+type PhysicalTable = { cells: PhysicalCell[] }
+
+function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<string, PhysicalTable>): IWorkTableInspection {
   try {
     if (input.length > IWORK_GRAPH_LIMITS.components) return exceeded()
     const budget: Budget = { fields: 0, bytes: 0, records: 0, rows: 0, tables: 0 }
@@ -244,6 +251,8 @@ export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTa
         const rowCount = requiredNum(model, 6), columns = requiredNum(model, 7)
         if (rowCount > IWORK_GRAPH_LIMITS.rows || columns > IWORK_GRAPH_LIMITS.columns) return exceeded()
         sheetDescriptor.tables.push({ id: modelId.toString(), name: nameOf(model, 8), rows: rowCount, columns })
+        const physicalTable = physical ? { cells: [] as PhysicalCell[] } : undefined
+        if (physicalTable) physical!.set(modelId.toString(), physicalTable)
         const ds = child(model, 4, budget, true)!
         const storage = child(ds, 3, budget, true)!
         const tileSize = optionalNum(storage, 2, 256)
@@ -294,12 +303,13 @@ export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTa
             const scale = scaleFlag ? 4 : 1
             if (offsets.length % 2) return invalid()
             if (offsets.length / 2 > IWORK_GRAPH_LIMITS.offsetSlotsPerRow) return exceeded()
-            const starts: number[] = []
+            const starts: number[] = [], cellColumns: number[] = []
             for (let col = 0; col < offsets.length / 2; col++) {
               const offset = offsets[col * 2]! + offsets[col * 2 + 1]! * 256
               if (offset >= 0x8000) { if (offset !== 0xffff) return unsupported(); continue }
               if (col >= columns) return invalid()
               starts.push(offset * scale)
+              if (physicalTable) cellColumns.push(col)
             }
             if (starts.length !== expected || (starts.length === 0 && storageBytes.length !== 0) || (starts.length && starts[0] !== 0)) return invalid()
             budget.records += starts.length
@@ -323,8 +333,13 @@ export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTa
                 pos += size
               }
               if (pos !== record.length) return unsupported()
-              if (type === 2 && (!decimal || !exactDecimal(decimal))) return unsupported()
+              const numberValue = type === 2 && decimal ? exactDecimal(decimal) : undefined
+              if (type === 2 && numberValue === undefined) return unsupported()
               if (type === 3 && (stringId === undefined || !getStrings().has(stringId))) return invalid()
+              if (physicalTable) {
+                const value = type === 0 ? null : type === 2 ? numberValue! : getStrings().get(stringId!)!
+                physicalTable.cells.push({ row: rowIndex, column: cellColumns[i]!, value })
+              }
               if (type !== 0) nonempty++
             }
           }
@@ -344,6 +359,24 @@ export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTa
     if (error instanceof IWorkGraphError) throw error
     throw new IWorkGraphError('invalid_graph')
   }
+}
+
+export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTableInspection {
+  return scanIWorkTables(input)
+}
+
+/**
+ * Research-only physical records, not displayed cell values or import rows.
+ * Merges, categories and number formats are NOT interpreted. This is kept out
+ * of the package's public exports and must not be used by the launcher.
+ */
+export function readIWorkPhysicalCellsForResearch(input: readonly IWorkIwaComponent[], selection: IWorkTableSelection = {}): { table: IWorkTableDescriptor; cells: PhysicalCell[] } {
+  const physical = new Map<string, PhysicalTable>()
+  const inspection = scanIWorkTables(input, physical)
+  const { table } = selectIWorkTable(inspection, selection)
+  const found = physical.get(table.id)
+  if (!found) return invalid()
+  return { table, cells: found.cells }
 }
 
 /** Count-only form; neither result authorizes importing cell data. */

@@ -6,8 +6,9 @@ import { MediaBackupPanel } from './media-backup-panel'
 import { DATALOAD_MESSAGES_EN_US, DATALOAD_MESSAGES_ES_MX } from './messages'
 import { media, plan, run } from './fixtures'
 import { fakeApi, wrap } from './test-utils'
+import * as iworkWorker from './iwork-stored-zip-worker'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 const pick = (label: RegExp, name: string, content: string) => {
   const input = screen.getByLabelText(label) as HTMLInputElement
@@ -66,6 +67,54 @@ describe('DataloadLauncher', () => {
     wrap(<DataloadLauncher api={api} showMedia={false} showHistory={false} />)
     pick(/Archivo/, name, 'not-a-document')
     await screen.findByText(/Formato no soportado/)
+    expect(api.dryRun).not.toHaveBeenCalled()
+  })
+
+  it('offers opt-in Numbers table selection without creating an import source', async () => {
+    const api = fakeApi()
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockResolvedValue({
+      summary: { sheets: 2, tables: 3, tiles: 0, rows: 0, records: 0, nonemptyCells: 0 },
+      sheets: [
+        { id: '1', name: 'Hoja sintética', tables: [{ id: '10', name: 'Primera', rows: 0, columns: 0 }, { id: '11', name: 'Segunda', rows: 0, columns: 0 }] },
+        { id: '2', name: 'Otra hoja', tables: [{ id: '12', name: 'Otra tabla', rows: 0, columns: 0 }] },
+      ],
+    })
+    wrap(<DataloadLauncher api={api} defaultProfile='catalogo' capabilities={{ inspectNumbers: true }} showMedia={false} showHistory={false} />)
+    pick(/Archivo/, 'synthetic.numbers', 'synthetic')
+    const sheet = await screen.findByLabelText('Hoja Numbers')
+    expect((sheet as HTMLSelectElement).value).toBe('')
+    expect(screen.queryByLabelText('Tabla Numbers')).toBeNull()
+    fireEvent.change(sheet, { target: { value: '1' } })
+    const table = screen.getByLabelText('Tabla Numbers') as HTMLSelectElement
+    expect(table.value).toBe('')
+    fireEvent.change(table, { target: { value: '11' } })
+    expect(table.value).toBe('11')
+    expect(screen.getByText('La importación Numbers aún no está disponible.')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.dryRun).not.toHaveBeenCalled()
+  })
+
+  it('discards a stale Numbers inspection after another file is selected', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof iworkWorker.inspectIWorkTablesInWorker>>) => void
+    const inspect = vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const api = fakeApi()
+    wrap(<DataloadLauncher api={api} defaultProfile='catalogo' capabilities={{ inspectNumbers: true }} showMedia={false} showHistory={false} />)
+    pick(/Archivo/, 'synthetic.numbers', 'synthetic')
+    const signal = inspect.mock.calls[0]?.[1]?.signal
+    pick(/Archivo/, 'a.csv', 'sku\n1')
+    expect(signal?.aborted).toBe(true)
+    finish({ summary: { sheets: 1, tables: 0, tiles: 0, rows: 0, records: 0, nonemptyCells: 0 }, sheets: [{ id: '1', tables: [] }] })
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Simular carga' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.queryByLabelText('Hoja Numbers')).toBeNull()
+  })
+
+  it('shows a fixed inspection failure without leaking parser errors', async () => {
+    const api = fakeApi()
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockRejectedValue(new Error('private source content'))
+    const { container } = wrap(<DataloadLauncher api={api} capabilities={{ inspectNumbers: true }} showMedia={false} showHistory={false} />)
+    pick(/Archivo/, 'synthetic.numbers', 'synthetic')
+    await screen.findByText(/No se pudo inspeccionar/)
+    expect(container.textContent).not.toContain('private source content')
     expect(api.dryRun).not.toHaveBeenCalled()
   })
 

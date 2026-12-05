@@ -1,4 +1,4 @@
-import { useId, useState, type ChangeEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react'
 import { FileUp, Play, RefreshCw, RotateCcw, Square, X } from 'lucide-react'
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Progress, cn } from '@asteby/metacore-ui'
 import { apiErrorMessage, profileRef, type DataloadApi } from './api'
@@ -20,6 +20,8 @@ import { ReviewQueue } from './review-queue'
 import type { DataloadOverrides, DataloadRun } from './types'
 import { STATE_TONE, Step, checkCls, fieldCls, fmtDate } from './ui'
 import { canApply, formatBytes, withJsonBundlePath } from './utils'
+import { inspectIWorkTablesInWorker } from './iwork-stored-zip-worker'
+import type { IWorkTableInspection } from './iwork-graph'
 
 export interface DataloadLauncherProps extends DataloadUiProps {
   api: DataloadApi
@@ -113,6 +115,20 @@ export function DataloadLauncher({
   const [bundlePath, setBundlePath] = useState('')
   const [fileName, setFileName] = useState<string | undefined>()
   const [fileKey, setFileKey] = useState(0)
+  const [numbers, setNumbers] = useState<{ phase: 'reading' | 'ready' | 'failed'; inspection?: IWorkTableInspection; sheetId: string; tableId: string }>()
+  const numbersAbort = useRef<AbortController | undefined>(undefined)
+  const fileSequence = useRef(0)
+  useEffect(() => () => { fileSequence.current++; numbersAbort.current?.abort() }, [])
+  useEffect(() => {
+    if (!caps.inspectNumbers) {
+      if (numbersAbort.current) {
+        fileSequence.current++
+        numbersAbort.current.abort()
+        numbersAbort.current = undefined
+      }
+      setNumbers(undefined)
+    }
+  }, [caps.inspectNumbers])
   const profileId = useId()
   const fileId = useId()
   const pathId = useId()
@@ -143,10 +159,29 @@ export function DataloadLauncher({
 
   // The rows path only changes how the server reads the JSON: patch the source, never re-read or re-upload.
   const load = async (f: File | undefined) => {
+    const sequence = ++fileSequence.current
+    numbersAbort.current?.abort()
+    numbersAbort.current = undefined
+    setNumbers(undefined)
     setFileName(f?.name)
     launcher.setSource(undefined)
+    if (f && caps.inspectNumbers && /\.(?:numbers|zip)$/i.test(f.name)) {
+      file.clear()
+      const controller = new AbortController()
+      numbersAbort.current = controller
+      setNumbers({ phase: 'reading', sheetId: '', tableId: '' })
+      try {
+        const inspection = await inspectIWorkTablesInWorker(f, { signal: controller.signal })
+        if (sequence === fileSequence.current) setNumbers({ phase: 'ready', inspection, sheetId: '', tableId: '' })
+      } catch {
+        if (sequence === fileSequence.current) setNumbers({ phase: 'failed', sheetId: '', tableId: '' })
+      } finally {
+        if (numbersAbort.current === controller) numbersAbort.current = undefined
+      }
+      return
+    }
     const s = await file.pick(f)
-    if (s) launcher.setSource(withJsonBundlePath(s, bundlePath))
+    if (s && sequence === fileSequence.current) launcher.setSource(withJsonBundlePath(s, bundlePath))
   }
   const retryUpload = async () => {
     const s = await file.retry()
@@ -205,7 +240,7 @@ export function DataloadLauncher({
             key={fileKey}
             id={fileId}
             type='file'
-            accept='.csv,.tsv,.txt,.json,text/csv,application/json'
+            accept={caps.inspectNumbers ? '.csv,.tsv,.txt,.json,.numbers,.zip,text/csv,application/json' : '.csv,.tsv,.txt,.json,text/csv,application/json'}
             className={cn(fieldCls, 'h-auto py-1.5 file:mr-3 file:rounded file:border-0 file:bg-secondary file:px-2 file:py-1 file:text-secondary-foreground')}
             disabled={launcher.locked || uploading}
             onChange={onFile}
@@ -213,6 +248,25 @@ export function DataloadLauncher({
           />
           <p id={`${fileId}-hint`} className='m-0 text-xs text-muted-foreground'>{hint}</p>
           {fileError ? <p role='alert' className='m-0 text-sm text-destructive'>{fileError}</p> : null}
+          {caps.inspectNumbers && numbers?.phase === 'reading' ? <p role='status'>{t('dataload.numbers.reading')}</p> : null}
+          {caps.inspectNumbers && numbers?.phase === 'failed' ? <p role='alert'>{t('dataload.numbers.failed')}</p> : null}
+          {caps.inspectNumbers && numbers?.phase === 'ready' && numbers.inspection ? (
+            <div className='flex flex-col gap-1.5'>
+              <label htmlFor={`${fileId}-sheet`}>{t('dataload.numbers.sheet')}</label>
+              <select id={`${fileId}-sheet`} className={fieldCls} value={numbers.sheetId} onChange={(e) => setNumbers({ ...numbers, sheetId: e.target.value, tableId: '' })}>
+                <option value=''>{t('dataload.numbers.choose')}</option>
+                {numbers.inspection.sheets.map((s, i) => <option key={s.id} value={s.id}>{s.name || `${i + 1}`}</option>)}
+              </select>
+              {numbers.sheetId ? <>
+                <label htmlFor={`${fileId}-table`}>{t('dataload.numbers.table')}</label>
+                <select id={`${fileId}-table`} className={fieldCls} value={numbers.tableId} onChange={(e) => setNumbers({ ...numbers, tableId: e.target.value })}>
+                  <option value=''>{t('dataload.numbers.choose')}</option>
+                  {numbers.inspection.sheets.find((s) => s.id === numbers.sheetId)?.tables.map((table, i) => <option key={table.id} value={table.id}>{table.name || `${i + 1}`}</option>)}
+                </select>
+              </> : null}
+              <p role='status'>{t('dataload.numbers.unavailable')}</p>
+            </div>
+          ) : null}
           {uploading || file.phase === 'failed' || file.phase === 'aborted' ? (
             <div className='flex flex-col gap-2 rounded-lg border bg-background p-2.5'>
               {up ? (
@@ -297,6 +351,9 @@ export function DataloadLauncher({
               disabled={inFlight}
               onClick={() => {
                 file.clear()
+                fileSequence.current++
+                numbersAbort.current?.abort()
+                setNumbers(undefined)
                 launcher.reset()
                 setFileName(undefined)
                 setBundlePath('')
