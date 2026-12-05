@@ -73,9 +73,20 @@ def main():
         raise ValueError('projected row count')
     projected_mismatches = sum(digest([None if col in quantity_columns and row[col] == '#N/D' else row[col] for col in profile_columns]) != actual['projectedDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
     projected_preview_mismatches = sum(digest([row[col] for col in profile_columns]) != actual['projectedPreviewDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    if len(actual['profileDigests']) != max(0, len(rows) - 1) or len(actual['profilePreviewDigests']) != max(0, len(rows) - 1):
+        raise ValueError('profile row count')
+    def profile_row(row):
+        identifier = row[profile_columns[0]]
+        if isinstance(identifier, (int, float)) and not isinstance(identifier, bool):
+            if not math.isfinite(identifier) or identifier < 0 or identifier > 2**53 - 1 or identifier != int(identifier):
+                raise ValueError('numeric identifier')
+            identifier = str(int(identifier))
+        return [identifier] + [None if col in quantity_columns and row[col] == '#N/D' else row[col] for col in profile_columns[1:]]
+    profile_mismatches = sum(digest(profile_row(row)) != actual['profileDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    profile_preview_mismatches = sum(digest([row[col] for col in profile_columns]) != actual['profilePreviewDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
     markers = sum(value == '#N/D' for row in rows[1:] for col, value in enumerate(row) if col in quantity_columns)
     zeros = sum(isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0 for row in rows[1:] for col, value in enumerate(row) if col in quantity_columns)
-    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches, 'mismatchedJsonRows': json_mismatches, 'mismatchedNormalizedRows': normalized_mismatches, 'mismatchedPreviewRows': preview_mismatches, 'mismatchedProjectedRows': projected_mismatches, 'mismatchedProjectedPreviewRows': projected_preview_mismatches, 'missingMarkers': markers, 'numericZeros': zeros}))
+    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches, 'mismatchedJsonRows': json_mismatches, 'mismatchedNormalizedRows': normalized_mismatches, 'mismatchedPreviewRows': preview_mismatches, 'mismatchedProjectedRows': projected_mismatches, 'mismatchedProjectedPreviewRows': projected_preview_mismatches, 'mismatchedProfileRows': profile_mismatches, 'mismatchedProfilePreviewRows': profile_preview_mismatches, 'missingMarkers': markers, 'numericZeros': zeros}))
 
 
 if __name__ == '__main__':

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { extractBoundedIWorkIwa } from '../dist/iwork-zip.js'
 import { readIWorkPhysicalCellsForResearch } from '../dist/iwork-graph.js'
-import { iworkTableToRows, iworkTableToRowsForResearch } from '../dist/iwork-rows.js'
+import { iworkTableToProfileRows, iworkTableToRows, iworkTableToRowsForResearch } from '../dist/iwork-rows.js'
 
 if (process.env.IWORK_COMPARISON_CHILD !== '1' || process.argv.length !== 3) process.exit(2)
 try {
@@ -51,7 +51,14 @@ try {
   const projected = iworkTableToRowsForResearch({ rows: table.rows, columns: table.columns, cells }, { columns: profileColumns, missingTextByColumn: quantityColumns.map((column) => ({ column, values: ['#N/D'] })) })
   const projectedDigests = projected.rows.map((row) => rowDigest(new Map(projected.headers.map((key, column) => [column, row[key]])), profileColumns.length))
   const projectedPreviewDigests = projected.originalRows.map((row) => rowDigest(new Map(projected.headers.map((key, column) => [column, row[key]])), profileColumns.length))
-  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests, missingJsonDigests, previewDigests, projectedDigests, projectedPreviewDigests, quantityColumns, profileColumns }))
+  const profile = iworkTableToProfileRows({ rows: table.rows, columns: table.columns, cells }, { requireUniqueIdentifiers: true, columns: [
+    { sourceHeader: converted.headers[ids[0]], role: 'identifier', numericIdentifierPolicy: 'safe_nonnegative_integer' },
+    { sourceHeader: converted.headers[descriptions[0]], role: 'text' },
+    ...quantityColumns.map((column) => ({ sourceHeader: converted.headers[column], role: 'quantity', missingTextValues: ['#N/D'] })),
+  ] })
+  const profileDigests = profile.rows.map((row) => rowDigest(new Map(profile.headers.map((key, column) => [column, row[key]])), profileColumns.length))
+  const profilePreviewDigests = profile.originalRows.map((row) => rowDigest(new Map(profile.headers.map((key, column) => [column, row[key]])), profileColumns.length))
+  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests, missingJsonDigests, previewDigests, projectedDigests, projectedPreviewDigests, profileDigests, profilePreviewDigests, quantityColumns, profileColumns }))
 } catch {
   process.stderr.write('comparison child failed\n')
   process.exitCode = 1

@@ -12,7 +12,7 @@ export interface IWorkSourceTable {
 }
 
 export type IWorkSourceKind = 'missing' | 'text' | 'number'
-export type IWorkRowsErrorCode = 'invalid_table' | 'invalid_header' | 'identifier_requires_text' | 'text_requires_text' | 'quantity_requires_number' | 'unsupported_merge' | 'unsupported_format' | 'limit_exceeded'
+export type IWorkRowsErrorCode = 'invalid_table' | 'invalid_header' | 'identifier_requires_text' | 'invalid_identifier' | 'duplicate_identifier' | 'text_requires_text' | 'quantity_requires_number' | 'unsupported_merge' | 'unsupported_format' | 'limit_exceeded'
 
 export class IWorkRowsError extends Error {
   constructor(public readonly code: IWorkRowsErrorCode) { super(code); this.name = 'IWorkRowsError' }
@@ -35,9 +35,13 @@ export interface IWorkMergeRange { row: number; column: number; rowCount: number
 
 /** Explicit SDK-side mapping; it is not a kernel profile or a parser proof. */
 export interface IWorkImportProfile {
+  /** Reject empty, non-exact or duplicate identifiers in the source only. */
+  requireUniqueIdentifiers?: boolean
   columns: readonly {
     sourceHeader: string
     role: 'identifier' | 'quantity' | 'text'
+    /** Explicitly accept nonnegative safe integer literals without padding. */
+    numericIdentifierPolicy?: 'safe_nonnegative_integer'
     /** Only quantity columns may map exact stored text markers to null. */
     missingTextValues?: readonly string[]
   }[]
@@ -187,7 +191,7 @@ export function iworkTableToRowsForResearch(table: IWorkSourceTable, options: IW
  */
 export function iworkTableToProfileRows(table: IWorkSourceTable, profile: IWorkImportProfile): IWorkRowsResult {
   const fail = (code: IWorkRowsErrorCode): never => { throw new IWorkRowsError(code) }
-  if (!table || !Number.isSafeInteger(table.rows) || !Number.isSafeInteger(table.columns) || table.rows < 1 || table.columns < 1 || !Array.isArray(table.cells) || !profile || !Array.isArray(profile.columns) || !profile.columns.length || Object.keys(profile).some((key) => key !== 'columns')) return fail('invalid_table')
+  if (!table || !Number.isSafeInteger(table.rows) || !Number.isSafeInteger(table.columns) || table.rows < 1 || table.columns < 1 || !Array.isArray(table.cells) || !profile || !Array.isArray(profile.columns) || !profile.columns.length || Object.keys(profile).some((key) => key !== 'columns' && key !== 'requireUniqueIdentifiers') || (profile.requireUniqueIdentifiers !== undefined && typeof profile.requireUniqueIdentifiers !== 'boolean')) return fail('invalid_table')
   if (table.rows > 100000 || table.columns > 1000 || table.rows * table.columns > 250000 || table.cells.length > 250000 || profile.columns.length > table.columns) return fail('limit_exceeded')
   const headers = new Map<string, number[]>()
   for (const cell of table.cells) {
@@ -201,18 +205,33 @@ export function iworkTableToProfileRows(table: IWorkSourceTable, profile: IWorkI
   const columns: number[] = [], textOnlyColumns: number[] = [], missingTextByColumn: { column: number; values: readonly string[] }[] = []
   const used = new Set<number>()
   for (const mapping of profile.columns) {
-    if (!mapping || typeof mapping.sourceHeader !== 'string' || !mapping.sourceHeader.trim() || !['identifier', 'quantity', 'text'].includes(mapping.role) || Object.keys(mapping).some((key) => !['sourceHeader', 'role', 'missingTextValues'].includes(key))) return fail('invalid_table')
+    if (!mapping || typeof mapping.sourceHeader !== 'string' || !mapping.sourceHeader.trim() || !['identifier', 'quantity', 'text'].includes(mapping.role) || Object.keys(mapping).some((key) => !['sourceHeader', 'role', 'missingTextValues', 'numericIdentifierPolicy'].includes(key))) return fail('invalid_table')
     if (mapping.role !== 'quantity' && mapping.missingTextValues !== undefined) return fail('invalid_table')
+    if (mapping.numericIdentifierPolicy !== undefined && (mapping.role !== 'identifier' || mapping.numericIdentifierPolicy !== 'safe_nonnegative_integer')) return fail('invalid_table')
     const found = headers.get(mapping.sourceHeader)
     if (!found || found.length !== 1 || used.has(found[0]!)) return fail('invalid_header')
     const column = found[0]!
     used.add(column); columns.push(column)
-    if (mapping.role === 'identifier') textOnlyColumns.push(column)
+    if (mapping.role === 'identifier' && mapping.numericIdentifierPolicy === undefined) textOnlyColumns.push(column)
     if (mapping.role === 'quantity' && mapping.missingTextValues !== undefined) missingTextByColumn.push({ column, values: mapping.missingTextValues })
   }
   const result = convertTable(table, { columns, textOnlyColumns, missingTextByColumn })
+  const identifiers = profile.columns.flatMap((entry, i) => entry.role === 'identifier' ? [i] : [])
+  if (profile.requireUniqueIdentifiers && identifiers.length !== 1) return fail('invalid_table')
+  const seenIdentifiers = new Set<string>()
   for (const row of result.rows) for (let i = 0; i < profile.columns.length; i++) {
-    const value = row[result.headers[i]!]!, role = profile.columns[i]!.role
+    const header = result.headers[i]!, mapping = profile.columns[i]!, role = mapping.role
+    let value = row[header]!
+    if (role === 'identifier' && typeof value === 'number') {
+      if (mapping.numericIdentifierPolicy !== 'safe_nonnegative_integer' || !Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) return fail('invalid_identifier')
+      value = String(value)
+      row[header] = value
+    }
+    if (role === 'identifier' && profile.requireUniqueIdentifiers) {
+      if (typeof value !== 'string' || !value || value !== value.trim()) return fail('invalid_identifier')
+      if (seenIdentifiers.has(value)) return fail('duplicate_identifier')
+      seenIdentifiers.add(value)
+    }
     if (role === 'text' && typeof value === 'number') return fail('text_requires_text')
     if (role === 'quantity' && typeof value === 'string') return fail('quantity_requires_number')
   }

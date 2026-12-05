@@ -102,6 +102,32 @@ describe('typed iWork row conversion', () => {
     throw new Error('expected rejection')
   })
 
+  it('accepts explicitly permitted integer identifiers exactly and retains their original types', () => {
+    const input: IWorkSourceTable = { rows: 5, columns: 1, cells: [
+      { row: 0, column: 0, value: 'sku' }, { row: 1, column: 0, value: '00012' },
+      { row: 2, column: 0, value: 456 }, { row: 3, column: 0, value: 0 },
+      { row: 4, column: 0, value: Number.MAX_SAFE_INTEGER },
+    ] }
+    const profile: IWorkImportProfile = { requireUniqueIdentifiers: true, columns: [{ sourceHeader: 'sku', role: 'identifier', numericIdentifierPolicy: 'safe_nonnegative_integer' }] }
+    const result = iworkTableToProfileRows(input, profile)
+    expect(result.rows.map((row) => row.sku)).toEqual(['00012', '456', '0', String(Number.MAX_SAFE_INTEGER)])
+    expect(result.originalRows.map((row) => row.sku)).toEqual(['00012', 456, 0, Number.MAX_SAFE_INTEGER])
+    expect(result.sourceKinds.map((row) => row[0])).toEqual(['text', 'number', 'number', 'number'])
+    for (const value of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const invalid = { ...input, cells: input.cells.map((cell) => cell.row === 2 ? { ...cell, value } : cell) }
+      expect(() => iworkTableToProfileRows(invalid, profile)).toThrow('invalid_identifier')
+    }
+    for (const value of [null, '', '  ', ' x', 'x ']) {
+      const invalid = { ...input, cells: input.cells.map((cell) => cell.row === 2 ? { ...cell, value } : cell) }
+      expect(() => iworkTableToProfileRows(invalid, profile)).toThrow('invalid_identifier')
+    }
+    const duplicate = { ...input, cells: input.cells.map((cell) => cell.row === 1 ? { ...cell, value: '456' } : cell) }
+    expect(() => iworkTableToProfileRows(duplicate, profile)).toThrow(/^duplicate_identifier$|IWorkRowsError: duplicate_identifier/)
+    expect(() => iworkTableToProfileRows(input, { columns: [{ sourceHeader: 'sku', role: 'text', numericIdentifierPolicy: 'safe_nonnegative_integer' }] })).toThrow('invalid_table')
+    expect(() => iworkTableToProfileRows(input, { columns: [{ sourceHeader: 'sku', role: 'identifier', numericIdentifierPolicy: 'other' as never }] })).toThrow('invalid_table')
+    expect(() => iworkTableToProfileRows(input, { requireUniqueIdentifiers: true, columns: [{ sourceHeader: 'sku', role: 'text' }] })).toThrow('invalid_table')
+  })
+
   it('rejects ambiguous headers, duplicate or invalid cells, and excessive dimensions', () => {
     for (const value of ['', '  ', '__proto__', 'constructor', 'prototype', 'sku', null, 1]) {
       const input = table(); input.cells = input.cells.map((cell) => cell.row === 0 && cell.column === 1 ? { ...cell, value } : cell)

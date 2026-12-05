@@ -127,15 +127,19 @@ describe('DataloadLauncher', () => {
     const selected = readIWorkPhysicalCellsForResearch(components, { sheetId: sheet.id, tableId: sheet.tables[0]!.id })
     // This test constructs only synthetic data. It does not make the
     // research-only cell reader an authorization to import Numbers files.
-    const cells = selected.cells.filter((cell) => cell.row !== 2 || cell.column !== 1)
+    const cells = selected.cells.filter((cell) => cell.row < 4 && (cell.row !== 2 || cell.column !== 1) && (cell.row !== 3 || cell.column !== 0))
     cells.push({ row: 2, column: 1, value: '#N/D' })
-    const converted = iworkTableToProfileRows({ ...selected.table, cells }, { columns: [
-      { sourceHeader: 'column_0', role: 'identifier' },
+    cells.push({ row: 3, column: 0, value: 456 })
+    const converted = iworkTableToProfileRows({ ...selected.table, rows: 4, cells }, { requireUniqueIdentifiers: true, columns: [
+      { sourceHeader: 'column_0', role: 'identifier', numericIdentifierPolicy: 'safe_nonnegative_integer' },
       { sourceHeader: 'column_1', role: 'quantity', missingTextValues: ['#N/D'] },
     ] })
     expect(converted.originalRows[1]).toMatchObject({ column_0: '#N/D', column_1: '#N/D' })
     expect(converted.rows[1]).toMatchObject({ column_0: '#N/D', column_1: null })
     expect(converted.rows[0]).toMatchObject({ column_0: '00012', column_1: 0 })
+    expect(converted.rows[2]?.column_0).toBe('456')
+    expect(converted.originalRows[2]?.column_0).toBe(456)
+    expect(converted.sourceKinds[2]?.[0]).toBe('number')
     const api = fakeApi()
     wrap(<DataloadLauncher api={api} defaultProfile='catalogo' showMedia={false} showHistory={false} />)
     await waitFor(() => expect(screen.getByRole('option', { name: /catalogo/ })).toBeTruthy())
