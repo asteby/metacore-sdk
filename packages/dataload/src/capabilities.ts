@@ -16,6 +16,10 @@ export interface DataloadCapabilities {
   verifyMedia: boolean
   /** Edit and save an organization's overrides. */
   editOverrides: boolean
+  /** Opt in to experimental Numbers sheet/table inspection; import remains unavailable. */
+  inspectNumbers?: boolean
+  /** Opt in to restricted Numbers dry-run preview; never enables apply. */
+  previewNumbers?: boolean
 }
 
 export const ALL_CAPABILITIES: DataloadCapabilities = {
@@ -25,12 +29,14 @@ export const ALL_CAPABILITIES: DataloadCapabilities = {
   retryMedia: true,
   verifyMedia: true,
   editOverrides: true,
+  inspectNumbers: false,
+  previewNumbers: false,
 }
 
 /**
- * Without `capabilities` the UI offers everything (the server decides). Once the
- * host passes an object, anything it leaves out is denied: a new capability added
- * to the SDK never appears enabled by accident.
+ * Without `capabilities` the UI offers established controls (the server decides).
+ * Experimental Numbers inspection is always opt-in. Once the host passes an
+ * object, anything it leaves out is denied.
  */
 export function resolveCapabilities(c?: Partial<DataloadCapabilities>): DataloadCapabilities {
   if (!c) return ALL_CAPABILITIES
@@ -41,5 +47,7 @@ export function resolveCapabilities(c?: Partial<DataloadCapabilities>): Dataload
     retryMedia: !!c.retryMedia,
     verifyMedia: !!c.verifyMedia,
     editOverrides: !!c.editOverrides,
+    inspectNumbers: !!c.inspectNumbers,
+    previewNumbers: !!c.previewNumbers,
   }
 }
