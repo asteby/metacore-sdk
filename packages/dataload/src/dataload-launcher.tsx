@@ -521,7 +521,7 @@ export function DataloadLauncher({
         </Step>
       ) : null}
 
-      {showReviews ? <ReviewQueue api={api} entity={plan?.entity} hideWhenEmpty {...i18n} capabilities={caps} notify={notify} /> : null}
+      {showReviews && !numbersTaint.current ? <ReviewQueue api={api} entity={plan?.entity} hideWhenEmpty {...i18n} capabilities={caps} notify={notify} /> : null}
       {showMedia ? <MediaBackupPanel api={api} watch={inFlight || phase === 'finished'} {...i18n} capabilities={caps} notify={notify} /> : null}
       {showHistory ? <History api={api} t={t} locale={locale} /> : null}
     </div>

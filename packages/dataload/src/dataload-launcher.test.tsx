@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DataloadLauncher } from './dataload-launcher'
 import { MediaBackupPanel } from './media-backup-panel'
 import { DATALOAD_MESSAGES_EN_US, DATALOAD_MESSAGES_ES_MX } from './messages'
-import { media, plan, run } from './fixtures'
+import { media, plan, review, run } from './fixtures'
 import { fakeApi, wrap } from './test-utils'
 import * as iworkWorker from './iwork-stored-zip-worker'
 import * as previewWorker from './iwork-preview-worker'
@@ -258,6 +258,18 @@ describe('DataloadLauncher', () => {
     finish({ plan, run: run({ mode: 'dry_run' }) })
     await screen.findByText('SKU-2')
     expect((screen.getByRole('button', { name: 'Aplicar carga' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(api.execute).not.toHaveBeenCalled()
+  })
+
+  it('hides the separate apply-approved queue while a Numbers source is selected', async () => {
+    const api = fakeApi({ reviews: vi.fn(async (filter) => ({ items: filter?.state === 'approved' ? [review({ state: 'approved' })] : [], counts: {} })) })
+    vi.spyOn(iworkWorker, 'inspectIWorkTablesInWorker').mockResolvedValue({ summary: { sheets: 1, tables: 0, tiles: 0, rows: 0, records: 0, nonemptyCells: 0 }, sheets: [{ id: '1', tables: [] }] })
+    wrap(<DataloadLauncher api={api} capabilities={{ inspectNumbers: true, previewNumbers: true, launch: true, approve: true }} showMedia={false} showHistory={false} />)
+    await screen.findByRole('button', { name: /Aplicar aprobadas/ })
+    pick(/Archivo/, 'synthetic.numbers', 'synthetic')
+    await screen.findByLabelText('Hoja Numbers')
+    expect(screen.queryByRole('button', { name: /Aplicar aprobadas/ })).toBeNull()
+    expect(api.applyApproved).not.toHaveBeenCalled()
     expect(api.execute).not.toHaveBeenCalled()
   })
 
