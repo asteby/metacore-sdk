@@ -33,7 +33,8 @@ describe('components', () => {
   it('write no user-facing Spanish literal of their own (all text goes through keys)', async () => {
     // Untyped on purpose: the package does not depend on @types/node.
     const fs: { readdirSync(d: string): string[]; readFileSync(p: string, e: string): string } = await import('node:fs' as string)
-    const dir = new URL('.', import.meta.url).pathname
+    const url: { fileURLToPath(url: URL): string } = await import('node:url' as string)
+    const dir = url.fileURLToPath(new URL('.', import.meta.url))
     const files = fs.readdirSync(dir).filter((f) => f.endsWith('.tsx') && !f.includes('.test.') && f !== 'test-utils.tsx')
     const offenders: string[] = []
     for (const f of files) {

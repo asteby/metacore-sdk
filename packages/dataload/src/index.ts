@@ -1,5 +1,6 @@
 export * from './types'
 export * from './api'
+export * from './reviewed-history'
 export * from './utils'
 export * from './hooks'
 export * from './messages'
