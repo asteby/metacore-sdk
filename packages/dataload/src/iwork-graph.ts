@@ -8,7 +8,7 @@ import type { IWorkIwaComponent } from './iwork-stored-zip'
 import { validateIWorkMergeRanges, type IWorkMergeRange } from './iwork-rows'
 
 /** Version of the measured, deliberately restricted v5 integrity subset. */
-export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-4'
+export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-5'
 export const IWORK_GRAPH_LIMITS = Object.freeze({
   componentBytes: 16 * 1024 * 1024,
   components: 1024,
@@ -417,14 +417,7 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
               if (type !== 0 && type !== 2 && type !== 3) return unsupported()
               const valueFlags = flags & 0x1f
               if ((type === 0 && valueFlags !== 0) || (type === 2 && valueFlags !== 1) || (type === 3 && valueFlags !== 8)) return unsupported()
-              if (validateCombinations) {
-                const acceptedFlags = type === 0 ? 0 : type === 2 ? 0x2001 : 0x20008
-                const extras = view.getUint16(6, true), canonicalExtras = type === 0 ? 0 : type === 2 ? 1 : 0x80
-                if (flags !== acceptedFlags || record[2] || record[3] || record[4] || record[5] || (extras !== 0 && extras !== canonicalExtras)) {
-                  throw new IWorkGraphError('unsupported_cell_metadata')
-                }
-              }
-              let pos = 12, stringId: number | undefined, decimal: Uint8Array | undefined, formatId: number | undefined
+              let pos = 12, stringId: number | undefined, decimal: Uint8Array | undefined, formatId: number | undefined, suggestId: number | undefined
               if (validateFormats && type !== 0) {
                 const formatFlags = flags & 0x7e000
                 if (formatFlags !== (type === 2 ? 0x2000 : 0x20000)) return unsupported()
@@ -434,10 +427,22 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
                 if (pos + size > record.length) return invalid()
                 if (bit === 0) decimal = record.subarray(pos, pos + size)
                 if (bit === 3) stringId = view.getUint32(pos, true)
+                if (bit === 12) suggestId = view.getUint32(pos, true)
                 if ((type === 2 && bit === 13) || (type === 3 && bit === 17)) formatId = view.getUint32(pos, true)
                 pos += size
               }
               if (pos !== record.length) return unsupported()
+              if (validateCombinations) {
+                const acceptedFlags = type === 0 ? 0 : type === 2 ? 0x2001 : 0x20008
+                // The measured v5 literal subset uses suggest_id=1 for
+                // numbers and =5 for text. Other IDs, styles, and unvalidated
+                // combinations remain rejected; this does not authorize import.
+                const knownSuggestion = flags === (acceptedFlags | 0x1000) && ((type === 2 && suggestId === 1) || (type === 3 && suggestId === 5))
+                const extras = view.getUint16(6, true), canonicalExtras = type === 0 ? 0 : type === 2 ? 1 : 0x80
+                if ((flags !== acceptedFlags && !knownSuggestion) || record[2] || record[3] || record[4] || record[5] || (extras !== 0 && extras !== canonicalExtras)) {
+                  throw new IWorkGraphError('unsupported_cell_metadata')
+                }
+              }
               const numberValue = type === 2 && decimal ? exactDecimal(decimal) : undefined
               if (type === 2 && numberValue === undefined) return unsupported()
               if (type === 3 && (stringId === undefined || !getStrings().has(stringId))) return invalid()

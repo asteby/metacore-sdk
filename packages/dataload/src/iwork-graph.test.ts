@@ -28,15 +28,19 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
+interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
-  const textParts = options.format ? (options.format === 'combo' || options.format === 'suggest' ? [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0] : [1, 0, 0, 0, 1, 0, 0, 0]) : [1, 0, 0, 0]
-  const text = record(3, options.format ? (options.format === 'combo' ? 0x22008 : options.format === 'suggest' ? 0x21008 : 0x20008) : 8, Buffer.from(textParts))
+  const textParts = options.format ? (options.format === 'combo' || options.format === 'suggest' || options.textSuggest !== undefined ? [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0] : [1, 0, 0, 0, 1, 0, 0, 0]) : [1, 0, 0, 0]
+  const text = record(3, options.format ? (options.format === 'combo' ? 0x22008 : options.format === 'suggest' || options.textSuggest !== undefined ? 0x21008 : 0x20008) : 8, Buffer.from(textParts))
+  if (options.textSuggest !== undefined) text.writeUInt32LE(options.textSuggest, 16)
   if (options.format === 'reserved') text[2] = 1
   const decimalValue = decimal(options.number ?? 0n)
   if (options.specialDecimal) decimalValue[15] = 0x7f
   if (options.negativeZero) decimalValue[15] = decimalValue[15]! | 0x80
-  const numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : options.format ? 0x2001 : 1, options.formula ? bytes(decimalValue, Buffer.alloc(4)) : options.format ? bytes(decimalValue, Buffer.from([2, 0, 0, 0])) : decimalValue)
+  const suggestionBytes = Buffer.alloc(4)
+  if (options.numberSuggest !== undefined) suggestionBytes.writeUInt32LE(options.numberSuggest)
+  let numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : options.format ? (options.numberSuggest !== undefined ? 0x3001 : 0x2001) : 1, options.formula ? bytes(decimalValue, Buffer.alloc(4)) : options.format ? bytes(decimalValue, ...(options.numberSuggest !== undefined ? [suggestionBytes] : []), Buffer.from([2, 0, 0, 0])) : decimalValue)
+  if (options.truncateSuggestion) numberValue = numberValue.subarray(0, numberValue.length - 1)
   const cellData = options.unusedString ? numberValue : bytes(text, numberValue)
   const offsets = Buffer.alloc(options.unusedString ? 2 : 4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0)
   if (!options.unusedString) offsets.writeUInt16LE(text.length, 2)
@@ -218,6 +222,21 @@ describe('experimental bounded Numbers graph scan', () => {
       expect(() => validateIWorkCellCombinations(tiny({ format }))).toThrow('unsupported_cell_metadata')
     }
     expect(() => validateIWorkCellCombinations(fixture('synthetic-rows-multitable.numbers'))).toThrow('unsupported_cell_metadata')
+  })
+
+  it('accepts measured numeric and text suggestion ids but fails closed for others', () => {
+    expect(validateIWorkCellCombinations(tiny({ format: 'ok', numberSuggest: 1, textSuggest: 5 })).nonemptyCells).toBe(2)
+    expect(readIWorkPhysicalCellsForResearch(tiny({ format: 'ok', numberSuggest: 1, textSuggest: 5 })).cells)
+      .toEqual(readIWorkPhysicalCellsForResearch(tiny({ format: 'ok' })).cells)
+    for (const numberSuggest of [0, 2, 0x7fffffff, 0xffffffff]) {
+      expect(() => validateIWorkCellCombinations(tiny({ format: 'ok', numberSuggest }))).toThrow('unsupported_cell_metadata')
+    }
+    for (const textSuggest of [0, 1, 3, 4, 6, 0xffffffff]) {
+      expect(() => validateIWorkCellCombinations(tiny({ format: 'ok', textSuggest }))).toThrow('unsupported_cell_metadata')
+    }
+    expect(() => validateIWorkCellCombinations(tiny({ format: 'suggest', numberSuggest: 1 }))).toThrow('unsupported_cell_metadata')
+    expect(() => validateIWorkCellCombinations(tiny({ format: 'reserved', numberSuggest: 1, textSuggest: 5 }))).toThrow('unsupported_cell_metadata')
+    expect(() => validateIWorkCellCombinations(tiny({ format: 'ok', numberSuggest: 1, textSuggest: 5, truncateSuggestion: true }))).toThrow('invalid_graph')
   })
 
   it('decodes and validates merge formulas, table identities and covered cells', () => {
