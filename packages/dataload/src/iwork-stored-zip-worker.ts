@@ -16,7 +16,7 @@ export interface IWorkWorkerOptions {
   timeoutMs?: number
 }
 
-const workerCodes = new Set<IWorkWorkerErrorCode>(['invalid_zip', 'unsupported_zip', 'limit_exceeded', 'invalid_iwa', 'decode_failed', 'invalid_graph', 'unsupported_variant'])
+const workerCodes = new Set<IWorkWorkerErrorCode>(['invalid_zip', 'unsupported_zip', 'limit_exceeded', 'invalid_iwa', 'decode_failed', 'invalid_graph', 'unsupported_variant', 'unsupported_cell_metadata'])
 
 /**
  * Extract flat, stored-only iWork IWA components in a dedicated browser Worker.

@@ -5,9 +5,10 @@
  * not a complete Numbers parser or an authorization to import.
  */
 import type { IWorkIwaComponent } from './iwork-stored-zip'
+import { validateIWorkMergeRanges, type IWorkMergeRange } from './iwork-rows'
 
 /** Version of the measured, deliberately restricted v5 integrity subset. */
-export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-3'
+export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-4'
 export const IWORK_GRAPH_LIMITS = Object.freeze({
   componentBytes: 16 * 1024 * 1024,
   components: 1024,
@@ -21,7 +22,7 @@ export const IWORK_GRAPH_LIMITS = Object.freeze({
   offsetSlotsPerRow: 4096,
   records: 250000,
 })
-export type IWorkGraphErrorCode = 'invalid_graph' | 'unsupported_variant' | 'limit_exceeded' | 'selection_required' | 'invalid_selection' | 'empty_selection'
+export type IWorkGraphErrorCode = 'invalid_graph' | 'unsupported_variant' | 'unsupported_cell_metadata' | 'limit_exceeded' | 'selection_required' | 'invalid_selection' | 'empty_selection'
 export class IWorkGraphError extends Error {
   constructor(public readonly code: IWorkGraphErrorCode) { super(code); this.name = 'IWorkGraphError' }
 }
@@ -103,6 +104,66 @@ function optionalNum(m: Message, no: number, fallback: number): number {
   const value = uint(m, no)
   return value === undefined ? fallback : safeNumber(value)
 }
+function only(m: Message, allowed: readonly number[]): void {
+  if (m.some((field) => !allowed.includes(field.no))) return unsupported()
+}
+function uuidBytes(m: Message): Uint8Array {
+  only(m, [2, 3, 4, 5])
+  const bytes = new Uint8Array(16), view = new DataView(bytes.buffer)
+  for (let i = 0; i < 4; i++) {
+    const value = requiredNum(m, i + 2)
+    if (value > 0xffffffff) return invalid()
+    view.setUint32(i * 4, value, true)
+  }
+  return bytes
+}
+function decodeMergeRanges(model: Message, ds: Message, budget: Budget): IWorkMergeRange[] {
+  // Other known merge encoding is deliberately rejected until supported.
+  if (child(ds, 13, budget)) return unsupported()
+  const owner = child(model, 47, budget, true)!
+  only(owner, [1, 2])
+  uuidBytes(child(owner, 1, budget, true)!)
+  const store = child(owner, 2, budget, true)!
+  only(store, [2, 3]); requiredNum(store, 2)
+  const tableIdBytes = blob(model, 1, true)!
+  const tableId = new TextDecoder('utf-8', { fatal: true }).decode(tableIdBytes).toLowerCase()
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(tableId)) return unsupported()
+  const expectedId = tableId.replaceAll('-', '')
+  const usedIndexes = new Set<number>(), ranges: IWorkMergeRange[] = []
+  for (const pair of children(store, 3, budget)) {
+    only(pair, [1, 2])
+    const index = requiredNum(pair, 1)
+    if (usedIndexes.has(index)) return invalid()
+    usedIndexes.add(index)
+    const formula = child(pair, 2, budget, true)!; only(formula, [1])
+    const array = child(formula, 1, budget, true)!; only(array, [1])
+    const nodes = children(array, 1, budget)
+    if (nodes.length !== 2) return unsupported()
+    const tractNodes = nodes.filter((n) => requiredNum(n, 1) === 67)
+    const functionNodes = nodes.filter((n) => requiredNum(n, 1) === 16)
+    if (tractNodes.length !== 1 || functionNodes.length !== 1) return unsupported()
+    const fn = functionNodes[0]!; only(fn, [1, 2, 3])
+    if (requiredNum(fn, 2) !== 168 || requiredNum(fn, 3) !== 1) return unsupported()
+    const node = tractNodes[0]!; only(node, [1, 28, 33, 40])
+    const cross = child(node, 28, budget, true)!; only(cross, [1])
+    const uid = uuidBytes(child(cross, 1, budget, true)!)
+    const hex = [...uid].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+    if (hex !== expectedId) return unsupported()
+    const sticky = child(node, 33, budget, true)!; only(sticky, [1, 2, 3, 4])
+    if ([1, 2, 3, 4].some((i) => requiredNum(sticky, i) !== 1)) return unsupported()
+    const tract = child(node, 40, budget, true)!; only(tract, [3, 4, 5])
+    if (requiredNum(tract, 5) !== 1) return unsupported()
+    const axis = (field: number): [number, number] => {
+      const range = child(tract, field, budget, true)!; only(range, [1, 2])
+      const start = requiredNum(range, 1), end = optionalNum(range, 2, start)
+      if (end < start) return invalid()
+      return [start, end - start + 1]
+    }
+    const [column, columnCount] = axis(3), [row, rowCount] = axis(4)
+    ranges.push({ row, column, rowCount, columnCount })
+  }
+  return ranges
+}
 function ref(m: Message | undefined, budget: Budget): bigint {
   if (!m) return invalid()
   const id = uint(m, 1, true)!
@@ -161,7 +222,7 @@ export function selectIWorkTable(inspection: IWorkTableInspection, selection: IW
 type PhysicalCell = { row: number; column: number; value: string | number | null }
 type PhysicalTable = { cells: PhysicalCell[] }
 
-function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<string, PhysicalTable>): IWorkTableInspection {
+function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<string, PhysicalTable>, validateFormats = false, mergeTables?: Map<string, IWorkMergeRange[]>, validateCombinations = false): IWorkTableInspection {
   try {
     if (input.length > IWORK_GRAPH_LIMITS.components) return exceeded()
     const budget: Budget = { fields: 0, bytes: 0, records: 0, rows: 0, tables: 0 }
@@ -254,12 +315,44 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
         const physicalTable = physical ? { cells: [] as PhysicalCell[] } : undefined
         if (physicalTable) physical!.set(modelId.toString(), physicalTable)
         const ds = child(model, 4, budget, true)!
+        const merges = mergeTables ? decodeMergeRanges(model, ds, budget) : undefined
         const storage = child(ds, 3, budget, true)!
         const tileSize = optionalNum(storage, 2, 256)
         if (tileSize < 1 || tileSize > 4096) return unsupported()
         const tileEntries = children(storage, 1, budget)
         if (tileEntries.length > 4096) return exceeded()
         const stringRef = child(ds, 4, budget)
+        const formatRef = validateFormats ? child(ds, 22, budget) : undefined
+        let formats: Map<number, Message> | undefined
+        const getFormats = (): Map<number, Message> => {
+          if (formats) return formats
+          const list = object(ref(formatRef, budget), 6005)
+          const entries = children(list, 3, budget)
+          const result = new Map<number, Message>()
+          const seen = new Set<number>()
+          for (const entry of entries) {
+            const key = requiredNum(entry, 1)
+            if (seen.has(key)) return invalid()
+            seen.add(key)
+            const value = child(entry, 6, budget)
+            if (value) result.set(key, value)
+          }
+          formats = result
+          return result
+        }
+        if (formatRef) getFormats()
+        const validateFormat = (type: number, id: number | undefined): void => {
+          if (id === undefined) return unsupported()
+          const format = getFormats().get(id)
+          if (!format) return invalid()
+          // These are the complete wire fields of the measured automatic
+          // decimal and plain text formats. Unknown fields are not ignored.
+          if (type === 3) {
+            if (format.some((f) => f.no !== 1) || requiredNum(format, 1) !== 260) return unsupported()
+          } else {
+            if (format.some((f) => ![1, 2, 4, 5].includes(f.no)) || requiredNum(format, 1) !== 256 || requiredNum(format, 2) !== 253 || requiredNum(format, 4) !== 0 || requiredNum(format, 5) !== 0) return unsupported()
+          }
+        }
         let strings: Map<number, string> | undefined
         const getStrings = () => {
           if (strings) return strings
@@ -324,18 +417,31 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
               if (type !== 0 && type !== 2 && type !== 3) return unsupported()
               const valueFlags = flags & 0x1f
               if ((type === 0 && valueFlags !== 0) || (type === 2 && valueFlags !== 1) || (type === 3 && valueFlags !== 8)) return unsupported()
-              let pos = 12, stringId: number | undefined, decimal: Uint8Array | undefined
+              if (validateCombinations) {
+                const acceptedFlags = type === 0 ? 0 : type === 2 ? 0x2001 : 0x20008
+                const extras = view.getUint16(6, true), canonicalExtras = type === 0 ? 0 : type === 2 ? 1 : 0x80
+                if (flags !== acceptedFlags || record[2] || record[3] || record[4] || record[5] || (extras !== 0 && extras !== canonicalExtras)) {
+                  throw new IWorkGraphError('unsupported_cell_metadata')
+                }
+              }
+              let pos = 12, stringId: number | undefined, decimal: Uint8Array | undefined, formatId: number | undefined
+              if (validateFormats && type !== 0) {
+                const formatFlags = flags & 0x7e000
+                if (formatFlags !== (type === 2 ? 0x2000 : 0x20000)) return unsupported()
+              }
               for (let bit = 0; bit < WIDTHS.length; bit++) if (flags & (1 << bit)) {
                 const size = WIDTHS[bit]!
                 if (pos + size > record.length) return invalid()
                 if (bit === 0) decimal = record.subarray(pos, pos + size)
                 if (bit === 3) stringId = view.getUint32(pos, true)
+                if ((type === 2 && bit === 13) || (type === 3 && bit === 17)) formatId = view.getUint32(pos, true)
                 pos += size
               }
               if (pos !== record.length) return unsupported()
               const numberValue = type === 2 && decimal ? exactDecimal(decimal) : undefined
               if (type === 2 && numberValue === undefined) return unsupported()
               if (type === 3 && (stringId === undefined || !getStrings().has(stringId))) return invalid()
+              if (validateFormats && type !== 0) validateFormat(type, formatId)
               if (physicalTable) {
                 const value = type === 0 ? null : type === 2 ? numberValue! : getStrings().get(stringId!)!
                 physicalTable.cells.push({ row: rowIndex, column: cellColumns[i]!, value })
@@ -345,6 +451,10 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
           }
         }
         if (seenRows.size !== rowCount) return invalid()
+        if (mergeTables && merges && physicalTable) {
+          validateIWorkMergeRanges({ rows: rowCount, columns, cells: physicalTable.cells }, merges)
+          mergeTables.set(modelId.toString(), merges)
+        }
       }
     }
     // Never silently omit unattached sheet or table objects. Some valid older
@@ -363,6 +473,33 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
 
 export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTableInspection {
   return scanIWorkTables(input)
+}
+
+/** Experimental format-only scan. It does not validate record combinations, merges, or authorize import. */
+export function validateIWorkFormats(input: readonly IWorkIwaComponent[]): IWorkGraphSummary {
+  return scanIWorkTables(input, undefined, true).summary
+}
+
+/** Strict record-combination check; does not validate table-level semantics or authorize import. */
+export function validateIWorkCellCombinations(input: readonly IWorkIwaComponent[]): IWorkGraphSummary {
+  return scanIWorkTables(input, undefined, true, undefined, true).summary
+}
+
+/** Experimental merge scan for the measured formula encoding; no import authorization. */
+export function validateIWorkMerges(input: readonly IWorkIwaComponent[]): { tables: number; merges: number } {
+  const physical = new Map<string, PhysicalTable>(), merges = new Map<string, IWorkMergeRange[]>()
+  const inspection = scanIWorkTables(input, physical, false, merges)
+  return { tables: inspection.summary.tables, merges: [...merges.values()].reduce((n, list) => n + list.length, 0) }
+}
+
+/** Internal comparison helper; ranges are private document metadata. */
+export function readIWorkMergesForResearch(input: readonly IWorkIwaComponent[], selection: IWorkTableSelection = {}): IWorkMergeRange[] {
+  const physical = new Map<string, PhysicalTable>(), merges = new Map<string, IWorkMergeRange[]>()
+  const inspection = scanIWorkTables(input, physical, false, merges)
+  const { table } = selectIWorkTable(inspection, selection)
+  const found = merges.get(table.id)
+  if (!found) return invalid()
+  return found
 }
 
 /**

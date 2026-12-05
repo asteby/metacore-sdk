@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { extractBoundedIWorkIwa } from './iwork-zip'
-import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkPhysicalCellsForResearch, selectIWorkTable, validateIWorkTableGraph } from './iwork-graph'
+import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkMergesForResearch, readIWorkPhysicalCellsForResearch, selectIWorkTable, validateIWorkCellCombinations, validateIWorkFormats, validateIWorkMerges, validateIWorkTableGraph } from './iwork-graph'
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 
 const bytes = (...parts: Uint8Array[]) => Buffer.concat(parts.map((part) => Buffer.from(part)))
@@ -28,20 +28,22 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean }
+interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
-  const text = record(3, 8, Buffer.from([1, 0, 0, 0]))
+  const textParts = options.format ? (options.format === 'combo' || options.format === 'suggest' ? [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0] : [1, 0, 0, 0, 1, 0, 0, 0]) : [1, 0, 0, 0]
+  const text = record(3, options.format ? (options.format === 'combo' ? 0x22008 : options.format === 'suggest' ? 0x21008 : 0x20008) : 8, Buffer.from(textParts))
+  if (options.format === 'reserved') text[2] = 1
   const decimalValue = decimal(options.number ?? 0n)
   if (options.specialDecimal) decimalValue[15] = 0x7f
   if (options.negativeZero) decimalValue[15] = decimalValue[15]! | 0x80
-  const numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : 1, options.formula ? bytes(decimalValue, Buffer.alloc(4)) : decimalValue)
+  const numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : options.format ? 0x2001 : 1, options.formula ? bytes(decimalValue, Buffer.alloc(4)) : options.format ? bytes(decimalValue, Buffer.from([2, 0, 0, 0])) : decimalValue)
   const cellData = options.unusedString ? numberValue : bytes(text, numberValue)
   const offsets = Buffer.alloc(options.unusedString ? 2 : 4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0)
   if (!options.unusedString) offsets.writeUInt16LE(text.length, 2)
   const row = bytes(num(1, 0), num(2, options.badCount ? 1 : options.unusedString ? 1 : 2), bin(6, cellData), bin(7, offsets))
   const tile = bytes(num(3, options.badTileCount ? 1 : 0), num(4, 1), bin(5, row))
   const tileEntry = bytes(num(1, 0), bin(2, ref(5)))
-  const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)))
+  const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)), ...(options.format ? [bin(22, ref(7))] : []))
   const model = bytes(bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows || options.reusedTile ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2))
   const listEntry = bytes(num(1, 1), bin(3, options.badUtf8 ? Buffer.from([0xff]) : Buffer.from('00012')))
   const all = [
@@ -49,10 +51,42 @@ function tiny(options: Options = {}): IWorkIwaComponent[] {
     object(4, 6001, model), ...(options.missingTile ? [] : [object(5, 6002, tile)]),
     ...(options.missingString ? [] : [object(6, 6005, bin(3, listEntry))]),
   ]
+  if (options.format && options.format !== 'missing') {
+    const numberFormat = bytes(num(1, options.format === 'wrong' ? 257 : 256), num(2, 253), num(4, 0), num(5, 0), ...(options.format === 'unknown' ? [num(99, 1)] : []))
+    const textEntry = bin(3, bytes(num(1, 1), bin(6, num(1, 260))))
+    const numberEntry = bin(3, bytes(num(1, 2), bin(6, numberFormat)))
+    all.push(object(7, 6005, bytes(textEntry, numberEntry, ...(options.format === 'duplicate' ? [numberEntry] : []))))
+  }
   if (options.duplicate) all.push(object(5, 6002, tile))
   return [{ path: 'Index/Document.iwa', data: bytes(...all) }]
 }
 const fixture = (name: string) => extractBoundedIWorkIwa(readFileSync(new URL(`./__fixtures__/iwork/${name}`, import.meta.url)))
+
+function tinyMerge(mode: 'ok' | 'cross' | 'header' | 'covered' | 'relative' | 'bad_function' | 'duplicate' | 'unknown' | 'region' = 'ok'): IWorkIwaComponent[] {
+  const uuid = '00112233-4455-6677-8899-aabbccddeeff'
+  const raw = Buffer.from(uuid.replaceAll('-', ''), 'hex')
+  const uid = bytes(...[0, 1, 2, 3].map((i) => num(i + 2, raw.readUInt32LE(i * 4) + (mode === 'cross' && i === 0 ? 1 : 0))))
+  const ownerUid = bytes(...[0, 1, 2, 3].map((i) => num(i + 2, raw.readUInt32LE(i * 4))))
+  const rowStart = mode === 'header' ? 0 : 1
+  const tract = bytes(bin(mode === 'relative' ? 1 : 3, num(1, 0)), bin(4, bytes(num(1, rowStart), num(2, rowStart + 1))), num(5, 1))
+  const node = bytes(num(1, 67), bin(28, bin(1, uid)), bin(33, bytes(...[1, 2, 3, 4].map((i) => num(i, 1)))), bin(40, tract), ...(mode === 'unknown' ? [num(41, 1)] : []))
+  const fn = bytes(num(1, 16), num(2, mode === 'bad_function' ? 169 : 168), num(3, 1))
+  const pair = bin(3, bytes(num(1, 1), bin(2, bin(1, bytes(bin(1, node), bin(1, fn))))))
+  const owner = bytes(bin(1, ownerUid), bin(2, bytes(num(2, 2), pair, ...(mode === 'duplicate' ? [pair] : []))))
+  const cell = record(3, 8, Buffer.from([1, 0, 0, 0]))
+  const rows = [0, 1, 2].map((row) => {
+    const offsets = Buffer.from([255, 255, 255, 255]); offsets.writeUInt16LE(0, row === 2 && mode !== 'covered' ? 2 : 0)
+    return bin(5, bytes(num(1, row), num(2, 1), bin(6, cell), bin(7, offsets)))
+  })
+  const tile = bytes(num(3, 0), num(4, 3), ...rows)
+  const storage = bytes(bin(1, bytes(num(1, 0), bin(2, ref(5)))), num(2, 256))
+  const ds = bytes(bin(3, storage), bin(4, ref(6)), ...(mode === 'region' ? [bin(13, ref(7))] : []))
+  const model = bytes(bin(1, Buffer.from(uuid)), bin(4, ds), num(6, 3), num(7, 2), bin(47, owner))
+  return [{ path: 'Index/Document.iwa', data: bytes(
+    object(1, 1, bin(1, ref(2))), object(2, 2, bin(2, ref(3))), object(3, 6000, bin(2, ref(4))),
+    object(4, 6001, model), object(5, 6002, tile), object(6, 6005, bin(3, bytes(num(1, 1), bin(3, Buffer.from('synthetic'))))),
+  ) }]
+}
 
 /** Test-only: reconstruct the stored synthetic ZIP after removing one IWA. */
 function encodedSyntheticEntries(): { path: string; data: Buffer }[] {
@@ -165,6 +199,34 @@ describe('experimental bounded Numbers graph scan', () => {
     for (const options of [{ cellType: 8 }, { formula: true }, { number: 9007199254740993n }, { number: 10n ** 34n }, { specialDecimal: true }, { negativeZero: true }, { cellType: 5 }, { badTileCount: true }]) {
       expect(() => validateIWorkTableGraph(tiny(options))).toThrow('unsupported_variant')
     }
+  })
+
+  it('validates referenced wire-level text and automatic-decimal format descriptors', () => {
+    expect(validateIWorkFormats(tiny({ format: 'ok' })).nonemptyCells).toBe(2)
+    for (const mode of ['missing', 'unknown', 'wrong', 'duplicate', 'combo'] as const) {
+      expect(() => validateIWorkFormats(tiny({ format: mode }))).toThrow(IWorkGraphError)
+    }
+    expect(() => validateIWorkFormats(tiny())).toThrow('unsupported_variant')
+    expect(validateIWorkFormats(fixture('synthetic-rows-multitable.numbers')).tables).toBe(2)
+  })
+
+  it('rejects unvalidated cell metadata combinations with a fixed code', () => {
+    expect(validateIWorkCellCombinations(tiny({ format: 'ok' })).nonemptyCells).toBe(2)
+    expect(validateIWorkFormats(tiny({ format: 'suggest' })).nonemptyCells).toBe(2)
+    expect(validateIWorkFormats(tiny({ format: 'reserved' })).nonemptyCells).toBe(2)
+    for (const format of ['suggest', 'reserved'] as const) {
+      expect(() => validateIWorkCellCombinations(tiny({ format }))).toThrow('unsupported_cell_metadata')
+    }
+    expect(() => validateIWorkCellCombinations(fixture('synthetic-rows-multitable.numbers'))).toThrow('unsupported_cell_metadata')
+  })
+
+  it('decodes and validates merge formulas, table identities and covered cells', () => {
+    expect(validateIWorkMerges(tinyMerge())).toEqual({ tables: 1, merges: 1 })
+    expect(readIWorkMergesForResearch(tinyMerge())).toEqual([{ row: 1, column: 0, rowCount: 2, columnCount: 1 }])
+    for (const mode of ['cross', 'header', 'covered', 'relative', 'bad_function', 'duplicate', 'unknown', 'region'] as const) {
+      expect(() => validateIWorkMerges(tinyMerge(mode))).toThrow(IWorkGraphError)
+    }
+    expect(validateIWorkMerges(fixture('synthetic-rows-multitable.numbers'))).toEqual({ tables: 2, merges: 1 })
   })
 
   it('bounds inputs and sanitizes malformed errors', () => {

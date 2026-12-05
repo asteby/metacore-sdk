@@ -1,7 +1,7 @@
-"""Compare merge ranges from two unbounded readers on a trusted local file.
+"""Compare SDK merge ranges with numbers-parser on a trusted local file.
 
-Requires numbers-parser 4.22.0, the verified Cupertino 0.7.0 package, Node and
-the built SDK. Only aggregate counts are printed; no source data is written.
+Requires numbers-parser 4.22.0, Node and the built SDK. numbers-parser is not
+bounded. Only aggregate counts are printed; no source data is written.
 """
 import hashlib
 import json
@@ -16,10 +16,10 @@ from numbers_parser.containers import ObjectStore
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 2:
         raise ValueError('arguments')
     helper = Path(__file__).with_name('compare-merges.mjs')
-    child = subprocess.run(['node', str(helper), sys.argv[1], sys.argv[2]], env={**os.environ, 'IWORK_COMPARISON_CHILD': '1'}, capture_output=True, check=True)
+    child = subprocess.run(['node', str(helper), sys.argv[1]], env={**os.environ, 'IWORK_COMPARISON_CHILD': '1'}, capture_output=True, check=True)
     actual = json.loads(child.stdout)['digests']
     ObjectStore.allowed_format = lambda self, extension: extension.lower() in ('.zip', '.numbers')
     with warnings.catch_warnings():
