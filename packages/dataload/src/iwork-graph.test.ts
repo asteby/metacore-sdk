@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { extractBoundedIWorkIwa } from './iwork-zip'
-import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkMergesForResearch, readIWorkPhysicalCellsForResearch, selectIWorkTable, validateIWorkCellCombinations, validateIWorkFormats, validateIWorkMerges, validateIWorkProjectedCellCombinations, validateIWorkTableGraph } from './iwork-graph'
+import { IWorkGraphError, IWORK_GRAPH_LIMITS, inspectIWorkTables, readIWorkMergesForResearch, readIWorkPhysicalCellsForResearch, readIWorkProjectedForResearch, selectIWorkTable, validateIWorkCellCombinations, validateIWorkFormats, validateIWorkMerges, validateIWorkProjectedCellCombinations, validateIWorkTableGraph } from './iwork-graph'
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 
 const bytes = (...parts: Uint8Array[]) => Buffer.concat(parts.map((part) => Buffer.from(part)))
@@ -12,6 +12,7 @@ function v(value: number | bigint): Buffer {
 }
 const num = (field: number, value: number | bigint) => bytes(v(field * 8), v(value))
 const bin = (field: number, value: Uint8Array) => bytes(v(field * 8 + 2), v(value.length), value)
+const fixed32 = (field: number) => bytes(v(field * 8 + 5), Buffer.alloc(4))
 const ref = (id: number) => num(1, id)
 function object(id: number, type: number, payload: Buffer): Buffer {
   const info = bytes(num(1, id), bin(2, bytes(num(1, type), num(3, payload.length))))
@@ -28,7 +29,7 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; mergeSupport?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; textValue?: string; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
+interface Options { semantics?: 'ok' | 'category' | 'filter' | 'hidden' | 'hiddenHeader' | 'headerCount' | 'pivot' | 'unknown' | 'missing' | 'rowVersion' | 'tileVersion' | 'tree' | 'uidSize' | 'uidInverse' | 'uidDuplicate' | 'uidPacked'; missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; mergeSupport?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; textValue?: string; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
   const textParts = options.format ? (options.format === 'combo' || options.format === 'suggest' || options.textSuggest !== undefined ? [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0] : [1, 0, 0, 0, 1, 0, 0, 0]) : [1, 0, 0, 0]
   const text = record(3, options.format ? (options.format === 'combo' ? 0x22008 : options.format === 'suggest' || options.textSuggest !== undefined ? 0x21008 : 0x20008) : 8, Buffer.from(textParts))
@@ -44,11 +45,15 @@ function tiny(options: Options = {}): IWorkIwaComponent[] {
   const cellData = options.unusedString ? numberValue : bytes(text, numberValue)
   const offsets = Buffer.alloc(options.unusedString ? 2 : 4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0)
   if (!options.unusedString) offsets.writeUInt16LE(text.length, 2)
-  const row = bytes(num(1, 0), num(2, options.badCount ? 1 : options.unusedString ? 1 : 2), bin(6, cellData), bin(7, offsets))
-  const tile = bytes(num(3, options.badTileCount ? 1 : 0), num(4, 1), bin(5, row))
+  const row = bytes(num(1, 0), num(2, options.badCount ? 1 : options.unusedString ? 1 : 2), ...(options.semantics ? [num(5, options.semantics === 'rowVersion' ? 4 : 5)] : []), bin(6, cellData), bin(7, offsets))
+  const tile = bytes(num(3, options.badTileCount ? 1 : 0), num(4, 1), bin(5, row), ...(options.semantics ? [num(6, options.semantics === 'tileVersion' ? 4 : 5), num(7, 1)] : []))
   const tileEntry = bytes(num(1, 0), bin(2, ref(5)))
-  const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)), ...(options.format ? [bin(22, ref(7))] : []))
-  const model = bytes(...(options.mergeSupport ? [bin(1, Buffer.from('00112233-4455-6677-8899-aabbccddeeff'))] : []), bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows || options.reusedTile ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2), ...(options.mergeSupport ? [bin(47, bytes(bin(1, bytes(num(2, 1), num(3, 2), num(4, 3), num(5, 4))), bin(2, num(2, 1))))] : []))
+  const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)), ...(options.format ? [bin(22, ref(7))] : []), ...(options.semantics ? [bin(1, bytes(num(1, 1), bin(2, ref(14)))), bin(2, ref(15)), bin(9, bin(1, bytes(num(1, options.semantics === 'tree' ? 1 : 0), num(2, 0)))), bin(10, Buffer.alloc(0))] : []))
+  const uid = bytes(num(1, 1), num(2, 2))
+  const group = num(6, options.semantics === 'category' ? 1 : 0)
+  const extent = (direction: number, id: number) => bytes(bin(1, uid), num(3, direction), num(6, 0), bin(8, ref(id)), ...(options.semantics === 'hidden' ? [num(10, 1)] : []))
+  const semantics = options.semantics ? [num(9, 1), bin(44, num(1, 0)), bin(34, ref(8)), bin(35, ref(9)), bin(46, ref(16)), bin(70, bytes(bin(1, uid), bin(2, bytes(bin(1, uid), bin(2, extent(0, 10)), bin(3, extent(1, 11)))))), bin(81, bytes(bin(1, uid), bin(2, group))), bin(84, bin(1, uid)), bin(86, ref(12)), bin(93, bin(1, uid)), ...(options.semantics === 'pivot' ? [bin(85, ref(14))] : []), ...(options.semantics === 'unknown' ? [num(99, 1)] : [])] : []
+  const model = bytes(...(options.mergeSupport ? [bin(1, Buffer.from('00112233-4455-6677-8899-aabbccddeeff'))] : []), bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows || options.reusedTile ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2), ...(options.mergeSupport ? [bin(47, bytes(bin(1, bytes(num(2, 1), num(3, 2), num(4, 3), num(5, 4))), bin(2, num(2, 1))))] : []), ...semantics)
   const listEntry = bytes(num(1, 1), bin(3, options.badUtf8 ? Buffer.from([0xff]) : Buffer.from(options.textValue ?? '00012')))
   const all = [
     object(1, 1, bin(1, ref(2))), object(2, 2, bin(2, ref(3))), object(3, 6000, bin(2, ref(4))),
@@ -60,6 +65,18 @@ function tiny(options: Options = {}): IWorkIwaComponent[] {
     const textEntry = bin(3, bytes(num(1, 1), bin(6, num(1, 260))))
     const numberEntry = bin(3, bytes(num(1, 2), bin(6, numberFormat)))
     all.push(object(7, 6005, bytes(textEntry, numberEntry, ...(options.format === 'duplicate' ? [numberEntry] : []))))
+  }
+  if (options.semantics) {
+    const cfuid = bytes(num(2, 1), num(3, 2), num(4, 3), num(5, 4))
+    const disabledFilter = bytes(num(1, 0), num(2, options.semantics === 'filter' ? 1 : 0), num(4, 0), num(5, 0))
+    all.push(object(8, 6204, bytes(bin(1, cfuid), num(3, 0))), object(9, 6204, bytes(bin(1, cfuid), num(3, 0))), object(10, 6220, disabledFilter), object(11, 6220, disabledFilter), object(12, 6372, bin(1, ref(13))))
+    if (options.semantics !== 'missing') all.push(object(13, 6373, group))
+    const header = (index: number, count: number, hidden = 0) => bin(2, bytes(num(1, index), fixed32(2), num(3, hidden), num(4, count)))
+    all.push(object(14, 6006, bytes(num(1, 1), header(0, options.semantics === 'headerCount' ? 1 : 2, options.semantics === 'hiddenHeader' ? 1 : 0))))
+    all.push(object(15, 6006, bytes(num(1, 1), header(0, 1), header(1, 1))))
+    const entry = (value: number) => bytes(num(1, value), num(2, 1))
+    const uidMap = bytes(bin(1, entry(1)), ...(options.semantics === 'uidSize' ? [] : [bin(1, entry(options.semantics === 'uidDuplicate' ? 1 : 2))]), ...(options.semantics === 'uidPacked' ? [bin(2, bytes(v(0), v(1))), bin(3, bytes(v(0), v(1)))] : [num(2, 0), num(2, 1), num(3, 0), num(3, options.semantics === 'uidInverse' ? 0 : 1)]), bin(4, entry(1)), num(5, 0), num(6, 0))
+    all.push(object(16, 6267, uidMap))
   }
   if (options.duplicate) all.push(object(5, 6002, tile))
   return [{ path: 'Index/Document.iwa', data: bytes(...all) }]
@@ -138,6 +155,26 @@ function storedZip(entries: { path: string; data: Buffer }[]): Buffer {
 }
 
 describe('experimental bounded Numbers graph scan', () => {
+  it('projects only selected cells after rejecting active or unknown table semantics', () => {
+    const base: Options = { semantics: 'ok', format: 'ok', mergeSupport: true }
+    const selection = { sheetId: '2', tableId: '4', columns: [0] }
+    expect(readIWorkProjectedForResearch(tiny(base), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
+    expect(readIWorkProjectedForResearch(tiny({ ...base, semantics: 'uidPacked' }), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
+    for (const mode of ['category', 'filter', 'hidden', 'hiddenHeader', 'headerCount', 'pivot', 'unknown', 'missing', 'rowVersion', 'tileVersion', 'tree', 'uidSize', 'uidInverse', 'uidDuplicate'] as const) {
+      expect(() => readIWorkProjectedForResearch(tiny({ ...base, semantics: mode }), selection)).toThrow(IWorkGraphError)
+    }
+    expect(() => readIWorkProjectedForResearch(tiny({ ...base, format: 'reserved' }), selection)).toThrow('unsupported_cell_metadata')
+    expect(readIWorkProjectedForResearch(tiny({ ...base, format: 'reserved' }), { ...selection, columns: [1] }).cells).toEqual([{ row: 0, column: 1, value: 0 }])
+  })
+
+  it('keeps the synthetic multi-table fixture closed when its cell metadata is unvalidated', () => {
+    const components = fixture('synthetic-rows-multitable.numbers')
+    const sheet = inspectIWorkTables(components).sheets[0]!
+    expect(sheet.tables).toHaveLength(2)
+    for (const table of sheet.tables) {
+      expect(() => readIWorkProjectedForResearch(components, { sheetId: sheet.id, tableId: table.id, columns: [0] })).toThrow('unsupported_cell_metadata')
+    }
+  })
   it('validates the multi-sheet and multi-table synthetic fixtures', () => {
     expect(validateIWorkTableGraph(fixture('synthetic.numbers'))).toEqual({ sheets: 3, tables: 3, tiles: 3, rows: 36, records: 288, nonemptyCells: 18 })
     expect(validateIWorkTableGraph(fixture('synthetic-multitable.numbers'))).toEqual({ sheets: 3, tables: 4, tiles: 4, rows: 46, records: 338, nonemptyCells: 20 })

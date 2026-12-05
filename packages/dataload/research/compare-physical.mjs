@@ -3,13 +3,14 @@
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { extractBoundedIWorkIwa } from '../dist/iwork-zip.js'
-import { readIWorkPhysicalCellsForResearch } from '../dist/iwork-graph.js'
+import { inspectIWorkTables, readIWorkPhysicalCellsForResearch, readIWorkProjectedForResearch } from '../dist/iwork-graph.js'
 import { iworkTableToProfileRows, iworkTableToRows, iworkTableToRowsForResearch } from '../dist/iwork-rows.js'
 
 if (process.env.IWORK_COMPARISON_CHILD !== '1' || process.argv.length !== 3) process.exit(2)
 try {
   const input = readFileSync(process.argv[2])
-  const { table, cells } = readIWorkPhysicalCellsForResearch(extractBoundedIWorkIwa(input))
+  const components = extractBoundedIWorkIwa(input)
+  const { table, cells } = readIWorkPhysicalCellsForResearch(components)
   if (table.rows * table.columns > 250000) throw new Error('limit')
   const byRow = Array.from({ length: table.rows }, () => new Map())
   for (const cell of cells) byRow[cell.row].set(cell.column, cell.value)
@@ -51,7 +52,10 @@ try {
   const projected = iworkTableToRowsForResearch({ rows: table.rows, columns: table.columns, cells }, { columns: profileColumns, missingTextByColumn: quantityColumns.map((column) => ({ column, values: ['#N/D'] })) })
   const projectedDigests = projected.rows.map((row) => rowDigest(new Map(projected.headers.map((key, column) => [column, row[key]])), profileColumns.length))
   const projectedPreviewDigests = projected.originalRows.map((row) => rowDigest(new Map(projected.headers.map((key, column) => [column, row[key]])), profileColumns.length))
-  const profile = iworkTableToProfileRows({ rows: table.rows, columns: table.columns, cells }, { requireUniqueIdentifiers: true, columns: [
+  const inspection = inspectIWorkTables(components)
+  if (inspection.sheets.length !== 1 || inspection.sheets[0].tables.length !== 1) throw new Error('ambiguous')
+  const checked = readIWorkProjectedForResearch(components, { sheetId: inspection.sheets[0].id, tableId: table.id, columns: profileColumns })
+  const profile = iworkTableToProfileRows({ ...checked.table, cells: checked.cells }, { requireUniqueIdentifiers: true, columns: [
     { sourceHeader: converted.headers[ids[0]], role: 'identifier', numericIdentifierPolicy: 'safe_nonnegative_integer' },
     { sourceHeader: converted.headers[descriptions[0]], role: 'text' },
     ...quantityColumns.map((column) => ({ sourceHeader: converted.headers[column], role: 'quantity', missingTextValues: ['#N/D'] })),

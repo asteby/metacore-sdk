@@ -223,7 +223,7 @@ type PhysicalCell = { row: number; column: number; value: string | number | null
 type PhysicalTable = { cells: PhysicalCell[] }
 type Projection = { tableId: string; columns: ReadonlySet<number> }
 
-function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<string, PhysicalTable>, validateFormats = false, mergeTables?: Map<string, IWorkMergeRange[]>, validateCombinations = false, projection?: Projection): IWorkTableInspection {
+function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<string, PhysicalTable>, validateFormats = false, mergeTables?: Map<string, IWorkMergeRange[]>, validateCombinations = false, projection?: Projection, validateSemantics = false): IWorkTableInspection {
   try {
     if (input.length > IWORK_GRAPH_LIMITS.components) return exceeded()
     const budget: Budget = { fields: 0, bytes: 0, records: 0, rows: 0, tables: 0 }
@@ -274,6 +274,77 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
       if (found.type !== type || found.payloadCount !== 1 || found.merge) return unsupported()
       return found.parsed ?? (found.parsed = message(found.payload, budget))
     }
+    // This restricted subset does not attempt to interpret hidden rows,
+    // filters, categories, pivots or spills. Their known inactive encodings
+    // must be present and internally consistent before releasing any cells.
+    const validateTableSemantics = (model: Message): void => {
+      only(model, [1,3,4,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,24,25,26,27,29,30,31,32,33,34,35,36,38,39,40,41,42,44,45,46,47,48,49,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,84,86,87,88,89,93])
+      if (requiredNum(model, 9) !== 1 || [11,14,15,40,41,42].some((field) => optionalNum(model, field, 0) !== 0)) return unsupported()
+      const sort = child(model, 44, budget, true)!; only(sort, [1])
+      if (requiredNum(sort, 1) !== 0) return unsupported()
+      const reference = (m: Message | undefined): bigint => { if (!m) return invalid(); only(m, [1]); return ref(m, budget) }
+      const filter = (id: bigint): void => {
+        const value = object(id, 6220); only(value, [1,2,4,5])
+        requiredNum(value, 1)
+        if (requiredNum(value, 2) !== 0 || optionalNum(value, 4, 0) !== 0 || optionalNum(value, 5, 0) !== 0) return unsupported()
+      }
+      const preFilter = child(model, 38, budget); if (preFilter) filter(reference(preFilter))
+      for (const index of [34, 35]) {
+        const hiddenFormula = object(reference(child(model, index, budget, true)), 6204)
+        only(hiddenFormula, [1,3]); uuidBytes(child(hiddenFormula, 1, budget, true)!)
+        if (requiredNum(hiddenFormula, 3) !== 0) return unsupported()
+      }
+      const hidden = child(model, 70, budget, true)!; only(hidden, [1,2]); child(hidden, 1, budget, true)
+      const states = child(hidden, 2, budget, true)!; only(states, [1,2,3]); child(states, 1, budget, true)
+      for (const [field, direction] of [[2,0],[3,1]] as const) {
+        const extent = child(states, field, budget, true)!; only(extent, [1,3,6,8]); child(extent, 1, budget, true)
+        if (requiredNum(extent, 3) !== direction || optionalNum(extent, 6, 0) !== 0) return unsupported()
+        filter(reference(child(extent, 8, budget, true)))
+      }
+      const group = (m: Message): void => {
+        only(m, [1,3,6,7,8,9,10,11,12,13,14,16,18])
+        if (requiredNum(m, 6) !== 0) return unsupported()
+      }
+      const oldCategories = child(model, 81, budget, true)!; only(oldCategories, [1,2]); child(oldCategories, 1, budget, true)
+      group(child(oldCategories, 2, budget, true)!)
+      const owner = object(reference(child(model, 86, budget, true)), 6372); only(owner, [1])
+      const groups = children(owner, 1, budget); if (groups.length !== 1) return unsupported()
+      group(object(reference(groups[0]), 6373))
+      for (const index of [84,93]) { const value = child(model, index, budget, true)!; only(value, [1]); child(value, 1, budget, true) }
+      // Numbers renders at the UID map's dimensions. Missing, duplicate or
+      // inconsistent forward/reverse indices can silently hide a row/column.
+      const uids = object(reference(child(model, 46, budget, true)), 6267); only(uids, [1,2,3,4,5,6])
+      const indices = (number: number): number[] => {
+        const found = uids.filter((field) => field.no === number), result: number[] = []
+        if (found.some((field) => field.wire !== 0 && field.wire !== 2) || new Set(found.map((field) => field.wire)).size > 1) return invalid()
+        for (const field of found) {
+          if (field.wire === 0) result.push(safeNumber(field.value as bigint))
+          else {
+            const data = field.value as Uint8Array
+            let pos = 0
+            while (pos < data.length) {
+              if (result.length >= IWORK_GRAPH_LIMITS.rows) return exceeded()
+              const next = readVarint(data, pos); result.push(safeNumber(next.value)); pos = next.next
+            }
+          }
+          if (result.length > IWORK_GRAPH_LIMITS.rows) return exceeded()
+        }
+        return result
+      }
+      for (const [list, forward, reverse, count] of [[1,2,3,requiredNum(model, 7)],[4,5,6,requiredNum(model, 6)]] as const) {
+        const entries = children(uids, list, budget), positions = indices(forward), slots = indices(reverse)
+        if (entries.length !== count || positions.length !== count || slots.length !== count) return invalid()
+        let previous: [bigint, bigint] | undefined
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i]!; only(entry, [1,2])
+          const lower = uint(entry, 1, true)!, upper = uint(entry, 2, true)!
+          if (previous && (upper < previous[1] || (upper === previous[1] && lower <= previous[0]))) return invalid()
+          previous = [lower, upper]
+          const position = positions[i]!
+          if (position >= count || slots[position] !== i) return invalid()
+        }
+      }
+    }
     const roots = [...objects.values()].filter((o) => o.type === 1)
     if (roots.length !== 1) return invalid()
     const root = object(roots[0]!.id, 1)
@@ -310,18 +381,60 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
         uniqueTables.add(modelId)
         if (++budget.tables > IWORK_GRAPH_LIMITS.tables) return exceeded()
         const model = object(modelId, 6001)
+        if (validateSemantics && projection?.tableId === modelId.toString()) validateTableSemantics(model)
         const rowCount = requiredNum(model, 6), columns = requiredNum(model, 7)
         if (rowCount > IWORK_GRAPH_LIMITS.rows || columns > IWORK_GRAPH_LIMITS.columns) return exceeded()
         sheetDescriptor.tables.push({ id: modelId.toString(), name: nameOf(model, 8), rows: rowCount, columns })
         const physicalTable = physical ? { cells: [] as PhysicalCell[] } : undefined
         if (physicalTable) physical!.set(modelId.toString(), physicalTable)
         const ds = child(model, 4, budget, true)!
+        const strictTable = validateSemantics && projection?.tableId === modelId.toString()
+        if (strictTable) only(ds, [1,2,3,4,5,6,7,8,9,10,11,12,14,16,17,18,19,20,21,22])
+        let expectedRows: Map<number, number> | undefined, expectedColumns: Map<number, number> | undefined
+        if (strictTable) {
+          const reference = (m: Message | undefined): bigint => { if (!m) return invalid(); only(m, [1]); return ref(m, budget) }
+          const headerStorage = child(ds, 1, budget, true)!; only(headerStorage, [1,2]); requiredNum(headerStorage, 1)
+          const rowBuckets = children(headerStorage, 2, budget)
+          if (!rowBuckets.length) return invalid()
+          const readHeaders = (ids: bigint[], count: number): Map<number, number> => {
+            const seen = new Map<number, number>(), buckets = new Set<bigint>()
+            for (const id of ids) {
+              if (buckets.has(id)) return invalid()
+              buckets.add(id)
+              const bucket = object(id, 6006); only(bucket, [1,2]); requiredNum(bucket, 1)
+              for (const header of children(bucket, 2, budget)) {
+                only(header, [1,2,3,4])
+                const index = requiredNum(header, 1), size = fields(header, 2, 5), cellCount = requiredNum(header, 4)
+                if (size.length !== 1 || index >= count || seen.has(index) || optionalNum(header, 3, 0) !== 0) return unsupported()
+                seen.set(index, cellCount)
+              }
+            }
+            if (seen.size !== count) return invalid()
+            return seen
+          }
+          expectedRows = readHeaders(rowBuckets.map(reference), rowCount)
+          expectedColumns = readHeaders([reference(child(ds, 2, budget, true))], columns)
+        }
         const merges = mergeTables ? decodeMergeRanges(model, ds, budget) : undefined
         const storage = child(ds, 3, budget, true)!
+        if (strictTable) only(storage, [1,2])
         const tileSize = optionalNum(storage, 2, 256)
         if (tileSize < 1 || tileSize > 4096) return unsupported()
         const tileEntries = children(storage, 1, budget)
         if (tileEntries.length > 4096) return exceeded()
+        if (strictTable) {
+          const tree = child(ds, 9, budget, true)!; only(tree, [1])
+          const columnTree = child(ds, 10, budget, true)!; only(columnTree, [])
+          const tileIds = new Set(tileEntries.map((entry) => requiredNum(entry, 1)))
+          const seen = new Set<number>()
+          for (const node of children(tree, 1, budget)) {
+            only(node, [1,2])
+            const key = requiredNum(node, 1), tileId = requiredNum(node, 2)
+            if (!tileIds.has(tileId) || seen.has(tileId) || key !== tileId * tileSize) return unsupported()
+            seen.add(tileId)
+          }
+          if (seen.size !== tileIds.size || tileIds.size !== tileEntries.length) return invalid()
+        }
         const stringRef = child(ds, 4, budget)
         const formatRef = validateFormats ? child(ds, 22, budget) : undefined
         let formats: Map<number, Message> | undefined
@@ -371,7 +484,9 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
         // to use it. Do not let a missing component masquerade as an empty list.
         if (stringRef) getStrings()
         const seenRows = new Set<number>(), seenTiles = new Set<number>(), seenTileObjects = new Set<bigint>()
+        const actualColumns = strictTable ? new Uint32Array(columns) : undefined
         for (const tileEntry of tileEntries) {
+          if (strictTable) only(tileEntry, [1,2])
           const tileId = requiredNum(tileEntry, 1)
           if (seenTiles.has(tileId)) return invalid()
           seenTiles.add(tileId)
@@ -379,6 +494,10 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
           if (seenTileObjects.has(tileObjectId)) return invalid()
           seenTileObjects.add(tileObjectId)
           const tile = object(tileObjectId, 6002)
+          if (strictTable) {
+            only(tile, [1,2,3,4,5,6,7,8])
+            if (requiredNum(tile, 6) !== 5 || requiredNum(tile, 7) !== 1 || optionalNum(tile, 8, 0) > 1) return unsupported()
+          }
           tileCount++
           // In the measured v5 files this field is zero even for populated
           // tiles. Do not interpret it as a cell count or guess other variants.
@@ -386,6 +505,10 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
           const rowInfos = children(tile, 5, budget)
           if (requiredNum(tile, 4) !== rowInfos.length) return invalid()
           for (const row of rowInfos) {
+            if (strictTable) {
+              only(row, [1,2,3,4,5,6,7,8])
+              if (requiredNum(row, 5) !== 5) return unsupported()
+            }
             if (++budget.rows > IWORK_GRAPH_LIMITS.rows) return exceeded()
             const rowInTile = requiredNum(row, 1), rowIndex = tileId * tileSize + rowInTile
             if (rowInTile >= tileSize || rowIndex >= rowCount || seenRows.has(rowIndex)) return invalid()
@@ -403,9 +526,11 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
               if (offset >= 0x8000) { if (offset !== 0xffff) return unsupported(); continue }
               if (col >= columns) return invalid()
               starts.push(offset * scale)
+              if (actualColumns) actualColumns[col] = actualColumns[col]! + 1
               if (physicalTable || projection) cellColumns.push(col)
             }
             if (starts.length !== expected || (starts.length === 0 && storageBytes.length !== 0) || (starts.length && starts[0] !== 0)) return invalid()
+            if (expectedRows && expectedRows.get(rowIndex) !== expected) return invalid()
             budget.records += starts.length
             if (budget.records > IWORK_GRAPH_LIMITS.records) return exceeded()
             for (let i = 0; i < starts.length; i++) {
@@ -458,6 +583,7 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
           }
         }
         if (seenRows.size !== rowCount) return invalid()
+        if (expectedColumns && actualColumns) for (let column = 0; column < columns; column++) if (expectedColumns.get(column) !== actualColumns[column]) return invalid()
         if (mergeTables && merges && physicalTable) {
           validateIWorkMergeRanges({ rows: rowCount, columns, cells: physicalTable.cells }, merges)
           mergeTables.set(modelId.toString(), merges)
@@ -520,6 +646,44 @@ export function validateIWorkProjectedCellCombinations(input: readonly IWorkIwaC
     const physical = new Map<string, PhysicalTable>(), merges = new Map<string, IWorkMergeRange[]>()
     const summary = scanIWorkTables(snapshot, physical, true, merges, true, { tableId: table.id, columns }).summary
     return { summary, selectedColumns: columns.size }
+  } catch (error) {
+    if (error instanceof IWorkGraphError) throw error
+    throw new IWorkGraphError('invalid_graph')
+  }
+}
+
+/**
+ * Research-only projection. In addition to record/format/merge checks, reject
+ * the known active table-level category, filter, hidden, pivot and spill
+ * encodings. Further table-level encodings have not yet been verified: do
+ * not use this result as an import source or export it from the package root.
+ */
+export function readIWorkProjectedForResearch(input: readonly IWorkIwaComponent[], selection: { sheetId: string; tableId: string; columns: readonly number[] }): { table: IWorkTableDescriptor; cells: PhysicalCell[] } {
+  try {
+    if (!Array.isArray(input) || input.length > IWORK_GRAPH_LIMITS.components) return exceeded()
+    let total = 0
+    const snapshot = input.map((component) => {
+      if (!component || typeof component.path !== 'string' || !(component.data instanceof Uint8Array)) return invalid()
+      total += component.data.byteLength
+      if (total > IWORK_GRAPH_LIMITS.componentBytes) return exceeded()
+      return { path: component.path, data: new Uint8Array(component.data) }
+    })
+    if (!selection || typeof selection.sheetId !== 'string' || typeof selection.tableId !== 'string' || !Array.isArray(selection.columns)) throw new IWorkGraphError('invalid_selection')
+    const { table } = selectIWorkTable(scanIWorkTables(snapshot), selection)
+    const columns = new Set<number>()
+    if (!selection.columns.length || selection.columns.length > table.columns) throw new IWorkGraphError('invalid_selection')
+    for (const column of selection.columns) {
+      if (!Number.isSafeInteger(column) || column < 0 || column >= table.columns || columns.has(column)) throw new IWorkGraphError('invalid_selection')
+      columns.add(column)
+    }
+    const physical = new Map<string, PhysicalTable>(), merges = new Map<string, IWorkMergeRange[]>()
+    scanIWorkTables(snapshot, physical, true, merges, true, { tableId: table.id, columns }, true)
+    for (const range of merges.get(table.id) ?? []) for (const column of columns) {
+      if (column >= range.column && column < range.column + range.columnCount && (column !== range.column || range.rowCount !== 1)) return unsupported()
+    }
+    const cells = physical.get(table.id)?.cells
+    if (!cells) return invalid()
+    return { table, cells: cells.filter((cell) => columns.has(cell.column)) }
   } catch (error) {
     if (error instanceof IWorkGraphError) throw error
     throw new IWorkGraphError('invalid_graph')
