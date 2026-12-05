@@ -1204,7 +1204,7 @@ importers:
         version: link:../ui
       '@module-federation/runtime':
         specifier: ^2.5.0
-        version: 2.9.4
+        version: 2.9.7
       '@tanstack/react-query':
         specifier: ^5.95.0
         version: 5.108.2(@types/react@19.3.3)(react@19.3.1)
@@ -3523,8 +3523,8 @@ packages:
   '@module-federation/error-codes@2.9.0':
     resolution: {integrity: sha512-IGpd+VRlji3NyGOGGTsk7YEmPRKcDoBK4YHqIuP+OQwyb2YhHCUHO2vW9RXeQxCuKwi+c6xkTweRYG+Umy+0Zw==}
 
-  '@module-federation/error-codes@2.9.4':
-    resolution: {integrity: sha512-4JjaxBlQisDfkCTnMC4BaHphJRnlIYeobBNCgYSQY8xSnh1Y6rFFBHX7gyObDTJk66IrAB765G7xA9VYCcLB/g==}
+  '@module-federation/error-codes@2.9.7':
+    resolution: {integrity: sha512-QCJzoKmS88GW18hEhNDwpAy07LIZ9QJsBJ2l+Pjv/ly/eIXofOTPO0nEFl839VUM66Hbk0JXmH42/qS1/Ll5DA==}
 
   '@module-federation/managers@2.9.0':
     resolution: {integrity: sha512-8KhB2PF4g+M0hGaethU1H4GVWabLn5sF5TvnM6VxgAcDL4TfLY8aC/YobAXHG/SV0jpU5lsGe6s6xy6ccV0MQw==}
@@ -3532,20 +3532,20 @@ packages:
   '@module-federation/runtime-core@2.9.0':
     resolution: {integrity: sha512-dLykRYfpbEJBTdk2NlbNoVVTB196O3qujawTBguLABJkPCWETJNk60NR1yZO34eI+DTH+eGwHU3m7FddAWnbnw==}
 
-  '@module-federation/runtime-core@2.9.4':
-    resolution: {integrity: sha512-i2uEHkJGliwRmjb5ZOzWkA9xzTPwYjPMReqO0ZnIkpp0JuHaE4nDme9vacMnU2P4qRC2xzhGD0/Tb7uGUsUMtg==}
+  '@module-federation/runtime-core@2.9.7':
+    resolution: {integrity: sha512-TlJmEnxrCOHXjdzGT8DSeTEyqhua0itFpB/R/mol73uTthFGhcwcS+V2TIs+x8LU1X1DJfGfWmcRcf3Xee3HMA==}
 
   '@module-federation/runtime@2.9.0':
     resolution: {integrity: sha512-3cyAav0hWP+dNvB7qrcK9CKxQn+JvkbRvLtZz3zS2g0EyxtDFDjgbHY0Afcf7oHf8IHhKeEdzb/3Kjr1Pjmr7A==}
 
-  '@module-federation/runtime@2.9.4':
-    resolution: {integrity: sha512-iU5CqFNkmNVZHprp/glbaSn46q4/6PhSlMefrrzCBPMpoTd/pul+d+JbzQVHRtLv4w44SoGS+kFe3x9JF1BGog==}
+  '@module-federation/runtime@2.9.7':
+    resolution: {integrity: sha512-o88m1WnpX77Cw496EssBoi9kW9tUjc5JKaBE1w2TDgluCjmvktP+ZgUMuQZycLj8n6KxuKtCAzlmIkcSa7Z6jg==}
 
   '@module-federation/sdk@2.9.0':
     resolution: {integrity: sha512-IMjObgBGQTXd33jTTCYcxvz8iOQGLsZ2QIPOj90rDxuBtJsN4WJwYyXqligrhY/e5p/BipUPdbIgKmWL7zFhTw==}
 
-  '@module-federation/sdk@2.9.4':
-    resolution: {integrity: sha512-o7VGOEXtM3ITWrYtFOiaB3y/ssFv6mLs5TBx6QEgwXVzm3URgVgqh1KR1husFa94GTheP4Ei8hq4/B6xMQpT8g==}
+  '@module-federation/sdk@2.9.7':
+    resolution: {integrity: sha512-Geygwct9L/j2Q9lCeMA52wLDorE2VlWL6mOZ1SQ7wvcfi8Q6Hl8+QU/oiGB0qvMkGnW4iHtKoYLvl8lrQRIbew==}
 
   '@module-federation/third-party-dts-extractor@2.9.0':
     resolution: {integrity: sha512-R1Xuqnqzw6wQxWV3yU9fX1FydXAeZF2TNVFAVo1N1oLBA2j5y7aUO/Fc3VSNgd9/gxMzJgTVBdA+nMiD2SFCgg==}
@@ -10074,7 +10074,7 @@ snapshots:
 
   '@module-federation/error-codes@2.9.0': {}
 
-  '@module-federation/error-codes@2.9.4': {}
+  '@module-federation/error-codes@2.9.7': {}
 
   '@module-federation/managers@2.9.0':
     dependencies:
@@ -10085,10 +10085,10 @@ snapshots:
       '@module-federation/error-codes': 2.9.0
       '@module-federation/sdk': 2.9.0
 
-  '@module-federation/runtime-core@2.9.4':
+  '@module-federation/runtime-core@2.9.7':
     dependencies:
-      '@module-federation/error-codes': 2.9.4
-      '@module-federation/sdk': 2.9.4
+      '@module-federation/error-codes': 2.9.7
+      '@module-federation/sdk': 2.9.7
 
   '@module-federation/runtime@2.9.0':
     dependencies:
@@ -10096,15 +10096,15 @@ snapshots:
       '@module-federation/runtime-core': 2.9.0
       '@module-federation/sdk': 2.9.0
 
-  '@module-federation/runtime@2.9.4':
+  '@module-federation/runtime@2.9.7':
     dependencies:
-      '@module-federation/error-codes': 2.9.4
-      '@module-federation/runtime-core': 2.9.4
-      '@module-federation/sdk': 2.9.4
+      '@module-federation/error-codes': 2.9.7
+      '@module-federation/runtime-core': 2.9.7
+      '@module-federation/sdk': 2.9.7
 
   '@module-federation/sdk@2.9.0': {}
 
-  '@module-federation/sdk@2.9.4': {}
+  '@module-federation/sdk@2.9.7': {}
 
   '@module-federation/third-party-dts-extractor@2.9.0': {}
 
