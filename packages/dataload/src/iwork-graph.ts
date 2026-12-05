@@ -520,6 +520,24 @@ function scanIWorkTables(input: readonly IWorkIwaComponent[], physical?: Map<str
             const scale = scaleFlag ? 4 : 1
             if (offsets.length % 2) return invalid()
             if (offsets.length / 2 > IWORK_GRAPH_LIMITS.offsetSlotsPerRow) return exceeded()
+            if (strictTable) {
+              // Measured v5 files carry pre-BNC placeholders, not old cell
+              // values: one 12-byte v4 empty record per occupied slot. Reject
+              // ambiguous legacy data rather than choosing a buffer by guess.
+              const legacy = blob(row, 3, true)!, legacyOffsets = blob(row, 4, true)!
+              if (legacyOffsets.length !== offsets.length) return unsupported()
+              let next = 0
+              for (let col = 0; col < offsets.length / 2; col++) {
+                const old = legacyOffsets[col * 2]! + legacyOffsets[col * 2 + 1]! * 256
+                const current = offsets[col * 2]! + offsets[col * 2 + 1]! * 256
+                if ((old === 0xffff) !== (current === 0xffff)) return unsupported()
+                if (old === 0xffff) continue
+                if (old !== next || next + 12 > legacy.length || legacy[next] !== 4) return unsupported()
+                for (let byte = next + 1; byte < next + 12; byte++) if (legacy[byte] !== 0) return unsupported()
+                next += 12
+              }
+              if (next !== legacy.length) return unsupported()
+            }
             const starts: number[] = [], cellColumns: number[] = []
             for (let col = 0; col < offsets.length / 2; col++) {
               const offset = offsets[col * 2]! + offsets[col * 2 + 1]! * 256

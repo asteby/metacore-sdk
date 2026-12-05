@@ -29,7 +29,7 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { semantics?: 'ok' | 'category' | 'filter' | 'hidden' | 'hiddenHeader' | 'headerCount' | 'pivot' | 'unknown' | 'missing' | 'rowVersion' | 'tileVersion' | 'tree' | 'uidSize' | 'uidInverse' | 'uidDuplicate' | 'uidPacked'; missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; mergeSupport?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; textValue?: string; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
+interface Options { semantics?: 'ok' | 'category' | 'filter' | 'hidden' | 'hiddenHeader' | 'headerCount' | 'pivot' | 'unknown' | 'missing' | 'rowVersion' | 'tileVersion' | 'tree' | 'uidSize' | 'uidInverse' | 'uidDuplicate' | 'uidPacked' | 'legacyValue' | 'legacyMissing' | 'legacyOffset'; missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; mergeSupport?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; textValue?: string; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
   const textParts = options.format ? (options.format === 'combo' || options.format === 'suggest' || options.textSuggest !== undefined ? [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0] : [1, 0, 0, 0, 1, 0, 0, 0]) : [1, 0, 0, 0]
   const text = record(3, options.format ? (options.format === 'combo' ? 0x22008 : options.format === 'suggest' || options.textSuggest !== undefined ? 0x21008 : 0x20008) : 8, Buffer.from(textParts))
@@ -45,7 +45,12 @@ function tiny(options: Options = {}): IWorkIwaComponent[] {
   const cellData = options.unusedString ? numberValue : bytes(text, numberValue)
   const offsets = Buffer.alloc(options.unusedString ? 2 : 4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0)
   if (!options.unusedString) offsets.writeUInt16LE(text.length, 2)
-  const row = bytes(num(1, 0), num(2, options.badCount ? 1 : options.unusedString ? 1 : 2), ...(options.semantics ? [num(5, options.semantics === 'rowVersion' ? 4 : 5)] : []), bin(6, cellData), bin(7, offsets))
+  const legacy = Buffer.alloc(24); legacy[0] = 4; legacy[12] = 4
+  const legacyOffsets = Buffer.from([0, 0, 12, 0])
+  if (options.semantics === 'legacyValue') legacy[1] = 3
+  if (options.semantics === 'legacyMissing') legacyOffsets.writeUInt16LE(0xffff, 2)
+  if (options.semantics === 'legacyOffset') legacyOffsets.writeUInt16LE(11, 2)
+  const row = bytes(num(1, 0), num(2, options.badCount ? 1 : options.unusedString ? 1 : 2), ...(options.semantics ? [bin(3, legacy), bin(4, legacyOffsets), num(5, options.semantics === 'rowVersion' ? 4 : 5)] : []), bin(6, cellData), bin(7, offsets))
   const tile = bytes(num(3, options.badTileCount ? 1 : 0), num(4, 1), bin(5, row), ...(options.semantics ? [num(6, options.semantics === 'tileVersion' ? 4 : 5), num(7, 1)] : []))
   const tileEntry = bytes(num(1, 0), bin(2, ref(5)))
   const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)), ...(options.format ? [bin(22, ref(7))] : []), ...(options.semantics ? [bin(1, bytes(num(1, 1), bin(2, ref(14)))), bin(2, ref(15)), bin(9, bin(1, bytes(num(1, options.semantics === 'tree' ? 1 : 0), num(2, 0)))), bin(10, Buffer.alloc(0))] : []))
@@ -160,7 +165,7 @@ describe('experimental bounded Numbers graph scan', () => {
     const selection = { sheetId: '2', tableId: '4', columns: [0] }
     expect(readIWorkProjectedForResearch(tiny(base), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
     expect(readIWorkProjectedForResearch(tiny({ ...base, semantics: 'uidPacked' }), selection).cells).toEqual([{ row: 0, column: 0, value: '00012' }])
-    for (const mode of ['category', 'filter', 'hidden', 'hiddenHeader', 'headerCount', 'pivot', 'unknown', 'missing', 'rowVersion', 'tileVersion', 'tree', 'uidSize', 'uidInverse', 'uidDuplicate'] as const) {
+    for (const mode of ['category', 'filter', 'hidden', 'hiddenHeader', 'headerCount', 'pivot', 'unknown', 'missing', 'rowVersion', 'tileVersion', 'tree', 'uidSize', 'uidInverse', 'uidDuplicate', 'legacyValue', 'legacyMissing', 'legacyOffset'] as const) {
       expect(() => readIWorkProjectedForResearch(tiny({ ...base, semantics: mode }), selection)).toThrow(IWorkGraphError)
     }
     expect(() => readIWorkProjectedForResearch(tiny({ ...base, format: 'reserved' }), selection)).toThrow('unsupported_cell_metadata')
