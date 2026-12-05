@@ -57,7 +57,12 @@ def main():
     if len(actual['jsonDigests']) != max(0, len(rows) - 1):
         raise ValueError('json row count')
     json_mismatches = sum(digest(row) != actual['jsonDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
-    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches, 'mismatchedJsonRows': json_mismatches}))
+    if len(actual['missingJsonDigests']) != max(0, len(rows) - 1):
+        raise ValueError('normalized row count')
+    normalized_mismatches = sum(digest([None if value == '#N/D' else value for value in row]) != actual['missingJsonDigests'][i - 1] for i, row in enumerate(rows) if i > 0)
+    markers = sum(value == '#N/D' for row in rows[1:] for value in row)
+    zeros = sum(isinstance(value, (int, float)) and not isinstance(value, bool) and value == 0 for row in rows[1:] for value in row)
+    print(json.dumps({'rows': len(rows), 'dataRows': max(0, len(rows) - 1), 'mismatchedRows': mismatches, 'mismatchedDataRows': data_mismatches, 'mismatchedJsonRows': json_mismatches, 'mismatchedNormalizedRows': normalized_mismatches, 'missingMarkers': markers, 'numericZeros': zeros}))
 
 
 if __name__ == '__main__':

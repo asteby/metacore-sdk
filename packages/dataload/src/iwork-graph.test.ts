@@ -28,7 +28,7 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
+interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; numberSuggest?: number; textSuggest?: number; textValue?: string; truncateSuggestion?: boolean; specialDecimal?: boolean; negativeZero?: boolean; formula?: boolean; duplicate?: boolean; badUtf8?: boolean; format?: 'ok' | 'missing' | 'unknown' | 'wrong' | 'duplicate' | 'combo' | 'suggest' | 'reserved' }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
   const textParts = options.format ? (options.format === 'combo' || options.format === 'suggest' || options.textSuggest !== undefined ? [1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0] : [1, 0, 0, 0, 1, 0, 0, 0]) : [1, 0, 0, 0]
   const text = record(3, options.format ? (options.format === 'combo' ? 0x22008 : options.format === 'suggest' || options.textSuggest !== undefined ? 0x21008 : 0x20008) : 8, Buffer.from(textParts))
@@ -49,7 +49,7 @@ function tiny(options: Options = {}): IWorkIwaComponent[] {
   const tileEntry = bytes(num(1, 0), bin(2, ref(5)))
   const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)), ...(options.format ? [bin(22, ref(7))] : []))
   const model = bytes(bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows || options.reusedTile ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2))
-  const listEntry = bytes(num(1, 1), bin(3, options.badUtf8 ? Buffer.from([0xff]) : Buffer.from('00012')))
+  const listEntry = bytes(num(1, 1), bin(3, options.badUtf8 ? Buffer.from([0xff]) : Buffer.from(options.textValue ?? '00012')))
   const all = [
     object(1, 1, bin(1, ref(2))), object(2, 2, bin(2, ref(3))), object(3, 6000, bin(2, ref(4))),
     object(4, 6001, model), ...(options.missingTile ? [] : [object(5, 6002, tile)]),
@@ -237,6 +237,16 @@ describe('experimental bounded Numbers graph scan', () => {
     expect(() => validateIWorkCellCombinations(tiny({ format: 'suggest', numberSuggest: 1 }))).toThrow('unsupported_cell_metadata')
     expect(() => validateIWorkCellCombinations(tiny({ format: 'reserved', numberSuggest: 1, textSuggest: 5 }))).toThrow('unsupported_cell_metadata')
     expect(() => validateIWorkCellCombinations(tiny({ format: 'ok', numberSuggest: 1, textSuggest: 5, truncateSuggestion: true }))).toThrow('invalid_graph')
+  })
+
+  it('treats a missing marker as text and never uses it to excuse unsupported metadata', () => {
+    const ordinary = tiny({ format: 'ok', textSuggest: 5, numberSuggest: 1, textValue: '#N/D' })
+    expect(validateIWorkCellCombinations(ordinary).nonemptyCells).toBe(2)
+    expect(readIWorkPhysicalCellsForResearch(ordinary).cells.map((cell) => cell.value)).toEqual(['#N/D', 0])
+    const reserved = tiny({ format: 'reserved', textSuggest: 5, numberSuggest: 1, textValue: '#N/D' })
+    expect(readIWorkPhysicalCellsForResearch(reserved).cells.map((cell) => cell.value)).toEqual(['#N/D', 0])
+    expect(() => validateIWorkCellCombinations(reserved)).toThrow('unsupported_cell_metadata')
+    expect(() => validateIWorkCellCombinations(tiny({ format: 'ok', textValue: '#N/D', cellType: 8 }))).toThrow('unsupported_variant')
   })
 
   it('decodes and validates merge formulas, table identities and covered cells', () => {

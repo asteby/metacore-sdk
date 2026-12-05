@@ -21,7 +21,7 @@ export class IWorkRowsError extends Error {
 export interface IWorkRowsResult {
   /** Indexed in the same order as the source table, with no trimming or renaming. */
   headers: string[]
-  /** Data starts after the first row; an empty cell is represented by null. */
+  /** Data starts after the first row; missing cells and opted-in markers are null. */
   rows: Record<string, string | number | null>[]
   /** One entry per data row and column, kept separately from the JSON payload. */
   sourceKinds: IWorkSourceKind[][]
@@ -83,8 +83,10 @@ export function validateIWorkMergeRanges(table: IWorkSourceTable, ranges: readon
  * Convert a semantically validated physical table to JSON-compatible rows.
  * This does not validate Numbers formats, merges, categories or parser output.
  * Hosts must identify columns that cannot safely accept a numeric identifier.
+ * A text marker becomes null only if the caller explicitly opts into it; the
+ * source kind remains `text` so a mapped marker differs from a missing cell.
  */
-export function iworkTableToRows(table: IWorkSourceTable, options: { textOnlyColumns?: readonly number[] } = {}): IWorkRowsResult {
+export function iworkTableToRows(table: IWorkSourceTable, options: { textOnlyColumns?: readonly number[]; missingTextValues?: readonly string[] } = {}): IWorkRowsResult {
   const fail = (code: IWorkRowsErrorCode): never => { throw new IWorkRowsError(code) }
   if (!table || !Number.isSafeInteger(table.rows) || !Number.isSafeInteger(table.columns) || table.rows < 1 || table.columns < 1 || !Array.isArray(table.cells)) return fail('invalid_table')
   if (table.rows > 100000 || table.columns > 1000 || table.rows * table.columns > 250000 || table.cells.length > 250000) return fail('limit_exceeded')
@@ -92,6 +94,13 @@ export function iworkTableToRows(table: IWorkSourceTable, options: { textOnlyCol
   for (const col of options.textOnlyColumns ?? []) {
     if (!Number.isSafeInteger(col) || col < 0 || col >= table.columns || textOnly.has(col)) return fail('invalid_table')
     textOnly.add(col)
+  }
+  if (options.missingTextValues !== undefined && !Array.isArray(options.missingTextValues)) return fail('invalid_table')
+  const missingText = new Set<string>()
+  if ((options.missingTextValues?.length ?? 0) > 128) return fail('limit_exceeded')
+  for (const marker of options.missingTextValues ?? []) {
+    if (typeof marker !== 'string' || marker.length > 256 || missingText.has(marker)) return fail('invalid_table')
+    missingText.add(marker)
   }
   const grid: (string | number | null)[][] = Array.from({ length: table.rows }, () => Array(table.columns).fill(null))
   const seen = new Set<number>()
@@ -122,7 +131,7 @@ export function iworkTableToRows(table: IWorkSourceTable, options: { textOnlyCol
     for (let c = 0; c < table.columns; c++) {
       const value = grid[r]![c]!
       if (typeof value === 'number' && textOnly.has(c)) return fail('identifier_requires_text')
-      output[headers[c]!] = value
+      output[headers[c]!] = typeof value === 'string' && missingText.has(value) ? null : value
       kinds.push(value === null ? 'missing' : typeof value === 'string' ? 'text' : 'number')
     }
     rows.push(output)

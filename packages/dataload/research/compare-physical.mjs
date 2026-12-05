@@ -34,7 +34,10 @@ try {
   const converted = iworkTableToRows({ rows: table.rows, columns: table.columns, cells })
   const jsonRows = JSON.parse(JSON.stringify(converted.rows))
   const jsonDigests = jsonRows.map((row) => rowDigest(new Map(converted.headers.map((key, column) => [column, row[key]]))))
-  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests }))
+  const missingConverted = iworkTableToRows({ rows: table.rows, columns: table.columns, cells }, { missingTextValues: ['#N/D'] })
+  const missingRows = JSON.parse(JSON.stringify(missingConverted.rows))
+  const missingJsonDigests = missingRows.map((row) => rowDigest(new Map(missingConverted.headers.map((key, column) => [column, row[key]]))))
+  process.stdout.write(JSON.stringify({ rows: table.rows, columns: table.columns, digests, jsonDigests, missingJsonDigests }))
 } catch {
   process.stderr.write('comparison child failed\n')
   process.exitCode = 1

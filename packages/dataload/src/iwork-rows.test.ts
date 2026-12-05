@@ -26,6 +26,21 @@ describe('typed iWork row conversion', () => {
     ])
   })
 
+  it('maps an explicitly configured missing marker to null without converting zero or losing the source kind', () => {
+    const converted = iworkTableToRows(table(), { textOnlyColumns: [0], missingTextValues: ['#N/D'] })
+    expect(JSON.parse(JSON.stringify(converted.rows))).toEqual([
+      { sku: '00012', price: 0, note: null },
+      { sku: '456', price: null, note: '' },
+      { sku: null, price: null, note: null },
+    ])
+    expect(converted.sourceKinds[0]).toEqual(['text', 'number', 'text'])
+    expect(converted.sourceKinds[1]).toEqual(['text', 'missing', 'text'])
+    expect(iworkTableToRows(table()).rows[0]?.note).toBe('#N/D')
+    expect(() => iworkTableToRows(table(), { missingTextValues: ['#N/D', '#N/D'] })).toThrow('invalid_table')
+    expect(() => iworkTableToRows(table(), { missingTextValues: ['x'.repeat(257)] })).toThrow('invalid_table')
+    expect(() => iworkTableToRows(table(), { missingTextValues: Array(129).fill('x') })).toThrow('limit_exceeded')
+  })
+
   it('fails on numeric identifiers without leaking values', () => {
     const input = table(); input.cells = [...input.cells, { row: 3, column: 0, value: 456 }]
     try { iworkTableToRows(input, { textOnlyColumns: [0] }) } catch (error) {
@@ -95,5 +110,9 @@ describe('typed iWork row conversion', () => {
     expect(results[1]!.rows[0]).toMatchObject({ column_0: 'other', column_1: 456 })
     const first = readIWorkPhysicalCellsForResearch(components, { sheetId: sheet.id, tableId: sheet.tables[0]!.id })
     expect(() => validateIWorkMergeRanges({ ...first.table, cells: first.cells }, [{ row: 3, column: 1, rowCount: 2, columnCount: 1 }])).not.toThrow()
+    const normalized = iworkTableToRows({ ...first.table, cells: first.cells }, { missingTextValues: ['#N/D'], textOnlyColumns: [0] })
+    expect(normalized.rows[0]).toMatchObject({ column_0: '00012', column_1: 0 })
+    expect(normalized.rows[1]).toMatchObject({ column_0: null, column_1: null })
+    expect(normalized.sourceKinds[1]).toEqual(['text', 'missing'])
   })
 })
