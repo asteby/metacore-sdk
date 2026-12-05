@@ -7,7 +7,7 @@
 import type { IWorkIwaComponent } from './iwork-stored-zip'
 
 /** Version of the measured, deliberately restricted v5 integrity subset. */
-export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-1'
+export const IWORK_GRAPH_REVISION = 'cupertino-files-0.7.0-v5-integrity-2'
 export const IWORK_GRAPH_LIMITS = Object.freeze({
   componentBytes: 16 * 1024 * 1024,
   components: 1024,
@@ -264,12 +264,18 @@ export function inspectIWorkTables(input: readonly IWorkIwaComponent[]): IWorkTa
           }
           return strings
         }
-        const seenRows = new Set<number>(), seenTiles = new Set<number>()
+        // A declared reference is part of the graph even when no cell happens
+        // to use it. Do not let a missing component masquerade as an empty list.
+        if (stringRef) getStrings()
+        const seenRows = new Set<number>(), seenTiles = new Set<number>(), seenTileObjects = new Set<bigint>()
         for (const tileEntry of tileEntries) {
           const tileId = requiredNum(tileEntry, 1)
           if (seenTiles.has(tileId)) return invalid()
           seenTiles.add(tileId)
-          const tile = object(ref(child(tileEntry, 2, budget, true), budget), 6002)
+          const tileObjectId = ref(child(tileEntry, 2, budget, true), budget)
+          if (seenTileObjects.has(tileObjectId)) return invalid()
+          seenTileObjects.add(tileObjectId)
+          const tile = object(tileObjectId, 6002)
           tileCount++
           // In the measured v5 files this field is zero even for populated
           // tiles. Do not interpret it as a cell count or guess other variants.

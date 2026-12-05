@@ -28,16 +28,18 @@ function record(type: number, flags: number, value: Buffer): Buffer {
   const header = Buffer.alloc(12); header[0] = 5; header[1] = type; header.writeUInt32LE(flags, 8)
   return bytes(header, value)
 }
-interface Options { missingTile?: boolean; missingString?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; formula?: boolean; duplicate?: boolean; badUtf8?: boolean }
+interface Options { missingTile?: boolean; missingString?: boolean; unusedString?: boolean; reusedTile?: boolean; badCount?: boolean; badTileCount?: boolean; badRows?: boolean; tooManyRows?: boolean; tooManyColumns?: boolean; badOffset?: boolean; cellType?: number; number?: bigint; formula?: boolean; duplicate?: boolean; badUtf8?: boolean }
 function tiny(options: Options = {}): IWorkIwaComponent[] {
   const text = record(3, 8, Buffer.from([1, 0, 0, 0]))
   const numberValue = record(options.cellType ?? 2, options.formula ? 0x201 : 1, options.formula ? bytes(decimal(options.number ?? 0n), Buffer.alloc(4)) : decimal(options.number ?? 0n))
-  const offsets = Buffer.alloc(4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0); offsets.writeUInt16LE(text.length, 2)
-  const row = bytes(num(1, 0), num(2, options.badCount ? 1 : 2), bin(6, bytes(text, numberValue)), bin(7, offsets))
+  const cellData = options.unusedString ? numberValue : bytes(text, numberValue)
+  const offsets = Buffer.alloc(options.unusedString ? 2 : 4); offsets.writeUInt16LE(options.badOffset ? 1 : 0, 0)
+  if (!options.unusedString) offsets.writeUInt16LE(text.length, 2)
+  const row = bytes(num(1, 0), num(2, options.badCount ? 1 : options.unusedString ? 1 : 2), bin(6, cellData), bin(7, offsets))
   const tile = bytes(num(3, options.badTileCount ? 1 : 0), num(4, 1), bin(5, row))
   const tileEntry = bytes(num(1, 0), bin(2, ref(5)))
-  const store = bytes(bin(3, bytes(bin(1, tileEntry), num(2, 256))), bin(4, ref(6)))
-  const model = bytes(bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2))
+  const store = bytes(bin(3, bytes(bin(1, tileEntry), ...(options.reusedTile ? [bin(1, bytes(num(1, 1), bin(2, ref(5))))] : []), num(2, options.reusedTile ? 1 : 256))), bin(4, ref(6)))
+  const model = bytes(bin(4, store), num(6, options.tooManyRows ? IWORK_GRAPH_LIMITS.rows + 1 : options.badRows || options.reusedTile ? 2 : 1), num(7, options.tooManyColumns ? IWORK_GRAPH_LIMITS.columns + 1 : 2))
   const listEntry = bytes(num(1, 1), bin(3, options.badUtf8 ? Buffer.from([0xff]) : Buffer.from('00012')))
   const all = [
     object(1, 1, bin(1, ref(2))), object(2, 2, bin(2, ref(3))), object(3, 6000, bin(2, ref(4))),
@@ -130,6 +132,12 @@ describe('experimental bounded Numbers graph scan', () => {
     for (const options of [{ missingTile: true }, { missingString: true }, { badCount: true }, { badRows: true }, { badOffset: true }, { duplicate: true }, { badUtf8: true }]) {
       expect(() => validateIWorkTableGraph(tiny(options))).toThrow('invalid_graph')
     }
+  })
+
+  it('rejects unused broken string references and reused tile objects', () => {
+    expect(validateIWorkTableGraph(tiny({ unusedString: true })).nonemptyCells).toBe(1)
+    expect(() => validateIWorkTableGraph(tiny({ unusedString: true, missingString: true }))).toThrow('invalid_graph')
+    expect(() => validateIWorkTableGraph(tiny({ reusedTile: true }))).toThrow('invalid_graph')
   })
 
   it('fails closed for error cells, formula records and lossy decimal values', () => {
