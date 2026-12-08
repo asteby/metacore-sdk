@@ -22,6 +22,15 @@ export type DeliveryMessages = {
   etaShipsFrom: string
   etaShipsText: string
   etaShipsOnly: string
+  /** Express arrival window, `{n}` / `{min}` / `{max}` = minutes (`*Min*`) or hours (`*Hours*`, up to one decimal). */
+  etaMinutes: string
+  etaMinutesRange: string
+  etaHours: string
+  etaHoursRange: string
+  /** Chip of an `on_demand` rate. */
+  express: string
+  /** Chip of a `same_day` rate. */
+  sameDay: string
   cheapest: string
   fastest: string
   free: string
@@ -65,6 +74,12 @@ const ES: DeliveryMessages = {
   etaShipsFrom: 'Envío el {date} · entrega en {min} días hábiles o más después',
   etaShipsText: 'Envío el {date} · {eta}',
   etaShipsOnly: 'Envío el {date}',
+  etaMinutes: 'Llega en {n} min',
+  etaMinutesRange: 'Llega en {min} a {max} min',
+  etaHours: 'Llega en {n} h',
+  etaHoursRange: 'Llega en {min} a {max} h',
+  express: 'Exprés',
+  sameDay: 'Mismo día',
   cheapest: 'Más económico',
   fastest: 'Más rápido',
   free: 'Gratis',
@@ -99,6 +114,12 @@ const EN: DeliveryMessages = {
   etaShipsFrom: 'Ships {date} · arrives in {min}+ business days after',
   etaShipsText: 'Ships {date} · {eta}',
   etaShipsOnly: 'Ships {date}',
+  etaMinutes: 'Arrives in {n} min',
+  etaMinutesRange: 'Arrives in {min} to {max} min',
+  etaHours: 'Arrives in {n} h',
+  etaHoursRange: 'Arrives in {min} to {max} h',
+  express: 'Express',
+  sameDay: 'Same day',
   cheapest: 'Cheapest',
   fastest: 'Fastest',
   free: 'Free',
@@ -166,6 +187,55 @@ function formatShipDay(value: string | null | undefined, locale: string): string
   }
 }
 
+const validMinutes = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
+
+/** Express window in minutes (`x_eta_minutes_min/max`), normalised so `min <= max`; `null` when the rate has none. */
+export function rateEtaWindowMinutes(rate: Pick<ShippingRate, 'x_eta_minutes_min' | 'x_eta_minutes_max'>): { min: number; max: number } | null {
+  const a = validMinutes(rate.x_eta_minutes_min) ? rate.x_eta_minutes_min : null
+  const b = validMinutes(rate.x_eta_minutes_max) ? rate.x_eta_minutes_max : null
+  if (a === null && b === null) return null
+  const lo = a ?? b!
+  const hi = b ?? a!
+  return { min: Math.min(lo, hi), max: Math.max(lo, hi) }
+}
+
+const MINUTES_PER_DAY = 24 * 60
+
+/**
+ * One comparable arrival time in minutes: the express window when present, else business days (a day counts as 24 h:
+ * only an order of magnitude, so a 90 minute rate beats any day-based one). `null` without a plazo.
+ */
+export function rateEtaMinutes(rate: Pick<ShippingRate, 'x_eta_minutes_min' | 'x_eta_minutes_max' | 'eta_days_min' | 'eta_days_max'>): number | null {
+  const w = rateEtaWindowMinutes(rate)
+  if (w) return w.max
+  const d = rate.eta_days_max ?? rate.eta_days_min
+  return typeof d === 'number' && Number.isFinite(d) ? d * MINUTES_PER_DAY : null
+}
+
+/** What the chip says: `express` (`on_demand`), `same_day`, or `null` (door, branch, pickup, legacy values and unknown ones). */
+export type RateSpeed = 'express' | 'same_day'
+
+export function rateSpeed(rate: Pick<ShippingRate, 'delivery_type'>): RateSpeed | null {
+  const t = (rate.delivery_type ?? '').trim().toLowerCase()
+  return t === 'on_demand' ? 'express' : t === 'same_day' ? 'same_day' : null
+}
+
+function etaFromMinutes(w: { min: number; max: number }, messages: DeliveryMessages, locale: string): string {
+  const hours = w.max >= 120
+  const f = (n: number) => {
+    const v = hours ? Math.round((n / 60) * 10) / 10 : Math.round(n)
+    try {
+      return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(v)
+    } catch {
+      return String(v)
+    }
+  }
+  const lo = f(w.min)
+  const hi = f(w.max)
+  if (lo === hi) return fill(hours ? messages.etaHours : messages.etaMinutes, { n: hi })
+  return fill(hours ? messages.etaHoursRange : messages.etaMinutesRange, { min: lo, max: hi })
+}
+
 export type RateEtaOptions = {
   /** Scheduled ship date (`YYYY-MM-DD` or RFC 3339) for preorder/backorder carts. */
   shipsOn?: string | null
@@ -179,10 +249,13 @@ export type RateEtaOptions = {
  * the carrier transit window instead of showing a misleading immediate-arrival estimate.
  */
 export function rateEta(
-  rate: Pick<ShippingRate, 'eta' | 'eta_days_min' | 'eta_days_max'>,
+  rate: Pick<ShippingRate, 'eta' | 'eta_days_min' | 'eta_days_max'> & Partial<Pick<ShippingRate, 'x_eta_minutes_min' | 'x_eta_minutes_max'>>,
   messages: DeliveryMessages = ES,
   options?: RateEtaOptions,
 ): string | null {
+  // Express window (minutes/hours) wins over business days, unless the cart waits for a ship date (preorder/backorder).
+  const window = options?.shipsOn ? null : rateEtaWindowMinutes(rate)
+  if (window) return etaFromMinutes(window, messages, options?.locale ?? (messages === EN ? 'en' : 'es'))
   const { eta_days_min: min, eta_days_max: max } = rate
   const shipLocale = options?.locale ?? (messages === EN ? 'en' : 'es')
   const shipDate = options?.shipsOn ? formatShipDay(options.shipsOn, shipLocale) : null
@@ -211,7 +284,7 @@ const costOf = (r: ShippingRate) => {
   const n = Number(r.cost.amount)
   return Number.isFinite(n) ? n : null
 }
-const daysOf = (r: ShippingRate) => r.eta_days_max ?? r.eta_days_min ?? null
+const daysOf = rateEtaMinutes
 
 /**
  * Badges per rate id. Only with two or more rates, only when one rate is strictly the cheapest (same currency) or

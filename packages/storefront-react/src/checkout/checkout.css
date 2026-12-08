@@ -286,6 +286,13 @@
   background: var(--sf-delivery-badge-bg, color-mix(in srgb, currentColor 10%, transparent));
   color: var(--sf-delivery-badge-fg, inherit);
 }
+/* Express / same day: a touch stronger than the recommendation tags; text stays currentColor so contrast follows the shop (AA). */
+[data-sf-delivery-badge='express'],
+[data-sf-delivery-badge='same_day'] {
+  background: var(--sf-delivery-express-bg, color-mix(in srgb, currentColor 16%, transparent));
+  color: var(--sf-delivery-express-fg, inherit);
+  font-weight: 700;
+}
 [data-sf-delivery-price] {
   flex: none;
   font-weight: 600;
