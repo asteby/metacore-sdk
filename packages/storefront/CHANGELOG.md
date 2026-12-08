@@ -1,5 +1,16 @@
 # @asteby/storefront
 
+## 0.61.0
+
+### Minor Changes
+
+- 3e5a515: Delivery options "pro" presentation. `ShippingRate.delivery_type` now accepts the kernel values (`door | branch | same_day | on_demand | pickup`) next to the legacy `home` / `pickup_point` (new `DeliveryType` type, backwards compatible) and `ShippingRate` gains `x_eta_minutes_min/max`. `<DeliveryOptions>` shows an "Exprés" (`on_demand`) / "Mismo día" (`same_day`) chip, the express arrival window in minutes or hours ("Llega en 60 a 90 min", "Llega en 2 a 4 h"), and "Más económico / Más rápido" now compare minutes as well as business days. New optional `groupBy="provider"` (and `recommendRates({ groupBy })`) groups "more options" by integration. New messages `express`, `sameDay`, `etaMinutes*`, `etaHours*` (es/en, overridable); helpers `rateSpeed`, `rateEtaMinutes`, `rateEtaWindowMinutes`; `noventa9minutos` resolves to the existing 99minutos brand (no new logos).
+- b556da5: First-party storefront analytics, phase 1 (SDK only).
+
+  `@asteby/storefront/analytics` (also re-exported from `/merchant`): the event contract (`domain.verb` names, per-event allow-list of props, limits), PII guards (`normalizeQuery` discards searches with `@` or 7+ digits), `sanitizeBatch` for receivers, and `classifyTraffic` with the four AI classes, reusing the SEO kit lists. `AI_REFERRER_HOSTS` gains grok, meta.ai, Mistral, DeepSeek, Kimi and Phind, plus `AI_SOURCE_NAMES`.
+
+  `@asteby/storefront-react/analytics`: `AnalyticsProvider`, `useTrack`, `useAnalyticsConsent`, `createAnalytics`; idle init, `sendBeacon` text/plain batches, session id in `sessionStorage`, GPC/DNT respected, `essential` mode without cookies, `data-sf-track` autocapture and a `contact.whatsapp` helper that never carries the phone.
+
 ## 0.60.0
 
 ### Minor Changes
