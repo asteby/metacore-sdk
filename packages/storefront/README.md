@@ -277,6 +277,24 @@ const view = availabilityView(a, 'es-MX')         // { tone, label, sublabel, ct
   (no DOM when there is nothing to say; style it with `[data-sf-ship-notice]`, `-title` and `-note`). Texts: `notice.ships_on`,
   `notice.preorder_note`, `notice.backorder_note`.
 
+## Reminders and consent (Storefront API 1.40)
+
+Explicit, per-channel consent to abandoned-cart reminders travels with the buyer; the recovery link and the opt-out are two
+token calls (`cart:write`). The reminder id is the credential, and every dead link is the same `404`.
+
+```ts
+await sf.carts.setBuyer(cart.id, {
+  email, locale: 'es-MX',
+  consent: { reminders_email: true, notice_version: '2026-12-aviso-1', source: 'cart' }, // false revokes, omitted keeps
+})
+cart.buyer.consent // { reminders_email, reminders_whatsapp, notice_version, source, at }
+
+const r = await sf.carts.redeemReminder(id) // { state: 'active' | 'closed' | 'resumable' | 'paying' | 'ordered' | 'expired', cart? }
+const out = await sf.carts.optOutReminder(id) // POST on the buyer's confirmation, never on page load; { opted_out, channels }
+```
+
+In the mock, `mock.announceReminder(cartId)` returns a reminder id to rehearse both calls.
+
 ## Mockup data (`@asteby/storefront/mockup`)
 
 Pure helpers behind the fallback mockups of `@asteby/storefront-react/mockups`

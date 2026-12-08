@@ -52,3 +52,5 @@ export {
 } from './variant-selector'
 export { variantSelectorMessages, type VariantSelectorMessageKey, type VariantSelectorMessages } from './variant-selector-messages'
 export { useVariantGallery, variantGallery, type VariantGalleryOptions } from './variant-gallery'
+export { ConsentCheckbox, type ConsentCheckboxClassNames, type ConsentCheckboxProps, type ConsentNotice } from './consent-checkbox'
+export { consentMessages, type ConsentMessageKey, type ConsentMessages } from './consent-messages'

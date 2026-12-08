@@ -1,0 +1,12 @@
+[
+  {"name": "ventana normal", "min": 60, "max": 90, "ok": true, "lo": 60, "hi": 90},
+  {"name": "igual", "min": 45, "max": 45, "ok": true, "lo": 45, "hi": 45},
+  {"name": "solo min se completa", "min": 30, "max": null, "ok": true, "lo": 30, "hi": 30},
+  {"name": "solo max se completa", "min": null, "max": 120, "ok": true, "lo": 120, "hi": 120},
+  {"name": "tope 30 dias", "min": 1, "max": 43200, "ok": true, "lo": 1, "hi": 43200},
+  {"name": "mas de 30 dias", "min": 60, "max": 43201, "ok": false},
+  {"name": "cero", "min": 0, "max": 30, "ok": false},
+  {"name": "negativo", "min": -5, "max": 30, "ok": false},
+  {"name": "min mayor que max (no se repara)", "min": 90, "max": 30, "ok": false},
+  {"name": "sin ventana", "min": null, "max": null, "ok": false}
+]

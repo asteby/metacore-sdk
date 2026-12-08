@@ -30,6 +30,8 @@ import type {
   Article,
   Cart,
   CartBuyerInput,
+  CartReminderOptOutResult,
+  CartReminderRedeemResult,
   CartLineInput,
   CartLineUpdateInput,
   CartRecommendations,
@@ -690,6 +692,20 @@ export function createStorefrontClient(config: StorefrontClientOptions) {
        */
       recommendations: (id: string, params: { first?: number; placement?: RecommendationPlacement } = {}, options?: RequestOptions) =>
         get<CartRecommendations>(cartPath(id, '/recommendations'), params as QueryParams, options),
+      /**
+       * 1.40.0. Opens the recovery link of an abandoned-cart reminder (`POST /storefront/cart-reminders/:id/redeem`, token
+       * scope `cart:write`). The reminder id is the credential. `state` is the `cartFate` vocabulary; `cart` comes only when
+       * there is one to show. EVERY dead link (unknown, malformed, expired, never announced) is the same `404` and
+       * becomes a `StorefrontError`: do not try to tell them apart. The store should rate-limit by IP.
+       */
+      redeemReminder: (id: string, options?: WriteOptions) =>
+        write<CartReminderRedeemResult>('POST', `/storefront/cart-reminders/${enc(id)}/redeem`, undefined, options),
+      /**
+       * 1.40.0. One-click opt-out from reminders (`POST /storefront/cart-reminders/:id/opt-out`). Call it with POST on the
+       * buyer's confirmation, never on page load (mail previews open links). Idempotent; same uniform `404` as `redeemReminder`.
+       */
+      optOutReminder: (id: string, options?: WriteOptions) =>
+        write<CartReminderOptOutResult>('POST', `/storefront/cart-reminders/${enc(id)}/opt-out`, undefined, options),
       /** Reserves stock and creates the order. Sends `Idempotency-Key` (auto-generated if omitted). */
       checkout: (id: string, input: CheckoutInput, options: WriteOptions = {}) =>
         write<CheckoutResult>('POST', cartPath(id, '/checkout'), input, {

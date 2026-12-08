@@ -187,16 +187,25 @@ function formatShipDay(value: string | null | undefined, locale: string): string
   }
 }
 
-const validMinutes = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
+/** Longest window a rate may declare (30 days, in minutes); same bound as Go `shipspec.MaxETAMinutes`. */
+const MAX_ETA_MINUTES = 30 * 24 * 60
+const declared = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 
-/** Express window in minutes (`x_eta_minutes_min/max`), normalised so `min <= max`; `null` when the rate has none. */
+/**
+ * Express window in minutes (`x_eta_minutes_min/max`), by THE one rule shared with Go (`shipspec.ETAWindow.Validate`,
+ * vector `shared/shipspec/testdata/eta.golden.json`): a one-sided pair is completed with the other bound; both bounds
+ * must be whole minutes in 1..43200 and `min <= max`. A window that does not satisfy it is IGNORED (`null`), never
+ * repaired (a swapped pair is not reordered). `null` too when the rate declares none.
+ */
 export function rateEtaWindowMinutes(rate: Pick<ShippingRate, 'x_eta_minutes_min' | 'x_eta_minutes_max'>): { min: number; max: number } | null {
-  const a = validMinutes(rate.x_eta_minutes_min) ? rate.x_eta_minutes_min : null
-  const b = validMinutes(rate.x_eta_minutes_max) ? rate.x_eta_minutes_max : null
+  const a = declared(rate.x_eta_minutes_min) ? rate.x_eta_minutes_min : null
+  const b = declared(rate.x_eta_minutes_max) ? rate.x_eta_minutes_max : null
   if (a === null && b === null) return null
   const lo = a ?? b!
   const hi = b ?? a!
-  return { min: Math.min(lo, hi), max: Math.max(lo, hi) }
+  const ok = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_ETA_MINUTES
+  if (!ok(lo) || !ok(hi) || lo > hi) return null
+  return { min: lo, max: hi }
 }
 
 const MINUTES_PER_DAY = 24 * 60

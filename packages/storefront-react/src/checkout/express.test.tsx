@@ -2,8 +2,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import axe from 'axe-core'
+import etaGolden from './eta.golden.json'
 import type { ShippingRate } from '@asteby/storefront'
-import { DeliveryOptions, deliveryMessages, rateBadges, rateEta, rateEtaMinutes, rateSpeed, recommendRates } from './index.js'
+import { DeliveryOptions, deliveryMessages, rateBadges, rateEta, rateEtaMinutes, rateEtaWindowMinutes, rateSpeed, recommendRates } from './index.js'
 
 afterEach(cleanup)
 
@@ -37,14 +38,34 @@ describe('rateEta with minutes', () => {
     expect(rateEta({ eta: null, x_eta_minutes_min: 120, x_eta_minutes_max: 180 }, en, { locale: 'en' })).toBe('Arrives in 2 to 3 h')
     expect(rateEta({ eta: 'x', eta_days_min: 2, eta_days_max: 3, x_eta_minutes_min: 60, x_eta_minutes_max: 60 }, es)).toBe('Llega en 60 min')
   })
-  it('normalises a swapped window and ignores junk, falling back to days then to the eta text', () => {
-    expect(rateEta({ eta: null, x_eta_minutes_min: 90, x_eta_minutes_max: 60 }, es)).toBe('Llega en 60 a 90 min')
+  it('ignores an invalid window (a swapped one is not repaired) and falls back to days then to the eta text', () => {
+    expect(rateEta({ eta: null, x_eta_minutes_min: 90, x_eta_minutes_max: 60 }, es)).toBeNull()
+    expect(rateEta({ eta: '1 h', x_eta_minutes_min: 90, x_eta_minutes_max: 60 }, es)).toBe('1 h')
     expect(rateEta({ eta: '60 a 90 min', x_eta_minutes_min: 0, x_eta_minutes_max: Number.NaN }, es)).toBe('60 a 90 min')
     expect(rateEta({ eta: null, eta_days_min: 2, eta_days_max: 3, x_eta_minutes_min: -5 }, es)).toBe('Llega en 2 a 3 días hábiles')
   })
   it('keeps the ship-date text for preorder carts', () => {
     expect(rateEta({ eta: null, x_eta_minutes_min: 60, x_eta_minutes_max: 90 }, es, { shipsOn: '2030-01-10' })).toMatch(/^Envío el /)
   })
+})
+
+describe('ETA window: the single rule shared with Go (eta.golden.json)', () => {
+  type Case = { name: string; min: number | null; max: number | null; ok: boolean; lo?: number; hi?: number }
+  const golden = etaGolden as Case[]  // copy of addons shared/shipspec/testdata/eta.golden.json (the Go rule's vector)
+  it('the vector is loaded', () => expect(golden.length).toBeGreaterThan(5))
+  for (const c of golden) {
+    it(c.name, () => {
+      const rate = { ...(c.min !== null ? { x_eta_minutes_min: c.min } : {}), ...(c.max !== null ? { x_eta_minutes_max: c.max } : {}) }
+      const w = rateEtaWindowMinutes(rate)
+      if (!c.ok) {
+        expect(w).toBeNull()
+        expect(rateEtaMinutes({ ...rate, eta_days_min: undefined, eta_days_max: undefined })).toBeNull()
+      } else {
+        expect(w).toEqual({ min: c.lo, max: c.hi })
+        expect(rateEtaMinutes(rate)).toBe(c.hi)
+      }
+    })
+  }
 })
 
 describe('rateSpeed and comparable time', () => {

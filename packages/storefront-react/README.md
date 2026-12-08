@@ -1200,6 +1200,18 @@ const filters = activeFilters(location.search, location.pathname, opts)
 - Parámetros de faceta: `f.<key>=<valor>` (cambia con `facetPrefix`); banderas (`?disponible=1`) con `flags`; etiquetas de valores que no son facetas (etiquetas jerárquicas) con `valueLabels`; `drop` = parámetros que no se arrastran al quitar un filtro (cursor de paginación). Orden, búsqueda y paginación nunca cuentan como filtro.
 - Textos (`filters.*`, `results.*`, `empty.*`) en `shopMessages` es/en; cámbialos con `messages` (p. ej. `{ "results.other": "{count} llantas" }`) o con las props de cada pieza.
 
+### Receta: casilla de consentimiento (`ConsentCheckbox`)
+
+```tsx
+import { ConsentCheckbox } from "@asteby/storefront-react/ui"
+
+<ConsentCheckbox name="reminders" label={t.consentLabel} helper={t.consentHelp} required
+  notice={{ href: paths.page(settings.privacySlug), hint: t.readNotice }}   // el enlace lo decide la tienda
+  error={fieldErrors.reminders} locale={locale} />
+```
+
+Checkbox nativo (funciona sin JS, publica `name=true`), nunca premarcado, con `aria-describedby` hacia la ayuda, el aviso y el error y `aria-invalid` cuando hay error (`error` en `true` usa el texto genérico «obligatorio»). El enlace al aviso abre en otra pestaña con un aviso oculto «(se abre en otra pestaña)». El SDK no escribe el texto del consentimiento ni del aviso (llevan versión legal): solo los textos genéricos están en es/en y se sobrescriben con `messages`.
+
 ### Receta: tarjeta de producto y favoritos (`ProductCard`, `FavoriteButton`, `useFavorites`)
 
 ```tsx
