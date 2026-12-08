@@ -339,7 +339,24 @@ export function ga4Bootstrap(measurementId: string | null | undefined, market?: 
 }
 
 /** Referrer hosts of AI assistants, to segment their traffic in analytics (also `utm_source=chatgpt.com`). */
-export const AI_REFERRER_HOSTS = ['chatgpt.com', 'chat.openai.com', 'perplexity.ai', 'gemini.google.com', 'copilot.microsoft.com', 'claude.ai', 'you.com', 'duckduckgo.com/chat'] as const
+export const AI_REFERRER_HOSTS = ['chatgpt.com', 'chat.openai.com', 'perplexity.ai', 'gemini.google.com', 'copilot.microsoft.com', 'claude.ai', 'you.com', 'duckduckgo.com/chat', 'grok.com', 'meta.ai', 'chat.mistral.ai', 'chat.deepseek.com', 'kimi.com', 'phind.com'] as const
+/** Stable assistant name of each `AI_REFERRER_HOSTS` entry (the compiler fails when a host has none): what analytics reports as `ai_source`. */
+export const AI_SOURCE_NAMES: Readonly<Record<(typeof AI_REFERRER_HOSTS)[number], string>> = {
+  'chatgpt.com': 'chatgpt',
+  'chat.openai.com': 'chatgpt',
+  'perplexity.ai': 'perplexity',
+  'gemini.google.com': 'gemini',
+  'copilot.microsoft.com': 'copilot',
+  'claude.ai': 'claude',
+  'you.com': 'you',
+  'duckduckgo.com/chat': 'duckduckgo',
+  'grok.com': 'grok',
+  'meta.ai': 'meta',
+  'chat.mistral.ai': 'mistral',
+  'chat.deepseek.com': 'deepseek',
+  'kimi.com': 'kimi',
+  'phind.com': 'phind',
+}
 export function aiReferrer(referrer: string | null | undefined): string | null {
   if (!referrer) return null
   try {

@@ -1542,3 +1542,16 @@ Requiere `@asteby/metacore-ui` (`>=2.41.0`) como peer **opcional**: solo hace fa
 ### Receta: líneas de pedido con foto (contrato 1.39.0)
 
 Desde el contrato 1.39.0 cada línea de un pedido del comprador trae `image` (variante, si no producto), `variant_title`, `variant_id` y `product_id`. `<OrderLines>` y `<OrderProductsStack>` pintan `line.image` tal cual (`object-fit: contain`, `width`/`height` reales, `loading="lazy"`, `decoding="async"`, sin filtro ni mezcla en ningún tema), muestran `variant_title` bajo el título y dejan el marcador de iniciales solo para líneas sin foto o con foto rota. Pásales `loader` para pedir otro tamaño o formato (`?w=&fm=webp`). El marco de la foto usa una superficie clara fija: cámbiala con `--sf-thumb-surface` si tu tienda lo necesita.
+
+## Analytics (`@asteby/storefront-react/analytics`)
+
+First-party, privacy-by-contract measurement. Mount once in the root (not in the checkout chrome):
+
+```tsx
+<AnalyticsProvider store="protek" market="mx" consent="essential" page={{ route, path }} sink={track /* optional GTM/GA4 bridge */}>
+```
+
+- `essential` (default): anonymous, no cookies, session id in `sessionStorage`. `full` adds the `sf_vid` first-party cookie. `none`, or DNT/GPC on, sends and stores nothing.
+- `useTrack()('cart.add', { handle, qty })`: only the allow-listed props of each event (see `EVENT_SPECS` in `@asteby/storefront/analytics`) are sent; searches with `@` or 7+ digits are discarded.
+- Mark up what to measure: `data-sf-track`, `data-sf-kind`, `data-sf-section`, `data-sf-index`, `data-sf-block`, `data-sf-dest`.
+- Batches go to the same-origin `endpoint` (default `/_a`) as `text/plain` via `sendBeacon`.

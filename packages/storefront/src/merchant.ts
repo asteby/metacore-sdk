@@ -524,3 +524,4 @@ export function gtmNoscriptSrc(id: string): string {
 
 export * from './seo-kit.js'
 export * from './utm.js'
+export * from './analytics.js'

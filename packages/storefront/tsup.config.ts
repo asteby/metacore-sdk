@@ -14,6 +14,7 @@ export default defineConfig([
       geo: 'src/geo.ts',
       mockup: 'src/mockup.ts',
       merchant: 'src/merchant.ts',
+      analytics: 'src/analytics.ts',
       'fiscal-document': 'src/fiscal-document/index.ts',
     },
     format: ['esm', 'cjs'],

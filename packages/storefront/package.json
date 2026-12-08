@@ -67,6 +67,16 @@
         "default": "./dist/merchant.cjs"
       }
     },
+    "./analytics": {
+      "import": {
+        "types": "./dist/analytics.d.ts",
+        "default": "./dist/analytics.js"
+      },
+      "require": {
+        "types": "./dist/analytics.d.cts",
+        "default": "./dist/analytics.cjs"
+      }
+    },
     "./fiscal-document": {
       "import": {
         "types": "./dist/fiscal-document.d.ts",

@@ -26,6 +26,7 @@ export default defineConfig({
     hero: 'src/hero/index.ts',
     ui: 'src/ui/index.ts',
     destination: 'src/destination/index.ts',
+    analytics: 'src/analytics/index.ts',
   },
   format: ['esm', 'cjs'],
   // tsup's dts worker sets `baseUrl`, deprecated in TypeScript 6.
@@ -38,6 +39,6 @@ export default defineConfig({
   // The code still comes from metacore-ui (single source); its lucide icon is bundled with it (tree-shaken to one icon).
   // Any other metacore-ui import stays external and is rejected by src/metacore-ui-budget.test.ts.
   noExternal: ['@asteby/metacore-ui/primitives/native-select-base', 'lucide-react'],
-  external: ['react','react/jsx-runtime', '@asteby/storefront', '@asteby/storefront/geo', '@asteby/storefront/mockup', /^@asteby\/metacore-ui(\/|$)/],
+  external: ['react','react/jsx-runtime', '@asteby/storefront', '@asteby/storefront/geo', '@asteby/storefront/mockup', '@asteby/storefront/analytics', '@asteby/storefront/merchant', /^@asteby\/metacore-ui(\/|$)/],
   treeshake: true,
 })
