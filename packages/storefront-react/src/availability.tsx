@@ -1,3 +1,4 @@
+import { ConsentCheckbox } from './ui/consent-checkbox'
 import {
   useEffect,
   useId,
@@ -266,10 +267,7 @@ export function RestockNotifyForm({
             <input id={`${id}-phone`} name="phone" type="tel" autoComplete="tel" />
           </p>
         )}
-        <p>
-          <input id={`${id}-consent`} name="consent" type="checkbox" value="true" required />{' '}
-          <label htmlFor={`${id}-consent`}>{m['notify.consent']}</label>
-        </p>
+        <ConsentCheckbox id={`${id}-consent`} label={m['notify.consent']} required />
         <button type="submit" disabled={state === 'sending'} aria-busy={state === 'sending' || undefined}>
           {m['notify.submit']}
         </button>

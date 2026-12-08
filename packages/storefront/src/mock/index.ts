@@ -230,6 +230,8 @@ export type MockState = {
   menus: Menu[]
   articles: Article[]
   carts: Map<string, CartRecord>
+  /** Announced abandoned-cart reminders by id (`mock.announceReminder`); the id is the credential of their link. */
+  reminders: Map<string, { cart_id: string; opted_out: boolean }>
   customers: Customer[]
   addresses: Map<string, Address[]>
   /** Saved fiscal profiles by customer id (contract 1.9). */
@@ -402,6 +404,7 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
       menus: structuredClone(options.menus ?? buildMenus()),
       articles: structuredClone(options.articles ?? buildArticles(imageUrl)),
       carts: new Map(),
+      reminders: new Map(),
       customers: buildCustomers(),
       addresses: new Map(),
       fiscalProfiles: new Map(),
@@ -628,6 +631,31 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
     const cart = state.carts.get(id)
     if (!cart) throw new HttpError(404, 'not_found', `Cart ${id} not found`, 'id')
     return cart
+  }
+
+  const NOTICE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$/
+  /** `buyer.consent` of `PUT /carts/:id/buyer` (1.40.0): per channel, `false` revokes, omitted keeps; the server stamps the time. */
+  function reminderConsentOf(raw: unknown, saved: Cart['buyer']['consent'], email: string | null, phone: string | null): Cart['buyer']['consent'] {
+    if (raw === undefined) return saved
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new HttpError(400, 'validation', '`consent` must be an object', 'consent')
+    const c = raw as Record<string, unknown>
+    const channels = (['reminders_email', 'reminders_whatsapp'] as const).filter((k) => c[k] !== undefined)
+    for (const k of channels) if (typeof c[k] !== 'boolean') throw new HttpError(400, 'validation', `${k} must be a boolean`, `consent.${k}`)
+    if (channels.length === 0) throw new HttpError(400, 'validation', 'Indicate at least one channel', 'consent')
+    if (c.source !== undefined && !['cart', 'checkout', 'account'].includes(c.source as string)) throw new HttpError(400, 'validation', 'source must be cart, checkout or account', 'consent.source')
+    const accepts = channels.some((k) => c[k] === true)
+    if (accepts && (typeof c.notice_version !== 'string' || !NOTICE_VERSION.test(c.notice_version))) {
+      throw new HttpError(400, 'validation', 'notice_version is required to accept', 'consent.notice_version')
+    }
+    if (c.reminders_email === true && !email) throw new HttpError(422, 'invalid_state', 'An email is needed to accept reminders by email', 'consent.reminders_email')
+    if (c.reminders_whatsapp === true && !phone) throw new HttpError(422, 'invalid_state', 'A phone is needed to accept reminders by WhatsApp', 'consent.reminders_whatsapp')
+    return {
+      reminders_email: (c.reminders_email as boolean | undefined) ?? saved?.reminders_email ?? false,
+      reminders_whatsapp: (c.reminders_whatsapp as boolean | undefined) ?? saved?.reminders_whatsapp ?? false,
+      ...(typeof c.notice_version === 'string' ? { notice_version: c.notice_version } : saved?.notice_version ? { notice_version: saved.notice_version } : {}),
+      source: (c.source as string | undefined) ?? 'cart',
+      at: now(),
+    }
   }
 
   function validateLines(lines: unknown, cart?: CartRecord): { variant_id: string; quantity: number }[] {
@@ -1160,10 +1188,35 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
     customerTypeOf(body) // an unknown type is a 400; the mock keeps nothing else about it
     const token = headers.get('x-customer-token')
     const customerId = token ? (state.sessions.get(token) ?? null) : null
-    cart.buyer = { email: email || null, phone: phone || null, customer_id: customerId }
+    const consent = reminderConsentOf(body.consent, cart.buyer.consent, email, phone)
+    if (typeof body.locale !== 'string' && body.locale !== undefined) throw new HttpError(400, 'validation', '`locale` must be a string', 'locale')
+    cart.buyer = { email: email || null, phone: phone || null, customer_id: customerId, ...(consent ? { consent } : {}) }
     cart.updated_at = now()
     return { body: renderCart(cart), cache: 'private' }
   })
+  // Abandoned-cart reminders (1.40.0). A dead link is ONE uniform 404, whatever the reason.
+  const deadLink = () => new HttpError(404, 'not_found', 'Resource not found')
+  const reminderOf = (id: string) => state.reminders.get(id) ?? (() => { throw deadLink() })()
+  route('POST', '/cart-reminders/:id/redeem', 'cart:write', ({ params }) => {
+    const reminder = reminderOf(params[0]!)
+    const cart = state.carts.get(reminder.cart_id)
+    if (!cart) throw deadLink()
+    if (cart.checkedOut) return { body: { state: 'ordered' }, cache: 'private' }
+    return { body: { state: 'active', cart: renderCart(cart) }, cache: 'private' }
+  })
+  route('POST', '/cart-reminders/:id/opt-out', 'cart:write', ({ params }) => {
+    const reminder = reminderOf(params[0]!)
+    const cart = state.carts.get(reminder.cart_id)
+    const channels: string[] = []
+    if (cart) {
+      if (cart.buyer.email) channels.push('email')
+      if (cart.buyer.phone) channels.push('whatsapp')
+      if (cart.buyer.consent) cart.buyer = { ...cart.buyer, consent: { reminders_email: false, reminders_whatsapp: false, source: 'opt_out', at: now() } }
+    }
+    reminder.opted_out = true
+    return { body: { opted_out: true, channels }, cache: 'private' }
+  })
+
   route('PUT', '/carts/:id/shipping-address', 'cart:write', ({ params, body }) => {
     const cart = getCartRecord(params[0]!)
     cart.shipping_address = validateAddress(body) as Address
@@ -2521,6 +2574,13 @@ export function createMockStorefront(options: MockStorefrontOptions = {}) {
     reset() {
       state = seed()
       syncAvailability(state.products)
+    },
+    /** Stands in for the abandoned-cart sweep: announces a reminder for the cart and returns its id (the credential of the link). */
+    announceReminder(cartId: string): string {
+      getCartRecord(cartId)
+      const id = globalThis.crypto.randomUUID()
+      state.reminders.set(id, { cart_id: cartId, opted_out: false })
+      return id
     },
     /** OTP code accepted by `/customer/session`. */
     otpCode,

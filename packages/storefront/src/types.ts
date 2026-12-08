@@ -430,7 +430,26 @@ export type CartDiscountCode = {
   reason?: string
 }
 
-export type CartBuyer = { email: string | null; phone: string | null; customer_id: string | null }
+/**
+ * 1.40.0. Reminder consent as the cart exposes it (no contact data). Absent when it was never given or was revoked.
+ * `source` is `cart`, `checkout`, `account` or `opt_out` (written only by the server when the opt-out link is used).
+ */
+export type CartReminderConsent = {
+  reminders_email: boolean
+  reminders_whatsapp: boolean
+  notice_version?: string
+  source?: string
+  /** Server time. */
+  at?: string
+}
+
+export type CartBuyer = {
+  email: string | null
+  phone: string | null
+  customer_id: string | null
+  /** 1.40.0: explicit consent to abandoned-cart reminders; absent if never given or revoked. */
+  consent?: CartReminderConsent
+}
 
 export type DeliveryMethod = 'shipping' | 'pickup'
 
@@ -504,7 +523,38 @@ export type CartLineInput = { variant_id: string; quantity: number }
 
 export type CartLineUpdateInput = { id: string; quantity: number }
 
-export type CartBuyerInput = { email?: string | null; phone?: string | null; customer_type?: CustomerType | null }
+/**
+ * 1.40.0. Explicit, per-channel consent to abandoned-cart reminders (only reminders: order, payment and shipping messages
+ * never read it). The server stamps the time. Send at least one channel; `false` revokes, omitted keeps what is saved.
+ * Accepting needs `notice_version` (the version of the notice the buyer saw) and a contact on that channel.
+ */
+export type CartReminderConsentInput = {
+  reminders_email?: boolean
+  reminders_whatsapp?: boolean
+  /** `^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$`. */
+  notice_version?: string
+  /** Where the consent was given. */
+  source?: 'cart' | 'checkout' | 'account'
+}
+
+export type CartBuyerInput = {
+  email?: string | null
+  phone?: string | null
+  customer_type?: CustomerType | null
+  /** 1.40.0: reminder consent (see `CartReminderConsentInput`). */
+  consent?: CartReminderConsentInput
+  /** 1.40.0: buyer language (BCP 47, e.g. `es-MX`) to write the reminders; an empty string removes it. */
+  locale?: string
+}
+
+/** 1.40.0: `cartFate` vocabulary of a reminder link: `active` reopens, `closed|resumable|paying` already was a checkout, `ordered` and `expired` carry no cart. */
+export type CartReminderState = 'active' | 'ordered' | 'paying' | 'resumable' | 'closed' | 'expired'
+
+/** Result of opening a reminder's recovery link (`carts.redeemReminder`). `cart` is absent for `ordered` and `expired`. */
+export type CartReminderRedeemResult = { state: CartReminderState; cart?: Cart }
+
+/** Result of the one-click opt-out (`carts.optOutReminder`): idempotent; `channels` are the ones unsubscribed, never the contact. */
+export type CartReminderOptOutResult = { opted_out: boolean; channels: string[] }
 
 /** Kernel delivery types plus the legacy SDK ones (`home`, `pickup_point`); open to future kernel values. */
 export type DeliveryType = 'door' | 'branch' | 'same_day' | 'on_demand' | 'pickup' | 'home' | 'pickup_point' | (string & {})
