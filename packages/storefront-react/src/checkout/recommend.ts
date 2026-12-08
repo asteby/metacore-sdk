@@ -6,6 +6,7 @@
  */
 import type { ShippingRate } from '@asteby/storefront'
 import { brandKey } from './brands.js'
+import { rateEtaMinutes } from './delivery.js'
 
 /** Why a rate is recommended. `best_value` balances price and arrival time. */
 export type RateTag = 'cheapest' | 'fastest' | 'best_value'
@@ -30,6 +31,11 @@ export type RecommendRatesOptions = {
   collapseAfter?: number
   /** Drop repeated services (same carrier and service, e.g. quoted by two providers), keeping the cheapest. Default true. */
   dedupe?: boolean
+  /**
+   * How the "more options" are grouped: by `carrier` (default, the brand that ships) or by `provider` (the addon that
+   * quoted: one block per integration when several are active).
+   */
+  groupBy?: 'carrier' | 'provider'
 }
 
 export type RecommendedRates<R extends ShippingRate = ShippingRate> = {
@@ -44,9 +50,11 @@ const costOf = (r: ShippingRate) => {
   const n = Number(r.cost.amount)
   return Number.isFinite(n) ? n : null
 }
-const daysOf = (r: ShippingRate) => r.eta_days_max ?? r.eta_days_min ?? null
+/** Arrival time in minutes (express window, else business days). Named `days` for history: only the order matters. */
+const daysOf = rateEtaMinutes
 const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase()
 const carrierKey = (r: ShippingRate) => (r.carrier ? brandKey(r.carrier) : r.provider ? brandKey(r.provider) : '')
+const providerKey = (r: ShippingRate) => (r.provider ? brandKey(r.provider) : carrierKey(r))
 
 /** Repeated services (same carrier, same service code or title, same arrival): only the cheapest stays. Order kept. */
 export function dedupeRates<R extends ShippingRate>(rates: readonly R[]): R[] {
@@ -123,8 +131,9 @@ export function recommendRates<R extends ShippingRate>(input: readonly R[], opti
   const groups = new Map<string, RateGroup<R>>()
   for (const r of [...rates].sort(byCost)) {
     if (chosen.includes(r)) continue
-    const key = carrierKey(r)
-    const g = groups.get(key) ?? { key, carrier: r.carrier ?? r.provider ?? null, rates: [] }
+    const byProvider = options.groupBy === 'provider'
+    const key = byProvider ? providerKey(r) : carrierKey(r)
+    const g = groups.get(key) ?? { key, carrier: byProvider ? r.provider ?? r.carrier ?? null : r.carrier ?? r.provider ?? null, rates: [] }
     g.rates.push(r)
     groups.set(key, g)
   }

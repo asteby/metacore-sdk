@@ -506,6 +506,9 @@ export type CartLineUpdateInput = { id: string; quantity: number }
 
 export type CartBuyerInput = { email?: string | null; phone?: string | null; customer_type?: CustomerType | null }
 
+/** Kernel delivery types plus the legacy SDK ones (`home`, `pickup_point`); open to future kernel values. */
+export type DeliveryType = 'door' | 'branch' | 'same_day' | 'on_demand' | 'pickup' | 'home' | 'pickup_point' | (string & {})
+
 /**
  * A delivery rate. `id`, `title`, `cost` and `eta` are always present. The rest only
  * comes from carrier addons (`commerce.shipping.rates`); `cost` already reflects a
@@ -522,8 +525,17 @@ export type ShippingRate = {
   service_code?: string | null
   eta_days_min?: number
   eta_days_max?: number
-  /** e.g. `home`, `pickup_point`. */
-  delivery_type?: string | null
+  /**
+   * Express arrival window in MINUTES (addon extension, e.g. 60 to 90). When present it wins over `eta_days_*` for the
+   * arrival text and for "fastest"; the server `eta` text ("60 a 90 min") is the fallback.
+   */
+  x_eta_minutes_min?: number
+  x_eta_minutes_max?: number
+  /**
+   * Kind of delivery. The kernel emits `door | branch | same_day | on_demand | pickup`; the legacy SDK values
+   * `home` (= `door`) and `pickup_point` (= `branch`) keep working. Any other string is accepted and ignored by the UI.
+   */
+  delivery_type?: DeliveryType | null
   pickup?: boolean
   taxes_included?: boolean | null
   /** RFC 3339: the quote is valid until then. */

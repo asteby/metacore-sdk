@@ -107,6 +107,7 @@ const ALIASES: Record<string, string> = {
   jt: 'jtexpress',
   jandtexpress: 'jtexpress',
   noventaynueveminutos: '99minutos',
+  noventa9minutos: '99minutos',
   correos: 'correosdemexico',
   sepomex: 'correosdemexico',
   master: 'mastercard',

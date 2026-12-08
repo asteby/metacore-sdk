@@ -11,6 +11,7 @@ import {
   rateCarrier,
   rateEta,
   rateService,
+  rateSpeed,
   type DeliveryMessages,
   type RateBadge,
 } from './delivery.js'
@@ -97,6 +98,12 @@ export type DeliveryOptionsProps = {
   layout?: 'list' | 'recommended' | 'flat'
   /** Rates recommended in `layout="recommended"`. Default 3. */
   recommendedCount?: number
+  /**
+   * Grouping of the "more options" of `layout="recommended"`: by `carrier` (default) or by `provider` (the integration
+   * that quoted the rate; useful when several shipping addons are active). The group name and mark are the ones of the
+   * brand catalog; an unknown provider shows its identifier in title case, never an invented logo.
+   */
+  groupBy?: 'carrier' | 'provider'
   /**
    * The rates could not be quoted (provider down, timeout): one friendly alert instead of the list, with a retry button
    * when `onRetry` is set. `true` uses the default text; a string replaces it.
@@ -188,8 +195,8 @@ export function DeliveryOptions(props: DeliveryOptionsProps) {
 
   const current = value ?? defaultValue ?? null
   const plan = useMemo(
-    () => (layout === 'recommended' ? recommendRates(rates, { count: props.recommendedCount ?? 3 }) : null),
-    [layout, rates, props.recommendedCount],
+    () => (layout === 'recommended' ? recommendRates(rates, { count: props.recommendedCount ?? 3, ...(props.groupBy ? { groupBy: props.groupBy } : {}) }) : null),
+    [layout, rates, props.recommendedCount, props.groupBy],
   )
   const inMore = plan ? plan.more.some((g) => g.rates.some((r) => rateValue(r) === current)) : false
 
@@ -212,7 +219,8 @@ export function DeliveryOptions(props: DeliveryOptionsProps) {
   const rateRow = (rate: ShippingRate, opts: { tags: readonly (RateTag | RateBadge)[]; grouped?: boolean }) => {
     const carrier = rateCarrier(rate)
     const service = rateService(rate)
-    const eta = rateEta(rate, m, effectiveShipsOn ? { shipsOn: effectiveShipsOn, locale } : undefined)
+    const eta = rateEta(rate, m, effectiveShipsOn ? { shipsOn: effectiveShipsOn, locale } : { locale })
+    const speed = showBadges ? rateSpeed(rate) : null
     return (
       <label key={rate.id} className={cx.option} data-sf-delivery-option data-loading={loading || undefined} data-grouped={opts.grouped || undefined}>
         {radio(rateValue(rate))}
@@ -254,8 +262,13 @@ export function DeliveryOptions(props: DeliveryOptionsProps) {
               {eta}
             </span>
           ) : null}
-          {opts.tags.length ? (
+          {opts.tags.length || speed ? (
             <span className={cx.badges} data-sf-delivery-badges>
+              {speed ? (
+                <span className={cx.badge} data-sf-delivery-badge={speed}>
+                  {speed === 'express' ? m.express : m.sameDay}
+                </span>
+              ) : null}
               {opts.tags.map((b) => (
                 <span key={b} className={cx.badge} data-sf-delivery-badge={b}>
                   {tagText(b)}
