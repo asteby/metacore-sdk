@@ -119,6 +119,23 @@ describe('linesFromSource', () => {
     })
 })
 
+describe('linesFromSource — FK con otro nombre y descripción en blanco (compras, OC → recepción)', () => {
+    it('map.product_id → product_variant_id: toma el nombre del hermano product_variant y no deja el renglón en blanco', () => {
+        const [l] = linesFromSource(
+            [{ id: 'poi-1', product_variant_id: 'p1', product_variant: { value: 'p1', label: 'Harina 1 kg' }, description: '', qty: 4, remaining_quantity: 3, unit_price: 100 }],
+            { product_id: 'product_variant_id', quantity: 'qty' },
+        )
+        expect(l).toMatchObject({ product_id: 'p1', description: 'Harina 1 kg', quantity: 3, unit_price: 100, source_line_id: 'poi-1' })
+    })
+    it('una descripción propia gana al nombre del producto', () => {
+        const [l] = linesFromSource(
+            [{ product_variant_id: 'p1', product_variant: { value: 'p1', label: 'Harina' }, description: 'Harina (lote especial)', qty: 1, unit_price: 1 }],
+            { product_id: 'product_variant_id', quantity: 'qty' },
+        )
+        expect(l.description).toBe('Harina (lote especial)')
+    })
+})
+
 describe('linesFromSource — renglón de origen sin descripción (retest Pitsline r5)', () => {
     it('InvoiceItem solo trae el producto: se nombra con su etiqueta y conserva el id', () => {
         const [l] = linesFromSource(

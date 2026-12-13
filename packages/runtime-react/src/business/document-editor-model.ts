@@ -322,7 +322,7 @@ export function linesFromSource(
         const line = makeLine({
             product_id: refValue(product),
             sku: get('sku') ?? undefined,
-            description: String(get('description') ?? get('product_name') ?? refLabel(product) ?? refLabel(r.product) ?? ''),
+            description: firstText(get('description'), get('product_name'), refLabel(product), refLabel(r.product), refLabel(siblingOf(r, map.product_id))),
             quantity: qty,
             unit_price: toAmount(get('unit_price')),
             discount: toAmount(get('discount') ?? 0),
@@ -347,6 +347,24 @@ export function linesFromSource(
         if (hasValue(sourceLine)) line.source_line_id = String(sourceLine)
         return line
     })
+}
+
+/** Primer texto no vacío: un `description` en blanco (`''`) no tapa el nombre del producto. */
+function firstText(...vals: unknown[]): string {
+    for (const v of vals) {
+        if (typeof v === 'string' ? v.trim() : v != null && typeof v !== 'object') return String(v)
+    }
+    return ''
+}
+
+/**
+ * Objeto `{value,label}` que el host sirve junto a una FK (`product_variant_id` →
+ * `product_variant`). Con `map.product_id` apuntando a una FK con otro nombre
+ * (compras: `product_variant_id`) el hermano no es `product`, y sin esto el
+ * renglón de la OC entraba sin nombre.
+ */
+function siblingOf(r: Record<string, any>, mappedKey: string | undefined): unknown {
+    return mappedKey && mappedKey.endsWith('_id') ? r[mappedKey.slice(0, -3)] : undefined
 }
 
 /** Id de una celda de relación (`{value,label}`, `{id,name}` o el id plano). */
