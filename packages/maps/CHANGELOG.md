@@ -1,5 +1,12 @@
 # @asteby/metacore-maps
 
+## 0.9.20
+
+### Patch Changes
+
+- Updated dependencies [23449c1]
+  - @asteby/storefront@0.62.0
+
 ## 0.9.19
 
 ### Patch Changes
