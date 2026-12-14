@@ -5,5 +5,8 @@ export {
   type ResponsiveDialogProps,
   type ResponsiveDialogAction,
   type ResponsiveDialogFooter,
+  type ResponsiveDialogFooterLayout,
+  type ResponsiveDialogExtras,
+  type ResponsiveDialogContentProps,
   type ResponsiveDialogSize,
 } from './responsive-dialog'

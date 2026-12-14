@@ -1,6 +1,7 @@
 import * as React from 'react'
 import {
   ResponsiveDialog,
+  type ResponsiveDialogExtras,
   type ResponsiveDialogFooter,
   type ResponsiveDialogProps,
   type ResponsiveDialogSize,
@@ -8,7 +9,7 @@ import {
 
 export type ModalSize = ResponsiveDialogSize
 
-export type ModalProps = {
+export type ModalProps = ResponsiveDialogExtras & {
   /** Controlled open state. */
   open: boolean
   /** Called when the dialog requests an open-state change. */

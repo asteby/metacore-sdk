@@ -234,3 +234,114 @@ describe('Modal / FormModal on top of ResponsiveDialog', () => {
     expect(footerActions()).toEqual(['history', 'cancel', 'submit'])
   })
 })
+
+describe('ResponsiveDialog — extensiones aditivas', () => {
+  const esc = () =>
+    act(() => {
+      q('[role=dialog]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+
+  it('header y footer quedan fuera del contenedor con scroll', () => {
+    setViewport(true)
+    mount(
+      <ResponsiveDialog open onOpenChange={() => {}} title='T' footer={footer()}>
+        cuerpo
+      </ResponsiveDialog>,
+    )
+    const body = q('[data-slot=responsive-dialog-body]')!
+    expect(body.className).toContain('overflow-y-auto')
+    expect(q('[data-slot=responsive-dialog-header]')!.className).toContain('shrink-0')
+    expect(q('[data-slot=dialog-footer]')!.className).toContain('shrink-0')
+    expect(body.contains(q('[data-slot=dialog-footer]'))).toBe(false)
+    expect(body.contains(q('[data-slot=responsive-dialog-header]'))).toBe(false)
+    expect(q('[role=dialog]')!.className).toContain('max-h-[90dvh]')
+  })
+
+  it('sizes nuevos mapean a max-w y los previos no cambian', () => {
+    setViewport(true)
+    const expected = { '2xl': 'md:max-w-2xl', '3xl': 'md:max-w-3xl', '5xl': 'md:max-w-5xl', '6xl': 'md:max-w-6xl', '7xl': 'md:max-w-7xl', xl: 'md:max-w-4xl', md: 'md:max-w-lg' } as const
+    for (const [size, cls] of Object.entries(expected)) {
+      mount(<ResponsiveDialog open onOpenChange={() => {}} title='T' size={size as keyof typeof expected} />)
+      expect(q('[role=dialog]')!.className).toContain(cls)
+      act(() => root?.unmount())
+      host?.remove()
+      document.body.innerHTML = ''
+    }
+  })
+
+  it('pasa data-*, style, className y handlers a Content', () => {
+    setViewport(true)
+    const onEscapeKeyDown = vi.fn()
+    const onOpenChange = vi.fn()
+    mount(
+      <ResponsiveDialog
+        open
+        onOpenChange={onOpenChange}
+        title='T'
+        onEscapeKeyDown={onEscapeKeyDown}
+        contentProps={{ 'data-pos-scope': 'x', style: { zIndex: 77 }, className: 'extra-c' }}
+      />,
+    )
+    const d = q('[role=dialog]')!
+    expect(d.getAttribute('data-pos-scope')).toBe('x')
+    expect(d.style.zIndex).toBe('77')
+    expect(d.className).toContain('extra-c')
+    expect(d.dataset.slot).toBe('responsive-dialog')
+    esc()
+    expect(onEscapeKeyDown).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('un handler que hace preventDefault evita el cierre; dismissable=false sigue mandando', () => {
+    setViewport(true)
+    const onOpenChange = vi.fn()
+    mount(<ResponsiveDialog open onOpenChange={onOpenChange} title='T' onEscapeKeyDown={(e) => e.preventDefault()} />)
+    esc()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    act(() => root?.unmount())
+    mount(<ResponsiveDialog open onOpenChange={onOpenChange} title='T' dismissable={false} onEscapeKeyDown={vi.fn()} />)
+    esc()
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it('bodyFlush quita el padding del body', () => {
+    setViewport(true)
+    mount(<ResponsiveDialog open onOpenChange={() => {}} title='T' bodyFlush />)
+    const cls = q('[data-slot=responsive-dialog-body]')!.className
+    expect(cls).not.toContain('px-6')
+    expect(cls).not.toContain('pb-4')
+    expect(cls).toContain('overflow-y-auto')
+  })
+
+  it('footerLayout=between y footerClassName', () => {
+    setViewport(true)
+    mount(
+      <ResponsiveDialog open onOpenChange={() => {}} title='T' footerLayout='between' footerClassName='my-foot' footer={footer()}>
+        x
+      </ResponsiveDialog>,
+    )
+    const f = q('[data-slot=dialog-footer]')!
+    expect(f.className).toContain('my-foot')
+    const row = f.firstElementChild as HTMLElement
+    expect(row.className).toContain('justify-between')
+    expect(row.className).not.toContain('justify-end')
+    expect(footerActions()).toEqual(['release', 'history', 'print', 'label', 'confirm'])
+    expect(row.lastElementChild!.getAttribute('data-action')).toBe('confirm')
+  })
+
+  it('footerContent respeta footerLayout y por defecto sigue justify-end', () => {
+    setViewport(true)
+    mount(<Modal open onOpenChange={() => {}} title='T' footer={<button>Atrás</button>} footerLayout='between' />)
+    expect(q('[data-slot=dialog-footer]')!.innerHTML).toContain('md:justify-between')
+    act(() => root?.unmount())
+    mount(<Modal open onOpenChange={() => {}} title='T' footer={<button>x</button>} />)
+    expect(q('[data-slot=dialog-footer]')!.innerHTML).toContain('md:justify-end')
+  })
+
+  it('FormModal acepta las extensiones', () => {
+    setViewport(true)
+    mount(<FormModal open onOpenChange={() => {}} onSubmit={() => {}} title='T' size='6xl' contentProps={{ 'data-x': '1' }} />)
+    expect(q('[role=dialog]')!.className).toContain('md:max-w-6xl')
+    expect(q('[role=dialog]')!.getAttribute('data-x')).toBe('1')
+  })
+})
