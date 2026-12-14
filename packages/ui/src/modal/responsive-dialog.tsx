@@ -58,9 +58,43 @@ export interface ResponsiveDialogFooter {
   start?: React.ReactNode
 }
 
-export type ResponsiveDialogSize = 'sm' | 'md' | 'lg' | 'xl' | 'full'
+export type ResponsiveDialogSize = 'sm' | 'md' | 'lg' | '2xl' | '3xl' | 'xl' | '5xl' | '6xl' | '7xl' | 'full'
 
-export interface ResponsiveDialogProps {
+/** How the footer distributes its content on desktop. `end` (default) packs to the right. */
+export type ResponsiveDialogFooterLayout = 'end' | 'between'
+
+type DialogContentProps = React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
+
+/**
+ * Extra props forwarded to Radix `Dialog.Content` (plus any `data-*` attribute).
+ * `className`, `style` and the four event handlers are merged with the
+ * component's own behaviour; the rest are passed through as-is.
+ */
+export type ResponsiveDialogContentProps = Omit<DialogContentProps, 'children' | 'asChild' | 'forceMount' | 'onOpenAutoFocus'> & {
+  [attr: `data-${string}`]: string | number | boolean | undefined
+}
+
+/** Optional extensions shared by `ResponsiveDialog`, `Modal` and `FormModal`. */
+export interface ResponsiveDialogExtras {
+  /** Radix `onCloseAutoFocus` (e.g. restore focus / scrub body pointer-lock). */
+  onCloseAutoFocus?: DialogContentProps['onCloseAutoFocus']
+  /** Runs before the built-in guard; `preventDefault()` keeps it open. */
+  onEscapeKeyDown?: DialogContentProps['onEscapeKeyDown']
+  /** Runs before the built-in guard; `preventDefault()` keeps it open. */
+  onPointerDownOutside?: DialogContentProps['onPointerDownOutside']
+  /** Runs before the built-in guard; `preventDefault()` keeps it open. */
+  onInteractOutside?: DialogContentProps['onInteractOutside']
+  /** Anything else for `Dialog.Content`: `data-*` markers, `style`, `id`, … */
+  contentProps?: ResponsiveDialogContentProps
+  /** Extra class on the sticky footer container. */
+  footerClassName?: string
+  /** Footer distribution on desktop: `end` (default) or `between` (Atrás ··· Siguiente). */
+  footerLayout?: ResponsiveDialogFooterLayout
+  /** Body without padding (embedded content, sections with their own border). Default false. */
+  bodyFlush?: boolean
+}
+
+export interface ResponsiveDialogProps extends ResponsiveDialogExtras {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** Dialog title (wraps, never truncated). Omit only for chromeless dialogs. */
@@ -93,7 +127,12 @@ const SIZES: Record<ResponsiveDialogSize, string> = {
   sm: 'md:max-w-sm',
   md: 'md:max-w-lg',
   lg: 'md:max-w-2xl',
+  '2xl': 'md:max-w-2xl',
+  '3xl': 'md:max-w-3xl',
   xl: 'md:max-w-4xl',
+  '5xl': 'md:max-w-5xl',
+  '6xl': 'md:max-w-6xl',
+  '7xl': 'md:max-w-7xl',
   full: 'md:max-w-[calc(100%-4rem)] md:h-[calc(100dvh-4rem)]',
 }
 
@@ -178,6 +217,14 @@ export function ResponsiveDialog({
   onActionError,
   className,
   bodyClassName,
+  bodyFlush = false,
+  footerClassName,
+  footerLayout = 'end',
+  onCloseAutoFocus,
+  onEscapeKeyDown,
+  onPointerDownOutside,
+  onInteractOutside,
+  contentProps,
   children,
 }: ResponsiveDialogProps) {
   const { t } = useTranslation()
@@ -196,6 +243,15 @@ export function ResponsiveDialog({
     },
     [dismissable],
   )
+  const { style: contentStyle, className: contentClassName, ...contentRest } = contentProps ?? {}
+  // Caller handler first (it may preventDefault), then the built-in guard. A handler
+  // in `contentProps` is overridden by the top-level prop of the same name.
+  const withGuard =
+    <E extends Event>(user: ((e: E) => void) | undefined, extra?: (e: E) => void) =>
+    (e: E) => {
+      user?.(e)
+      extra?.(e)
+    }
 
   const execute = async (action: ResponsiveDialogAction, id: string) => {
     if (!action.run) return
@@ -243,6 +299,7 @@ export function ResponsiveDialog({
   const extra = footer?.extra ?? []
   const hasFooter = Boolean(primary || secondary.length || destructive.length || extra.length || footer?.start || footerContent)
   const comfy = !isDesktop
+  const between = footerLayout === 'between'
 
   const actionButton = (
     action: ResponsiveDialogAction,
@@ -317,7 +374,19 @@ export function ResponsiveDialog({
   }
 
   const renderDesktopFooter = () => (
-    <div className='flex flex-wrap items-center justify-end gap-2'>
+    <div className={cn('flex flex-wrap items-center gap-2', between ? 'justify-between' : 'justify-end')}>
+      {between ? (
+        <>
+          <div className='flex flex-wrap items-center gap-2'>
+            {destructive.map((a, i) => actionButton(a, ids.destructive[i], 'destructive'))}
+            {footer?.start ? <div className='flex items-center'>{footer.start}</div> : null}
+            {extra.map((a, i) => actionButton(a, ids.extra[i], 'secondary'))}
+            {secondary.map((a, i) => actionButton(a, ids.secondary[i], 'secondary'))}
+          </div>
+          {primary ? actionButton(primary, ids.primary, 'primary') : null}
+        </>
+      ) : (
+        <>
       {destructive.length > 0 && (
         <div className='me-auto flex flex-wrap items-center gap-2'>
           {destructive.map((a, i) => actionButton(a, ids.destructive[i], 'destructive'))}
@@ -327,6 +396,8 @@ export function ResponsiveDialog({
       {extra.map((a, i) => actionButton(a, ids.extra[i], 'secondary'))}
       {secondary.map((a, i) => actionButton(a, ids.secondary[i], 'secondary'))}
       {primary ? actionButton(primary, ids.primary, 'primary') : null}
+        </>
+      )}
     </div>
   )
 
@@ -389,6 +460,7 @@ export function ResponsiveDialog({
       <DialogPortal>
         <DialogOverlay />
         <DialogPrimitive.Content
+          {...contentRest}
           ref={contentRef}
           data-slot='responsive-dialog'
           data-variant={variant}
@@ -400,13 +472,14 @@ export function ResponsiveDialog({
             e.preventDefault()
             contentRef.current?.focus()
           }}
-          onEscapeKeyDown={(e) => {
+          onCloseAutoFocus={onCloseAutoFocus ?? contentRest.onCloseAutoFocus}
+          onEscapeKeyDown={withGuard(onEscapeKeyDown ?? contentRest.onEscapeKeyDown, (e: KeyboardEvent) => {
             if (!dismissable) e.preventDefault()
-          }}
-          onInteractOutside={guard}
-          onPointerDownOutside={guard}
+          })}
+          onInteractOutside={withGuard(onInteractOutside ?? contentRest.onInteractOutside, guard)}
+          onPointerDownOutside={withGuard(onPointerDownOutside ?? contentRest.onPointerDownOutside, guard)}
           onFocusOutside={(e) => guardNestedInlineCreateDismiss(e)}
-          style={variant === 'sheet' && keyboardInset ? { bottom: keyboardInset, maxHeight: `calc(92dvh - ${keyboardInset}px)` } : undefined}
+          style={{ ...(variant === 'sheet' && keyboardInset ? { bottom: keyboardInset, maxHeight: `calc(92dvh - ${keyboardInset}px)` } : null), ...contentStyle }}
           className={cn(
             'bg-background fixed z-50 flex w-full flex-col overflow-hidden shadow-lg outline-none',
             'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
@@ -418,6 +491,7 @@ export function ResponsiveDialog({
                 'top-1/2 left-1/2 max-h-[90dvh] max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-lg border duration-200 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
                 SIZES[size],
               ),
+            contentClassName,
             className,
           )}
         >
@@ -482,7 +556,11 @@ export function ResponsiveDialog({
 
           <div
             data-slot='responsive-dialog-body'
-            className={cn('min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-4', pad, !title && !header && !closeVisible && 'pt-4', bodyClassName)}
+            className={cn(
+              'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain',
+              !bodyFlush && ['pb-4', pad, !title && !header && !closeVisible && 'pt-4'],
+              bodyClassName,
+            )}
           >
             {children}
           </div>
@@ -495,10 +573,11 @@ export function ResponsiveDialog({
                 'bg-background shrink-0 border-t pt-3',
                 pad,
                 variant === 'dialog' && isDesktop ? 'pb-6' : 'pb-[max(1rem,env(safe-area-inset-bottom))]',
+                footerClassName,
               )}
             >
               {footerContent ? (
-                <div className='flex flex-col-reverse gap-2 md:flex-row md:flex-wrap md:justify-end'>{footerContent}</div>
+                <div className={cn('flex flex-col-reverse gap-2 md:flex-row md:flex-wrap', between ? 'md:justify-between' : 'md:justify-end')}>{footerContent}</div>
               ) : null}
               {(primary || secondary.length || destructive.length || extra.length || footer?.start) &&
                 (isDesktop ? renderDesktopFooter() : renderMobileFooter())}

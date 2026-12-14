@@ -165,7 +165,7 @@ import { ResponsiveDialog } from '@asteby/metacore-ui/modal'
     destructive: [{ label: 'Liberar apartado', run: release, confirm: { title: '¿Liberar el apartado?' } }],
     extra: footerExtra,                     // host actions, e.g. ModalProps.footerExtra
   }}
-  size='md'                                 // sm | md | lg | xl | full (desktop)
+  size='md'                                 // sm | md | lg | 2xl | 3xl | xl | 5xl | 6xl | 7xl | full (desktop)
   mobile='sheet'>                           // sheet (default) | fullscreen | dialog
   {body}
 </ResponsiveDialog>
@@ -179,6 +179,38 @@ import { ResponsiveDialog } from '@asteby/metacore-ui/modal'
 - `footerContent` renders custom footer nodes in the same sticky footer (legacy).
 
 `Modal` and `FormModal` are now built on `ResponsiveDialog` with the same props. `Modal` adds `footerActions` (slots) and `mobile`. `FormModal` puts the submit button as the primary (full width on phones) and accepts `footerExtra`.
+
+### Extensions (all optional, defaults = previous behaviour)
+
+Shared by `ResponsiveDialog`, `Modal` and `FormModal` (type `ResponsiveDialogExtras`). They replace the hand-copied `flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0` recipe: header and footer are already `shrink-0` and only the body scrolls.
+
+| Prop | Purpose |
+| --- | --- |
+| `size` | adds `2xl` (`max-w-2xl`), `3xl`, `5xl`, `6xl`, `7xl` = the Tailwind `max-w-*` of the same name (`lg` = 2xl and `xl` = 4xl stay as before). |
+| `onCloseAutoFocus`, `onEscapeKeyDown`, `onPointerDownOutside`, `onInteractOutside` | Radix Content handlers. Yours runs first and may `preventDefault()`; the built-in guards (`dismissable`, nested inline-create) still apply afterwards. |
+| `contentProps` | anything else for `Dialog.Content`: `data-*` markers, `style` (merged over the keyboard inset), `className`, `id`... |
+| `footerLayout` | `'end'` (default) or `'between'`: desktop footer with `[destructive/start/extra/secondary] ··· [PRIMARY]` (Atrás ··· Siguiente); also `justify-between` for `footerContent`. Phones keep the stacked layout. |
+| `footerClassName` | extra class on the sticky footer container. |
+| `bodyFlush` | body without padding (embedded content, sections with their own border); it still scrolls. |
+
+```tsx
+<ResponsiveDialog size='6xl' bodyFlush footerLayout='between'
+  contentProps={{ 'data-pos-scope': 'checkout' }}
+  onCloseAutoFocus={scrubBodyPointerLock}
+  footer={{ secondary: [{ label: 'Atrás', run: back }], primary: { label: 'Siguiente', run: next } }} … />
+```
+
+### Forms: `<form id>` + `form={id}`
+
+The footer lives outside the scroll area, so a `<form>` cannot wrap both. Give the form an `id` and point the submit button at it with `form`; Enter in a field still submits. `FormModal` does this for you (it wraps only the children and passes its own `useId()` as `form`). With `ResponsiveDialog`/`Modal` do it by hand:
+
+```tsx
+const formId = React.useId()
+<Modal open={open} onOpenChange={setOpen} title='Nuevo cliente'
+  footerActions={{ primary: { label: 'Guardar', type: 'submit', form: formId, loading: saving } }}>
+  <form id={formId} onSubmit={onSubmit} className='flex flex-col gap-4'>…fields…</form>
+</Modal>
+```
 
 i18n keys (Spanish defaults): `responsive_dialog.close`, `responsive_dialog.more`, `responsive_dialog.confirm_title` (`{{label}}`), `responsive_dialog.confirm_generic`, `responsive_dialog.confirm_description`, `responsive_dialog.cancel`.
 
