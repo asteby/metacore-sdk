@@ -414,6 +414,18 @@ export {
     type RunWithReasonOptions,
 } from './reason-prompt'
 export {
+    TypedConfirmField,
+    useTypedConfirm,
+    confirmTypedField,
+    isDangerTone,
+    typedConfirmExpected,
+    typedConfirmMatches,
+    CONFIRM_TEXT_KEY,
+    DANGER_BUTTON_CLASS,
+    type TypedConfirmFieldProps,
+    type TypedConfirmState,
+} from './typed-confirm'
+export {
     useDynamicRowActions,
     type UseDynamicRowActionsParams,
     type DynamicRowActions,

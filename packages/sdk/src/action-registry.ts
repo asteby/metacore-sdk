@@ -48,6 +48,14 @@ export interface ActionMetadata {
     color?: string
     confirm?: boolean
     confirmMessage?: string
+    /**
+     * Manifest v3 `confirm_typed` (served as `confirmTyped`): the person must TYPE
+     * the current value of `field` (a column of the acted-on record) before the
+     * action runs. The text travels as `payload.confirm_text`; the server verifies it.
+     */
+    confirmTyped?: { field: string }
+    /** Manifest v3 `tone`: `"danger"` paints the confirm button destructive. Pure UI. */
+    tone?: 'default' | 'danger'
     fields?: ActionFieldDef[]
     /**
      * Multi-step (wizard) form. When present, the dispatcher renders a

@@ -1042,6 +1042,14 @@ export interface ActionDefinition {
     condition?: ActionCondition
     confirm?: boolean
     confirmMessage?: string
+    /**
+     * Manifest v3 `confirm_typed` (served as `confirmTyped`): the person must TYPE
+     * the current value of `field` (a column of the acted-on record) before the
+     * action runs. The text travels as `payload.confirm_text`; the server verifies it.
+     */
+    confirmTyped?: ConfirmTypedDef
+    /** Manifest v3 `tone`: `"danger"` paints the confirm button destructive. Pure UI. */
+    tone?: ActionTone
     fields?: ActionFieldDef[]
     /** Multi-step wizard form; when present the dispatcher renders a wizard. */
     steps?: ActionStep[]
@@ -1119,6 +1127,15 @@ export interface PaginationMeta {
 // subset needed for the dispatcher so consumers of runtime-react don't have to
 // import the sdk directly for prop typings.
 /** One page of a multi-step (wizard) action. Mirrors the sdk's ActionStep. */
+/** Manifest v3 `Action.tone`; only `"danger"` changes the UI. */
+export type ActionTone = 'default' | 'danger'
+
+/** Manifest v3 `confirm_typed` (wire: `confirmTyped.field`). */
+export interface ConfirmTypedDef {
+    /** Column of the acted-on record whose current value the person must type. */
+    field: string
+}
+
 export interface ActionStep {
     title: string
     description?: string
@@ -1132,6 +1149,14 @@ export interface ActionMetadata {
     color?: string
     confirm?: boolean
     confirmMessage?: string
+    /**
+     * Manifest v3 `confirm_typed` (served as `confirmTyped`): the person must TYPE
+     * the current value of `field` (a column of the acted-on record) before the
+     * action runs. The text travels as `payload.confirm_text`; the server verifies it.
+     */
+    confirmTyped?: ConfirmTypedDef
+    /** Manifest v3 `tone`: `"danger"` paints the confirm button destructive. Pure UI. */
+    tone?: ActionTone
     fields?: ActionFieldDef[]
     /** Multi-step wizard form; when present the dispatcher renders a wizard. */
     steps?: ActionStep[]

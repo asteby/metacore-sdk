@@ -35,6 +35,18 @@ Peers: `react`, `react-dom`, `react-i18next`, `i18next`, `@tanstack/react-router
 | `isLicenseOperable` / `isLicenseBlocking` / `isPresetEntitled` / `isTrialExpired` | Helpers puros sobre `LicenseState`, espejo de `State.Operable()/Blocking()` del backend. |
 | `<RealtimeProvider client={…} />` / `useRealtime()` / `useRealtimeInvalidate()` / `useRealtimeStatus()` / `useRealtimeTick()` | Reacción en vivo a `DATA_EVENT` del host (ver [Realtime](#realtime)). |
 
+## Confirmación tipada (`confirm_typed`) y `tone: danger`
+
+Contrato del manifest v3 (kernel `manifest/v3` `Action.confirm_typed` / `Action.tone`), servido en la metadata de la acción como `confirmTyped: { field }` y `tone`:
+
+- `field` es una **columna del registro**: la persona teclea el valor *actual* de esa columna (el id, el nombre de la instancia…).
+- El texto viaja en el payload como **`confirm_text`**. El servidor (`webhookout.VerifyConfirmTyped`; en Ops `gateConfirmTyped`) compara tras recortar espacios en los extremos; el resto es exacto y sensible a mayúsculas. Un valor vacío o ausente en el registro nunca confirma (falla cerrado). `confirm_text` se quita antes de llamar al destino.
+- `tone: "danger"` es solo UI: botón destructivo (`bg-destructive`) e icono de advertencia.
+
+`<ActionModalDispatcher>` lo aplica solo en sus tres modos (confirmación, formulario con `fields` y asistente con `steps`; en el asistente, en el último paso): el botón de confirmar queda deshabilitado hasta que lo tecleado coincide. En el diálogo de confirmación el foco inicial va al input; Enter confirma solo si coincide y Escape cancela sin ejecutar. Textos es/en empaquetados (`useBundledTranslation`; el host puede sobrescribirlos con las claves `typedConfirm.label|hint|unavailable|danger`). Una acción con `confirmTyped` cuenta como confirmación aunque no traiga `confirm`.
+
+Si un host arma el `ActionMetadata` a mano debe **copiar `confirmTyped` y `tone`** del registro de la acción; si no, la interfaz no pide el texto (el servidor igual rechaza). Para una UI propia: `useTypedConfirm(action, record, open)` + `<TypedConfirmField state onSubmit />`, y mezclar `state.payload` (`{ confirm_text }`) en el POST.
+
 ## Íconos
 
 `<Icon name={value} />` (y `DynamicIcon`, que conserva su firma `{ name, className }`)
