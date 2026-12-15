@@ -30,6 +30,14 @@ export interface CreateApiClientOptions {
    */
   onUnauthorized?: () => void | Promise<void>
   /**
+   * Silent refresh used on a 401 BEFORE giving up (see `createSessionManager`).
+   * Resolve the new access token, or null when the session is over. The failed
+   * request is replayed ONCE with the new token; `onUnauthorized` runs only
+   * when no token comes back. Requests that never carried a bearer are not
+   * retried.
+   */
+  refreshToken?: () => Promise<string | null>
+  /**
    * Human message for `HtmlResponseError` (an API call answered with an HTML
    * page — misrouted proxy, SPA catch-all, CDN error page). Receives the
    * status; defaults to the SDK's generic English copy.
@@ -50,6 +58,7 @@ export function createApiClient(options: CreateApiClientOptions): AxiosInstance 
     getLanguage,
     getBranchId,
     onUnauthorized,
+    refreshToken,
     htmlErrorMessage,
     axiosConfig,
   } = options
@@ -87,7 +96,9 @@ export function createApiClient(options: CreateApiClientOptions): AxiosInstance 
   })
 
   instance.interceptors.request.use((config) => {
-    const token = getToken?.()
+    // A replay after a silent refresh already carries its fresh bearer.
+    const replay = (config as { _retried?: boolean })._retried === true
+    const token = replay ? undefined : getToken?.()
     if (token) {
       config.headers.set?.('Authorization', `Bearer ${token}`)
       // Fallback for older axios versions that expose headers as a plain object.
@@ -134,6 +145,24 @@ export function createApiClient(options: CreateApiClientOptions): AxiosInstance 
       // eslint-disable-next-line no-console
       console.error(`[API Error] ${url} → ${status}: ${serverMessage}`, typed ? typed.details() : data)
 
+      const original = error?.config as (AxiosRequestConfig & { _retried?: boolean }) | undefined
+      if (status === 401 && refreshToken && original && !original._retried && hadBearer(original)) {
+        original._retried = true
+        let fresh: string | null = null
+        try {
+          fresh = await refreshToken()
+        } catch {
+          fresh = null
+        }
+        if (fresh) {
+          const headers = (original.headers ?? {}) as Record<string, unknown> & { set?: (k: string, v: string) => void }
+          headers.set?.('Authorization', `Bearer ${fresh}`)
+          headers.Authorization = `Bearer ${fresh}`
+          original.headers = headers as AxiosRequestConfig['headers']
+          return instance.request(original)
+        }
+      }
+
       if (status === 401 && onUnauthorized) {
         try {
           await onUnauthorized()
@@ -148,6 +177,12 @@ export function createApiClient(options: CreateApiClientOptions): AxiosInstance 
   )
 
   return instance
+}
+
+function hadBearer(config: AxiosRequestConfig): boolean {
+  const h = config.headers as (Record<string, unknown> & { get?: (k: string) => unknown }) | undefined
+  const v = h?.get?.('Authorization') ?? h?.Authorization ?? h?.authorization
+  return typeof v === 'string' && v.length > 0
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>

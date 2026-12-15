@@ -1,6 +1,7 @@
 import { useNavigate, useLocation } from '@tanstack/react-router'
 import { ConfirmDialog } from '@asteby/metacore-ui/dialogs'
 import { useAuthStore } from '../store'
+import { runSignOut } from './run-sign-out'
 
 export interface SignOutDialogProps {
   open: boolean
@@ -15,6 +16,17 @@ export interface SignOutDialogProps {
   desc?: string
   /** Confirm button text. */
   confirmText?: string
+  /**
+   * Ends the server-side session (revokes the refresh cookie), e.g.
+   * `() => api.post('/auth/logout')`. Without it a persistent session would
+   * survive "Cerrar sesión". Failures never block the local sign-out.
+   */
+  onServerSignOut?: () => Promise<unknown> | void
+  /**
+   * The session manager (`createSessionManager`). It is stopped BEFORE signing
+   * out so no pending refresh can sign the user back in.
+   */
+  sessionManager?: { stop: () => void }
 }
 
 export function SignOutDialog({
@@ -24,13 +36,15 @@ export function SignOutDialog({
   title = 'Cerrar sesión',
   desc = '¿Estás seguro de que deseas cerrar sesión? Tendrás que iniciar sesión nuevamente para acceder a tu cuenta.',
   confirmText = 'Cerrar sesión',
+  onServerSignOut,
+  sessionManager,
 }: SignOutDialogProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const { auth } = useAuthStore()
 
-  const handleSignOut = () => {
-    auth.reset()
+  const handleSignOut = async () => {
+    await runSignOut({ sessionManager, onServerSignOut, reset: auth.reset })
     const currentPath = location.href
     navigate({
       to: signInPath as never,

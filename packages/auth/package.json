@@ -32,6 +32,10 @@
       "types": "./dist/api-client.d.ts",
       "import": "./dist/api-client.js"
     },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "import": "./dist/session.js"
+    },
     "./guards": {
       "types": "./dist/guards.d.ts",
       "import": "./dist/guards.js"
@@ -71,7 +75,7 @@
   "peerDependencies": {
     "react": ">=18",
     "react-dom": ">=18",
-    "@asteby/metacore-ui": "workspace:^",
+    "@asteby/metacore-ui": ">=2.40.0 <3",
     "@tanstack/react-router": ">=1.100",
     "framer-motion": ">=10",
     "zustand": ">=5"

@@ -1,3 +1,6 @@
 export { PasswordInput } from './password-input'
 export { SignOutDialog } from './sign-out-dialog'
+export { runSignOut } from './run-sign-out'
 export type { SignOutDialogProps } from './sign-out-dialog'
+export { SessionsPanel, createSessionsApi, DEFAULT_SESSIONS_LABELS } from './sessions-panel'
+export type { SessionsPanelProps, SessionsPanelLabels, SessionsApi, SessionDevice } from './sessions-panel'
