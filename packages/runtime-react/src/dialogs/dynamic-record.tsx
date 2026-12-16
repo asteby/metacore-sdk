@@ -222,6 +222,14 @@ export interface FieldDef {
     /** camelCase alias for `visible_when`. */
     visibleWhen?: VisibleWhen
     /**
+     * View mode only: keep the field on screen even when the record has no
+     * value for it. By default the read-only detail hides empty fields so the
+     * modal shows what matters instead of a wall of "—". Tolerates snake_case.
+     */
+    showWhenEmpty?: boolean
+    /** snake_case alias for `showWhenEmpty`. */
+    show_when_empty?: boolean
+    /**
      * Form-layout membership: the key of the `form_layout` section this field
      * belongs to (kernel PR #230). Absent → the default group. See
      * `groupFieldsBySection`.
@@ -841,6 +849,31 @@ export function filterVisibleFields(
         if (values && !evaluateVisibleWhen(getVisibleWhen(f), values)) return false
         return true
     })
+}
+
+// isEmptyViewValue — a value that renders as "—" in the read-only detail:
+// null/undefined, blank strings, empty arrays/objects, the nil UUID and the Go
+// zero time. `false` and `0` are real values and are NOT empty.
+export function isEmptyViewValue(raw: unknown): boolean {
+    const value = normalizeNilUuid(raw as any)
+    if (value === null || value === undefined) return true
+    if (typeof value === 'string') {
+        const v = value.trim()
+        return v === '' || v.startsWith('0001-01-01')
+    }
+    if (Array.isArray(value)) return value.length === 0
+    if (typeof value === 'object') return Object.keys(value as object).length === 0
+    return false
+}
+
+// hideEmptyViewFields drops, for the read-only detail only, the fields the
+// record has no value for (industry-agnostic: a POS sale has no shipping
+// guide, a service order has no SKU). Fields flagged `show_when_empty` stay.
+// With no loaded values at all it is a no-op so a cold modal never flashes
+// empty while the record is still loading.
+export function hideEmptyViewFields(fields: FieldDef[], values: Record<string, any> | undefined): FieldDef[] {
+    if (!values || Object.keys(values).length === 0) return fields
+    return fields.filter(f => (f.showWhenEmpty ?? f.show_when_empty) === true || !isEmptyViewValue(values[f.key]))
 }
 
 // stripHiddenFieldValues drops from a flat form-values object the keys of any
@@ -1794,7 +1827,9 @@ function DynamicRecordDialogImpl({
     const submittingLabel = t(`dynamic.${mode}_submitting`, { defaultValue: config.submittingLabel })
     const cancelLabel = t(`dynamic.${mode}_cancel`, { defaultValue: config.cancelLabel })
 
-    const visibleFields = filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses)
+    const allVisibleFields = filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses)
+    // Read-only detail: show only what the record actually has.
+    const visibleFields = isView ? hideEmptyViewFields(allVisibleFields, formValues) : allVisibleFields
 
     // Declarative form layout: group the (already visibility-filtered) fields by
     // their section. Empty sections drop out for free. Steps mode only drives a
