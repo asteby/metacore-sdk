@@ -868,12 +868,20 @@ export function isEmptyViewValue(raw: unknown): boolean {
 
 // hideEmptyViewFields drops, for the read-only detail only, the fields the
 // record has no value for (industry-agnostic: a POS sale has no shipping
-// guide, a service order has no SKU). Fields flagged `show_when_empty` stay.
+// guide, a service order has no SKU). Fields flagged `show_when_empty` and
+// boolean/checkbox fields (tri-state NULL is meaningful) stay.
 // With no loaded values at all it is a no-op so a cold modal never flashes
 // empty while the record is still loading.
 export function hideEmptyViewFields(fields: FieldDef[], values: Record<string, any> | undefined): FieldDef[] {
     if (!values || Object.keys(values).length === 0) return fields
-    return fields.filter(f => (f.showWhenEmpty ?? f.show_when_empty) === true || !isEmptyViewValue(values[f.key]))
+    // Booleans stay: a NULL tri-state is a state ("Sin definir"), not a gap.
+    return fields.filter(
+        f =>
+            (f.showWhenEmpty ?? f.show_when_empty) === true ||
+            f.type === 'boolean' ||
+            f.type === 'checkbox' ||
+            !isEmptyViewValue(values[f.key]),
+    )
 }
 
 // stripHiddenFieldValues drops from a flat form-values object the keys of any

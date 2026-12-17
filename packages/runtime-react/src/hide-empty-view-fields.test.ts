@@ -9,6 +9,10 @@ describe('hideEmptyViewFields', () => {
         const values = { a: 'x', b: '', c: null, d: 0, e: false, g: [], h: '00000000-0000-0000-0000-000000000000' }
         expect(hideEmptyViewFields(fields, values).map(x => x.key)).toEqual(['a', 'd', 'e'])
     })
+    it('keeps boolean fields even when NULL (tri-state)', () => {
+        const fields = [f('a', { type: 'boolean' }), f('b')]
+        expect(hideEmptyViewFields(fields, { a: null, b: null }).map(x => x.key)).toEqual(['a'])
+    })
     it('keeps fields flagged show_when_empty', () => {
         const fields = [f('a', { show_when_empty: true }), f('b', { showWhenEmpty: true }), f('c')]
         expect(hideEmptyViewFields(fields, { a: '', b: null, c: '' }).map(x => x.key)).toEqual(['a', 'b'])
