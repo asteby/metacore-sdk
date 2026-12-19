@@ -167,3 +167,46 @@ export async function loadYearProducts<T extends Product = Product>(client: List
   }
   return merged.slice(0, maxProducts)
 }
+
+export type CampaignProductsFilters = Pick<ProductListParams, 'q' | 'collection'>
+
+export type CampaignProductsOptions<T extends Product = Product> = Pick<YearProductsOptions<T>, 'keep' | 'map'>
+
+/**
+ * All compatible products for a campaign landing page. The catalog applies search and collection
+ * filters together with each group of fitment tags. A failed group or invalid cursor rejects the
+ * listing so callers can distinguish an incomplete catalog from an empty result.
+ */
+export async function loadCampaignProducts<T extends Product = Product>(
+  client: ListClient,
+  tags: readonly string[],
+  filters: CampaignProductsFilters = {},
+  { keep, map }: CampaignProductsOptions<T> = {},
+): Promise<T[]> {
+  const wanted = new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))
+  const groups = chunkTags([...wanted])
+  const results = await Promise.all(groups.map(async (group) => {
+    const products: Product[] = []
+    const cursors = new Set<string>()
+    let after: string | undefined
+    do {
+      const page = await client.products.list({ ...filters, first: 24, tags_any: group, after })
+      products.push(...page.nodes)
+      if (!page.page_info.has_next_page) break
+      const next = page.page_info.end_cursor
+      if (!next || cursors.has(next)) throw new Error('Invalid campaign products cursor')
+      cursors.add(next)
+      after = next
+    } while (after)
+    return products
+  }))
+
+  const unique = new Map<string, T>()
+  for (const products of results) {
+    for (const product of products) {
+      if (unique.has(product.id) || !product.tags.some((tag) => wanted.has(tag.trim().toLowerCase())) || (keep && !keep(product))) continue
+      unique.set(product.id, map ? map(product) : (product as T))
+    }
+  }
+  return [...unique.values()]
+}
