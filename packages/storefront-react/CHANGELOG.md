@@ -1,5 +1,16 @@
 # @asteby/storefront-react
 
+## 0.86.0
+
+### Minor Changes
+
+- 2bf48f1: Export a Meta Commerce Manager CSV keyed by immutable storefront variant IDs, provide a consent-gated GTM bridge for Meta catalog events, and add a paginated fitment listing for campaign pages that combines vehicle, search and collection filters.
+
+### Patch Changes
+
+- Updated dependencies [2bf48f1]
+  - @asteby/storefront@0.63.0
+
 ## 0.85.0
 
 ### Minor Changes
