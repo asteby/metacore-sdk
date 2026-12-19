@@ -1,6 +1,6 @@
 /**
  * Shopping feeds and crawler files built from the Storefront API catalog: Google Merchant Center (RSS 2.0 XML and
- * TSV), OpenAI / ChatGPT Merchants (Product Feed Spec, JSONL) and `robots.txt`.
+ * TSV), Meta Commerce Manager (CSV), OpenAI / ChatGPT Merchants (Product Feed Spec, JSONL) and `robots.txt`.
  *
  * Pure functions: the storefront walks its catalog with its own (anonymous) client and serves the result on its own
  * domain. Nothing here computes prices or stock: price, sale price and availability are what OPS sent, in the
@@ -10,6 +10,9 @@ import { resolveAvailability } from './availability.js'
 import { PART_TITLE_KEYS, productTitle, type PartTitleKeys, type TitleLocale } from './product-title.js'
 import { AI_SEARCH_AGENTS, AI_TRAINING_AGENTS, AI_USER_AGENTS, WEB_SEARCH_AGENTS, crawlerGroups, type CrawlerPolicy } from './seo-kit.js'
 import type { Connection, Image, Money, Product, ProductVariant } from './types.js'
+
+export { emitMetaCatalog, metaCatalogItem, metaCatalogPayload } from './meta-catalog.js'
+export type { MetaCatalogEvent, MetaCatalogGtmOptions, MetaCatalogItem } from './meta-catalog.js'
 
 export type FeedAvailability = 'in_stock' | 'out_of_stock' | 'preorder' | 'backorder'
 
@@ -388,6 +391,44 @@ export function googleFeedTsv(items: readonly FeedItem[]): string {
     return GOOGLE_COLUMNS.map((c) => tsvCell((map.get(c) ?? []).join(','))).join('\t')
   })
   return [GOOGLE_COLUMNS.join('\t'), ...rows].join('\n') + '\n'
+}
+
+
+const META_AVAILABILITY: Record<FeedAvailability, string> = {
+  in_stock: 'in stock',
+  out_of_stock: 'out of stock',
+  preorder: 'preorder',
+  backorder: 'available for order',
+}
+
+const META_COLUMNS = 'id,title,description,availability,condition,price,link,image_link,brand,sale_price,item_group_id,mpn,gtin,product_type'
+
+function metaCsvCell(value: string | null): string {
+  return value == null ? '' : `"${value.replaceAll('"', '""')}"`
+}
+
+/**
+ * Meta Commerce Manager CSV. Its retailer ID is the immutable Storefront variant ID.
+ * Pixel or Conversions API events should use this same ID in `content_ids` and `contents[].id`.
+ */
+export function metaFeedCsv(items: readonly FeedItem[]): string {
+  const rows = items.map((item) => [
+    item.variant_id,
+    item.title,
+    item.description,
+    META_AVAILABILITY[item.availability],
+    item.condition,
+    feedPrice(item.price),
+    item.link,
+    item.image_link,
+    item.brand,
+    item.sale_price ? feedPrice(item.sale_price) : null,
+    item.group_id,
+    item.mpn,
+    item.gtin,
+    item.product_type,
+  ].map(metaCsvCell).join(','))
+  return [META_COLUMNS, ...rows, ''].join('\r\n')
 }
 
 export type OpenAiFeedSeller = {

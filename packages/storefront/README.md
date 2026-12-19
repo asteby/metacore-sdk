@@ -627,7 +627,7 @@ mixed-case titles are left as written.
 Feeds (server only; walk the catalog with the anonymous client and serve them on the store's own domain):
 
 ```ts
-import { collectFeed, googleFeedXml, googleFeedTsv, openAiFeedJsonl, robotsTxt, verificationTokens } from '@asteby/storefront/merchant'
+import { collectFeed, googleFeedXml, googleFeedTsv, metaFeedCsv, openAiFeedJsonl, robotsTxt, verificationTokens } from '@asteby/storefront/merchant'
 
 const feed = await collectFeed((after) => sf.products.list({ first: 100, after, sort: 'newest' }), {
   siteUrl: 'https://protekauto.com.mx',
@@ -635,10 +635,11 @@ const feed = await collectFeed((after) => sf.products.list({ first: 100, after, 
   includeOutOfStock: false, // default: out-of-stock items are left out
 })
 googleFeedXml(feed.items, { title: shop.name, link: 'https://protekauto.com.mx' }) // Merchant Center (RSS 2.0 + g:)
+metaFeedCsv(feed.items) // Meta Commerce Manager (CSV)
 openAiFeedJsonl(feed.items, { name: shop.name, url: 'https://protekauto.com.mx', return_days: shop.policies.returns_days })
 ```
 
-- One item per variant; `id` = SKU. Price, sale price and availability are OPS's, in the market's currency (`494.71 MXN`).
+- One item per variant. Google uses the SKU when available. Meta uses the Storefront variant ID, which must also be sent in catalog events. Price, sale price and availability use the catalog's market currency.
 - `brand` = `vendor`; `mpn` = the `part_number` attribute (never a guessed SKU); `gtin` only from a barcode with a valid
   check digit; `identifier_exists=no` only when there is neither a GTIN nor a brand + MPN pair (Google's rule).
 - Left out (counted in `feed.skipped`): internal products (`qa`/`interno` tags or every SKU `TEST-`), no price, no raster
@@ -646,6 +647,13 @@ openAiFeedJsonl(feed.items, { name: shop.name, url: 'https://protekauto.com.mx',
 - `robotsTxt({ disallow, sitemaps })`: the search agents (`Googlebot`, `Storebot-Google`, `OAI-SearchBot`,
   `ChatGPT-User`…) named with the same rules as `*`; training crawlers (`GPTBot`, `Google-Extended`, `CCBot`…) blocked.
 - `verificationTokens(env)`: well-formed site-verification tokens from configuration (for `google-site-verification`).
+
+For browser measurement, pass the active advertising consent from your consent manager to
+`emitMetaCatalog(event, contents, currency, value, { advertisingConsent })`. It honors DNT and GPC and pushes
+`storefront_meta_catalog` into the existing GTM data layer. Map `meta_catalog_event` to the Meta standard event,
+`meta_catalog` to the payload and `meta_catalog_event_id` to the optional deduplication ID. The SDK does not load
+GTM, install the pixel or persist consent through this helper. `metaCatalogPayload` builds the same parameter
+object for a server integration.
 
 ## Connecting the store to OPS (`connect`, `diagnose`, token files)
 

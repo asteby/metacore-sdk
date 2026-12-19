@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Product, ProductConnection } from '@asteby/storefront'
 import { fitmentConfig, parseCatalog } from './fitment.js'
 import {
-  chunkTags, enginesForYear, findMake, findModel, fitGroupsFromTags, fitLinksFromTags, listedMakes, loadYearProducts, modelYears, parseYear, TAGS_PER_QUERY,
+  chunkTags, enginesForYear, findMake, findModel, fitGroupsFromTags, fitLinksFromTags, listedMakes, loadCampaignProducts, loadYearProducts, modelYears, parseYear, TAGS_PER_QUERY,
   vehicleSitemapPaths, yearRange, yearRuns, yearTags,
 } from './vehicle-pages.js'
 
@@ -135,5 +135,44 @@ describe('loadYearProducts', () => {
     const out = await loadYearProducts({ products: { list: many } }, tags, { maxQueries: 2, maxProducts: 10 })
     expect(many).toHaveBeenCalledTimes(2)
     expect(out).toHaveLength(10)
+  })
+})
+
+describe('loadCampaignProducts', () => {
+  const tags = ['fit:x/y/2000/a', 'fit:x/y/2000/b', 'fit:x/y/2000/c', 'fit:x/y/2000/d', 'fit:x/y/2000/e', 'fit:x/y/2000/f']
+  const part = (id: string, tag = tags[0]) => ({ id, tags: [tag] }) as Product
+  const page = (nodes: Product[], cursor: string | null = null) => ({
+    nodes, page_info: { has_next_page: cursor !== null, end_cursor: cursor },
+  }) as ProductConnection
+
+  it('combines search, collection and fitment filters, following each group and returning unique mapped parts', async () => {
+    const filters = { q: 'brake pads', collection: 'brakes' }
+    const list = vi.fn()
+      .mockResolvedValueOnce(page([part('a'), part('wrong', 'fit:universal')], 'page-2'))
+      .mockResolvedValueOnce(page([part('a', tags[5])]))
+      .mockResolvedValueOnce(page([part('b'), part('hidden')]))
+    const result = await loadCampaignProducts({ products: { list } }, tags, filters, {
+      keep: (product) => product.id !== 'hidden',
+      map: (product) => ({ ...product, mapped: true }),
+    })
+    expect(list.mock.calls.map(([params]) => params)).toEqual([
+      { ...filters, first: 24, tags_any: tags.slice(0, 5), after: undefined },
+      { ...filters, first: 24, tags_any: tags.slice(5), after: undefined },
+      { ...filters, first: 24, tags_any: tags.slice(0, 5), after: 'page-2' },
+    ])
+    expect(result.map(({ id, mapped }) => [id, mapped])).toEqual([['a', true], ['b', true]])
+  })
+
+  it('rejects a cycle, including a repeated cursor from an earlier page', async () => {
+    const list = vi.fn().mockResolvedValueOnce(page([], '1')).mockResolvedValueOnce(page([], '2')).mockResolvedValueOnce(page([], '1'))
+    await expect(loadCampaignProducts({ products: { list } }, tags.slice(0, 1))).rejects.toThrow('Invalid campaign products cursor')
+    expect(list).toHaveBeenCalledTimes(3)
+  })
+
+  it('rejects a missing next cursor and does not query an empty set of tags', async () => {
+    const list = vi.fn().mockResolvedValue({ nodes: [], page_info: { has_next_page: true, end_cursor: null } })
+    await expect(loadCampaignProducts({ products: { list } }, [])).resolves.toEqual([])
+    expect(list).not.toHaveBeenCalled()
+    await expect(loadCampaignProducts({ products: { list } }, tags.slice(0, 1))).rejects.toThrow('Invalid campaign products cursor')
   })
 })

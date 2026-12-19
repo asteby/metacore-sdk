@@ -5,6 +5,7 @@ import {
   feedPrice,
   googleFeedTsv,
   googleFeedXml,
+  metaFeedCsv,
   openAiFeedJsonl,
   openAiFeedRow,
   productFeedItems,
@@ -393,5 +394,30 @@ describe("Google Tag Manager", () => {
     expect(() => gtmScript("x');alert(1)//")).toThrow()
     expect(() => gtmNoscriptSrc("GTM-A\"><script>")).toThrow()
     expect(gtmNoscriptSrc("GTM-TSQBSV7L")).toBe("https://www.googletagmanager.com/ns.html?id=GTM-TSQBSV7L")
+  })
+})
+
+describe('Meta catalog CSV', () => {
+  it('matches variant IDs used by events, keeps offers and escapes CSV fields', () => {
+    const [item] = productFeedItems(product({ variants: [variant({ compare_at_price: money('600.00') })] }), options).items
+    const csv = metaFeedCsv([{ ...item!, title: 'Part, "left"', description: 'Line one\nLine two', group_id: 'g1' }])
+    const [header, row, end] = csv.split('\r\n')
+    expect(header).toBe('id,title,description,availability,condition,price,link,image_link,brand,sale_price,item_group_id,mpn,gtin,product_type')
+    expect(row).toBe(`"v1","Part, ""left""","Line one\nLine two","in stock","new","600.00 MXN","${item!.link}","${item!.image_link}","UNICAR","494.71 MXN","g1","UD2510003",,"${item!.product_type}"`)
+    expect(googleFeedTsv([item!])).toContain('UD2510003')
+    expect(end).toBe('')
+  })
+
+  it('maps all stock states and returns a header for an empty catalog', () => {
+    const [item] = productFeedItems(product(), options).items
+    const csv = metaFeedCsv([
+      { ...item!, variant_id: 'out', availability: 'out_of_stock' },
+      { ...item!, variant_id: 'pre', availability: 'preorder' },
+      { ...item!, variant_id: 'back', availability: 'backorder' },
+    ])
+    expect(csv).toContain('"out of stock"')
+    expect(csv).toContain('"preorder"')
+    expect(csv).toContain('"available for order"')
+    expect(metaFeedCsv([]).split('\r\n')).toHaveLength(2)
   })
 })
