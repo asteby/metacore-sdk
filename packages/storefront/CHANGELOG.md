@@ -1,5 +1,11 @@
 # @asteby/storefront
 
+## 0.63.0
+
+### Minor Changes
+
+- 2bf48f1: Export a Meta Commerce Manager CSV keyed by immutable storefront variant IDs, provide a consent-gated GTM bridge for Meta catalog events, and add a paginated fitment listing for campaign pages that combines vehicle, search and collection filters.
+
 ## 0.62.0
 
 ### Minor Changes
