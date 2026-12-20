@@ -329,10 +329,34 @@ function MapFallback({ block, rows, text }: GenUIBlockRendererProps) {
   )
 }
 
+function mediaPath(value: unknown): string | undefined {
+  return typeof value === 'string' && /^\/[^/\\\s][^\\\s]*$/.test(value) ? value : undefined
+}
+
+function Media({ block, rows, text, locale }: GenUIBlockRendererProps) {
+  const row = rows?.[0]
+  const fromRow = row && typeof block.src_field === 'string' && Object.hasOwn(row, block.src_field)
+    ? row[block.src_field] : undefined
+  const src = mediaPath(block.src ?? fromRow)
+  if (!src) return block.fallback ? <p className="text-sm text-muted-foreground">{block.fallback}</p> : null
+  const caption = block.caption ? text(block.caption) : ''
+  const captions = mediaPath(block.captions_src)
+  return (
+    <figure className="space-y-2">
+      {block.kind === 'video' ? (
+        <video className="h-auto max-w-full rounded-lg" src={src} width={block.width} height={block.height} aria-label={block.alt} controls playsInline preload="none">
+          {captions && <track kind="captions" src={captions} srcLang={locale ?? 'en'} default />}
+        </video>
+      ) : <img className="h-auto max-w-full rounded-lg" src={src} alt={block.alt} width={block.width} height={block.height} loading="lazy" decoding="async" />}
+      {caption && <figcaption className="text-sm text-muted-foreground">{caption}</figcaption>}
+    </figure>
+  )
+}
+
 const BUILTIN: Record<string, (p: GenUIBlockRendererProps) => ReactNode> = {
   stack: Stack, grid: Grid, tabs: Tabbed, section: Section,
   text: Text, markdown: Markdown, alert: AlertBlock, empty: Empty, card: CardBlock, list: ListBlock,
-  metric: MetricBlock, diagram: DiagramBlock, map: MapFallback, stats: Stats,
+  metric: MetricBlock, diagram: DiagramBlock, map: MapFallback, stats: Stats, media: Media,
   kpi: V1Passthrough, links: V1Passthrough, timeline: V1Passthrough, table: TableV2, chart: V1Passthrough, confirm: V1Passthrough,
 }
 

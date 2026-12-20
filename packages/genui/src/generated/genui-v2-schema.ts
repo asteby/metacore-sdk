@@ -3045,10 +3045,22 @@ export const GENUI_V2_SCHEMA = {
       "additionalProperties": false,
       "required": [
         "type",
-        "src",
         "alt",
         "width",
         "height"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "src"
+          ]
+        },
+        {
+          "required": [
+            "source",
+            "src_field"
+          ]
+        }
       ],
       "properties": {
         "type": {
@@ -3071,6 +3083,25 @@ export const GENUI_V2_SCHEMA = {
           "type": "string",
           "maxLength": 2048,
           "pattern": "^(asset:(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9_-]{1,64}|/[^/\\\\\\s][^\\\\\\s]*)$"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "video"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "src_field": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$",
+          "x-no-proto": true
+        },
+        "captions_src": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^/[^/\\\\\\s][^\\\\\\s]*$"
         },
         "alt": {
           "type": "string",
@@ -4015,6 +4046,10 @@ export const GENUI_V2_BLOCKS: Readonly<Record<string, { readonly allowed: readon
       "fallback",
       "area",
       "src",
+      "kind",
+      "source",
+      "src_field",
+      "captions_src",
       "alt",
       "width",
       "height",
@@ -4022,7 +4057,6 @@ export const GENUI_V2_BLOCKS: Readonly<Record<string, { readonly allowed: readon
     ],
     "required": [
       "type",
-      "src",
       "alt",
       "width",
       "height"

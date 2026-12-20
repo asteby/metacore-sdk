@@ -92,6 +92,12 @@ export interface DashboardWidgetSpec {
     permission?: string
     /** i18n key for the per-widget empty state. */
     empty?: string
+    /** Optional visualization and localized labels for the existing grouped query. */
+    presentation?: {
+        variant?: 'funnel' | 'world-map'
+        series_labels?: Record<string, string>
+        stage_order?: string[]
+    }
 
     // declarative kinds
     query?: DashboardWidgetQuery
