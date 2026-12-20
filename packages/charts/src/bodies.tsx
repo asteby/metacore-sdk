@@ -299,14 +299,18 @@ export function AreaChartBody(p: ChartBodyProps) {
 function CircularBody(p: ChartBodyProps & { variant: 'pie' | 'donut' }) {
     const ctx = fmt(p)
     const height = p.height ?? CHART_BODY_HEIGHT
+    const series = p.series.filter((point) => Number.isFinite(point.value) && point.value !== 0)
+    const total = series.reduce((sum, point) => sum + point.value, 0)
+    const showShare = total > 0 && series.every((point) => point.value > 0)
+    const share = new Intl.NumberFormat(p.locale, { style: 'percent', maximumFractionDigits: 1 })
     return (
         <div className="flex items-center gap-3" style={{ height }}>
-            <div className="h-full min-h-0 w-[46%] shrink-0">
+            <div className="relative h-full min-h-0 w-[44%] shrink-0">
                 <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
                         <ChartTooltip ctx={ctx} />
                         <Pie
-                            data={p.series as ChartPoint[]}
+                            data={series}
                             dataKey="value"
                             nameKey="label"
                             innerRadius={p.variant === 'donut' ? '55%' : 0}
@@ -315,20 +319,26 @@ function CircularBody(p: ChartBodyProps & { variant: 'pie' | 'donut' }) {
                             stroke="var(--background, #fff)"
                             strokeWidth={2}
                         >
-                            {p.series.map((_, i) => (
-                                <Cell key={i} fill={paletteColor(i)} />
+                            {series.map((point, i) => (
+                                <Cell key={point.key} fill={paletteColor(i)} />
                             ))}
                         </Pie>
                     </PieChart>
                 </ResponsiveContainer>
+                {p.variant === 'donut' && showShare ? (
+                    <div className="pointer-events-none absolute inset-0 grid place-items-center text-center text-xs font-semibold tabular-nums text-foreground">
+                        <span className="max-w-[42%] truncate" title={formatWidgetValue(total, ctx)}>{formatWidgetValue(total, ctx)}</span>
+                    </div>
+                ) : null}
             </div>
-            <ul className="flex min-w-0 flex-1 flex-col gap-1.5">
-                {p.series.slice(0, 6).map((pt, i) => (
+            <ul className="flex max-h-full min-w-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
+                {series.map((pt, i) => (
                     <li key={pt.key} className="flex items-center gap-2 text-xs">
                         <span className="size-2.5 shrink-0 rounded-sm" style={{ background: paletteColor(i) }} />
-                        <span className="truncate text-muted-foreground">{pt.label}</span>
-                        <span className="ml-auto shrink-0 font-medium tabular-nums text-foreground">
-                            {formatWidgetValue(pt.value, ctx)}
+                        <span className="min-w-0 break-words text-muted-foreground [overflow-wrap:anywhere]">{pt.label}</span>
+                        <span className="ml-auto grid shrink-0 text-right font-medium tabular-nums text-foreground">
+                            <span>{formatWidgetValue(pt.value, ctx)}</span>
+                            {showShare ? <span className="font-normal text-muted-foreground">{share.format(pt.value / total)}</span> : null}
                         </span>
                     </li>
                 ))}

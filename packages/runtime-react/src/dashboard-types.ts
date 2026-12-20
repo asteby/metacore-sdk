@@ -183,6 +183,8 @@ export interface WidgetSeriesPoint {
     key: string
     label: string
     value: number
+    /** ISO 3166-1 alpha-2 country supplied by the data source for a geographic ranking. */
+    country_code?: string
 }
 
 /**

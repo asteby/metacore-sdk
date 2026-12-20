@@ -104,6 +104,13 @@ export function StatWidget(p: WidgetRenderProps) {
     )
 }
 // --- list (top-N with proportion bars) ------------------------------------
+function countryFlag(code?: string) {
+    const normalized = code?.toUpperCase()
+    if (!normalized || !/^[A-Z]{2}$/.test(normalized)) return undefined
+    const regionalIndicator = 0x1f1e6 - 'A'.charCodeAt(0)
+    return String.fromCodePoint(regionalIndicator + normalized.charCodeAt(0), regionalIndicator + normalized.charCodeAt(1))
+}
+
 export function ListWidget(p: WidgetRenderProps) {
     const a = accentClasses(p.spec.accent)
     // One section per currency when the rows span several (never mixed).
@@ -147,7 +154,10 @@ export function ListWidget(p: WidgetRenderProps) {
                                     {sec.series.map((pt) => (
                                         <li key={pt.key} className="flex flex-col gap-1">
                                             <div className="flex items-baseline justify-between gap-2 text-xs">
-                                                <span className="min-w-0 break-words text-foreground [overflow-wrap:anywhere]" title={pt.label}>{pt.label}</span>
+                                                <span className="flex min-w-0 items-baseline gap-2" title={pt.label}>
+                                                    {pt.country_code ? <span aria-hidden="true" className="shrink-0">{countryFlag(pt.country_code)}</span> : null}
+                                                    <span className="min-w-0 break-words text-foreground [overflow-wrap:anywhere]">{pt.label}</span>
+                                                </span>
                                                 <span className="shrink-0 font-medium tabular-nums text-muted-foreground">
                                                     {formatWidgetValue(pt.value, ctx)}
                                                 </span>
