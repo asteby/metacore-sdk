@@ -1,5 +1,11 @@
 # @asteby/storefront
 
+## 0.63.1
+
+### Patch Changes
+
+- 9437e41: Add a shared server relay helper for bounded user-agent and opt-in, ingress-sourced country and region analytics headers.
+
 ## 0.63.0
 
 ### Minor Changes

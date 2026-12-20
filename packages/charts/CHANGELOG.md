@@ -1,5 +1,11 @@
 # @asteby/metacore-charts
 
+## 0.3.2
+
+### Patch Changes
+
+- 9437e41: Show totals and category shares on distribution charts, keep all labels accessible, and support optional country flags in geographic dashboard rankings.
+
 ## 0.3.1
 
 ### Patch Changes
