@@ -1,5 +1,11 @@
 # @asteby/storefront
 
+## 0.63.2
+
+### Patch Changes
+
+- bc246e9: Add a bounded Node.js collector for crawler requests, with private aggregate payloads and stable identifiers across retries.
+
 ## 0.63.1
 
 ### Patch Changes

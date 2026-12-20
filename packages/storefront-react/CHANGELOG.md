@@ -1,5 +1,12 @@
 # @asteby/storefront-react
 
+## 0.86.2
+
+### Patch Changes
+
+- Updated dependencies [bc246e9]
+  - @asteby/storefront@0.63.2
+
 ## 0.86.1
 
 ### Patch Changes
