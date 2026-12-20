@@ -83,6 +83,8 @@ const RENDERERS: Record<
     progress: ProgressWidget,
 }
 
+const PresentationWidget = React.lazy(() => import('./presentation-widget'))
+
 interface BoundaryProps {
     spec: DashboardWidgetSpec
     message: string
@@ -208,10 +210,16 @@ export function WidgetRenderer({
     filter,
     compareLabel,
 }: WidgetRendererProps) {
+    const { t } = useTranslation()
     // `params.period_override === false` only means something under a filter.
     const fixed = !!filter && spec.params?.period_override === false
     const rawData = data
     data = fixed ? withoutDelta(rawData) : rawData
+    const labels = spec.presentation?.series_labels
+    if (labels && data?.series) {
+        data = { ...data, series: data.series.map((point) => Object.prototype.hasOwnProperty.call(labels, point.key)
+            ? { ...point, label: t(labels[point.key], { defaultValue: point.label }) } : point) }
+    }
     // Rows' own currency wins; then the widget's fixed one; then the board's.
     currency = data?.currency || spec.params?.currency || currency
     let body: React.ReactNode
@@ -238,9 +246,11 @@ export function WidgetRenderer({
             </WidgetCard>
         )
     } else {
-        const Renderer = RENDERERS[spec.kind]
+        const variant = spec.presentation?.variant
+        const Renderer = (variant === 'funnel' || variant === 'world-map') && spec.kind !== 'stat' && !data?.by_currency?.length
+            ? PresentationWidget : RENDERERS[spec.kind]
         body = Renderer ? (
-            <Renderer
+            <React.Suspense fallback={<WidgetSkeleton spec={spec} />}><Renderer
                 spec={spec}
                 data={data}
                 locale={locale}
@@ -255,7 +265,7 @@ export function WidgetRenderer({
                           : compareLabel
                 }
                 fixed={fixed}
-            />
+            /></React.Suspense>
         ) : (
             <WidgetCard
                 data-testid={`widget-${spec.key}`}
