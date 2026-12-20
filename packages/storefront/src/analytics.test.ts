@@ -6,6 +6,7 @@ import {
   EVENT_NAMES,
   EVENT_NAME_PATTERN,
   EVENT_SPECS,
+  analyticsRelayHeaders,
   classifyTraffic,
   classifyUserAgent,
   looksLikePii,
@@ -18,6 +19,24 @@ import {
   sanitizeProps,
 } from './analytics.js'
 import { AI_REFERRER_HOSTS, AI_SEARCH_AGENTS, AI_SOURCE_NAMES, AI_TRAINING_AGENTS, AI_USER_AGENTS } from './seo-kit.js'
+
+it('uses country and region only from the enabled trusted ingress headers', () => {
+  const incoming = new Headers({
+    'user-agent': 'mobile browser',
+    'x-asteby-visitor-country': 'mx',
+    'x-asteby-visitor-region': 'mx-cmx',
+    'x-storefront-analytics-country': 'US',
+    'x-forwarded-for': '192.0.2.1',
+  })
+  expect(analyticsRelayHeaders(incoming)).toEqual({ 'User-Agent': 'mobile browser' })
+  expect(analyticsRelayHeaders(incoming, true)).toEqual({
+    'User-Agent': 'mobile browser',
+    'X-Storefront-Analytics-Country': 'MX',
+    'X-Storefront-Analytics-Region': 'MX-CMX',
+  })
+  incoming.set('x-asteby-visitor-region', 'US-CA')
+  expect(analyticsRelayHeaders(incoming, true)).not.toHaveProperty('X-Storefront-Analytics-Region')
+})
 
 describe('event catalog', () => {
   it('every name follows the domain.verb grammar of the addon bus', () => {

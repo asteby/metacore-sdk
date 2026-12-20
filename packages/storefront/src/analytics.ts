@@ -15,6 +15,31 @@ export const ANALYTICS_VERSION = 1
 /** Version of the host/UA lists and rules of `classifyTraffic`; bump it when the classification can change. */
 export const CLASSIFIER_VERSION = 1
 
+/**
+ * Headers for the authenticated storefront server relay. Enable geography only
+ * behind an ingress that overwrites both location headers and blocks direct
+ * access to the storefront origin. Browser analytics never sets these headers.
+ */
+export function analyticsRelayHeaders(
+  incoming: Pick<Headers, 'get'>,
+  trustedGeoProxy = false,
+): Record<string, string> {
+  const headers: Record<string, string> = {}
+  const userAgent = incoming.get('user-agent')
+  if (userAgent) headers['User-Agent'] = userAgent.slice(0, 300)
+  if (!trustedGeoProxy) return headers
+
+  const country = incoming.get('x-asteby-visitor-country')?.trim().toUpperCase()
+  if (!country || !/^[A-Z]{2}$/.test(country) || country === 'XX' || country === 'ZZ') return headers
+  headers['X-Storefront-Analytics-Country'] = country
+
+  const region = incoming.get('x-asteby-visitor-region')?.trim().toUpperCase()
+  if (region?.startsWith(`${country}-`) && /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(region)) {
+    headers['X-Storefront-Analytics-Region'] = region
+  }
+  return headers
+}
+
 /** Hard limits of one batch (`POST` body): the sender splits to them, the receiver rejects above them. */
 export const ANALYTICS_LIMITS = {
   maxBatchBytes: 32 * 1024,
