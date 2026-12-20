@@ -1,5 +1,11 @@
 # @asteby/metacore-charts
 
+## 0.3.1
+
+### Patch Changes
+
+- 5412c1f: Keep long labels readable in dashboard rankings, render zero values without a filled bar, and shorten ISO date ticks without changing the tooltip labels.
+
 ## 0.3.0
 
 ### Minor Changes

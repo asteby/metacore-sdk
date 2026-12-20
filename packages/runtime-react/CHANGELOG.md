@@ -1,5 +1,13 @@
 # @asteby/metacore-runtime-react
 
+## 53.53.1
+
+### Patch Changes
+
+- 5412c1f: Keep long labels readable in dashboard rankings, render zero values without a filled bar, and shorten ISO date ticks without changing the tooltip labels.
+- Updated dependencies [5412c1f]
+  - @asteby/metacore-charts@0.3.1
+
 ## 53.53.0
 
 ### Minor Changes
