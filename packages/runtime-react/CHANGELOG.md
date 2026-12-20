@@ -1,5 +1,11 @@
 # @asteby/metacore-runtime-react
 
+## 53.53.3
+
+### Patch Changes
+
+- b03c9ac: Render addon-declared funnel and world map widgets from authorized grouped data, with translated series labels and lazy-loaded map geometry.
+
 ## 53.53.2
 
 ### Patch Changes
