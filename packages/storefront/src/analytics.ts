@@ -22,18 +22,20 @@ export const CLASSIFIER_VERSION = 1
  */
 export function analyticsRelayHeaders(
   incoming: Pick<Headers, 'get'>,
-  trustedGeoProxy = false,
+  geoProvider: false | 'proxy' | 'cloudflare' = false,
 ): Record<string, string> {
   const headers: Record<string, string> = {}
   const userAgent = incoming.get('user-agent')
   if (userAgent) headers['User-Agent'] = userAgent.slice(0, 300)
-  if (!trustedGeoProxy) return headers
+  if (!geoProvider) return headers
 
-  const country = incoming.get('x-asteby-visitor-country')?.trim().toUpperCase()
+  const cloudflare = geoProvider === 'cloudflare'
+  const country = incoming.get(cloudflare ? 'cf-ipcountry' : 'x-asteby-visitor-country')?.trim().toUpperCase()
   if (!country || !/^[A-Z]{2}$/.test(country) || country === 'XX' || country === 'ZZ') return headers
   headers['X-Storefront-Analytics-Country'] = country
 
-  const region = incoming.get('x-asteby-visitor-region')?.trim().toUpperCase()
+  const code = incoming.get(cloudflare ? 'cf-region-code' : 'x-asteby-visitor-region')?.trim().toUpperCase()
+  const region = cloudflare && code && !code.includes('-') ? `${country}-${code}` : code
   if (region?.startsWith(`${country}-`) && /^[A-Z]{2}-[A-Z0-9]{1,3}$/.test(region)) {
     headers['X-Storefront-Analytics-Region'] = region
   }

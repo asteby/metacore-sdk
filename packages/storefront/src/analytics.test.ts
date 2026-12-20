@@ -29,13 +29,20 @@ it('uses country and region only from the enabled trusted ingress headers', () =
     'x-forwarded-for': '192.0.2.1',
   })
   expect(analyticsRelayHeaders(incoming)).toEqual({ 'User-Agent': 'mobile browser' })
-  expect(analyticsRelayHeaders(incoming, true)).toEqual({
+  expect(analyticsRelayHeaders(incoming, 'proxy')).toEqual({
     'User-Agent': 'mobile browser',
     'X-Storefront-Analytics-Country': 'MX',
     'X-Storefront-Analytics-Region': 'MX-CMX',
   })
   incoming.set('x-asteby-visitor-region', 'US-CA')
-  expect(analyticsRelayHeaders(incoming, true)).not.toHaveProperty('X-Storefront-Analytics-Region')
+  expect(analyticsRelayHeaders(incoming, 'proxy')).not.toHaveProperty('X-Storefront-Analytics-Region')
+  incoming.set('cf-ipcountry', 'US')
+  incoming.set('cf-region-code', 'CA')
+  expect(analyticsRelayHeaders(incoming, 'cloudflare')).toEqual({
+    'User-Agent': 'mobile browser',
+    'X-Storefront-Analytics-Country': 'US',
+    'X-Storefront-Analytics-Region': 'US-CA',
+  })
 })
 
 describe('event catalog', () => {
