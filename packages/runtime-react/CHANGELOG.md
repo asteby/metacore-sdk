@@ -1,5 +1,13 @@
 # @asteby/metacore-runtime-react
 
+## 53.53.2
+
+### Patch Changes
+
+- 9437e41: Show totals and category shares on distribution charts, keep all labels accessible, and support optional country flags in geographic dashboard rankings.
+- Updated dependencies [9437e41]
+  - @asteby/metacore-charts@0.3.2
+
 ## 53.53.1
 
 ### Patch Changes
