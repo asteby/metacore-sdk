@@ -23,6 +23,31 @@ describe('GenUI v2 renderer', () => {
     expect(screen.getByText('Ventas')).toBeTruthy()
   })
 
+  it('renders an image and a video from a host-authorized source', () => {
+    const { container } = render(
+      <GenUIProvider sources={{ demo: [{ path: '/storage/demo.mp4' }] }}>
+        <GenUI spec={{ version: 'genui/v2', data: { demo: { widget: 'a.dashboard.b' } }, blocks: [
+          { type: 'media', src: '/storage/cover.webp', alt: 'Portada', width: 640, height: 360 },
+          { type: 'media', kind: 'video', source: 'data.demo', src_field: 'path', captions_src: '/storage/demo.vtt', alt: 'Demostración', width: 640, height: 360 },
+        ] }} />
+      </GenUIProvider>,
+    )
+    expect(screen.getByRole('img', { name: 'Portada' }).getAttribute('src')).toBe('/storage/cover.webp')
+    expect(container.querySelector('video[controls]')?.getAttribute('src')).toBe('/storage/demo.mp4')
+    expect(container.querySelector('track')?.getAttribute('src')).toBe('/storage/demo.vtt')
+  })
+
+  it('refuses cross-origin media paths resolved from the data source', () => {
+    const { container } = render(
+      <GenUIProvider sources={{ demo: [{ path: '//example.test/tracker' }] }}>
+        <GenUI spec={{ version: 'genui/v2', data: { demo: { widget: 'a.dashboard.b' } }, blocks: [
+          { type: 'media', source: 'data.demo', src_field: 'path', alt: 'Portada', width: 640, height: 360 },
+        ] }} />
+      </GenUIProvider>,
+    )
+    expect(container.querySelector('img')).toBeNull()
+  })
+
   it('drops external markdown links unless allowed, keeps app links', () => {
     const md = '[ext](https://example.com) y [app](/m/x) y [js](javascript:alert(1))'
     const { container, rerender } = render(<GenUI spec={doc({ type: 'markdown', markdown: md })} />)

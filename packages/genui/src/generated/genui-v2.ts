@@ -256,6 +256,29 @@ export type FieldKind =
   | 'multiselect'
   | 'search'
 /**
+ * This interface was referenced by `GenuiV2`'s JSON-Schema
+ * via the `definition` "block_media".
+ */
+export type BlockMedia = {
+  type: 'media'
+  id?: Id
+  when?: Predicate
+  fallback?: string
+  area?: Area
+  src?: string
+  kind?: 'image' | 'video'
+  source?: Source
+  src_field?: string
+  captions_src?: string
+  alt: string
+  width: number
+  height: number
+  caption?: Label
+} & BlockMedia1
+export type BlockMedia1 = {
+  [k: string]: unknown
+}
+/**
  * Ruta de escritura en el estado de la página: raíz state.
  *
  * This interface was referenced by `GenuiV2`'s JSON-Schema
@@ -3726,22 +3749,6 @@ export interface BlockSettings {
   keys?: Key[]
   scope: 'org' | 'branch'
   section?: string
-}
-/**
- * This interface was referenced by `GenuiV2`'s JSON-Schema
- * via the `definition` "block_media".
- */
-export interface BlockMedia {
-  type: 'media'
-  id?: Id
-  when?: Predicate
-  fallback?: string
-  area?: Area
-  src: string
-  alt: string
-  width: number
-  height: number
-  caption?: Label
 }
 /**
  * This interface was referenced by `GenuiV2`'s JSON-Schema
