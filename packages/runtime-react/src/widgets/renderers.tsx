@@ -147,7 +147,7 @@ export function ListWidget(p: WidgetRenderProps) {
                                     {sec.series.map((pt) => (
                                         <li key={pt.key} className="flex flex-col gap-1">
                                             <div className="flex items-baseline justify-between gap-2 text-xs">
-                                                <span className="truncate text-foreground">{pt.label}</span>
+                                                <span className="min-w-0 break-words text-foreground [overflow-wrap:anywhere]" title={pt.label}>{pt.label}</span>
                                                 <span className="shrink-0 font-medium tabular-nums text-muted-foreground">
                                                     {formatWidgetValue(pt.value, ctx)}
                                                 </span>
@@ -155,7 +155,7 @@ export function ListWidget(p: WidgetRenderProps) {
                                             <div className={cn('h-1.5 w-full overflow-hidden rounded-full', a.track)}>
                                                 <div
                                                     className={cn('h-full rounded-full transition-all', a.bar)}
-                                                    style={{ width: `${Math.max(2, (pt.value / max) * 100)}%` }}
+                                                    style={{ width: `${Math.max(0, (pt.value / max) * 100)}%` }}
                                                 />
                                             </div>
                                         </li>

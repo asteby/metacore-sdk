@@ -105,6 +105,13 @@ function ChartTooltip({ ctx }: { ctx: WidgetFormatCtx }) {
 
 const tick = { fontSize: 10, fill: CHART_MUTED }
 
+function dateTick(label: string, locale?: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(label)) return label
+    const date = new Date(`${label}T00:00:00Z`)
+    if (!Number.isFinite(date.getTime())) return label
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(date)
+}
+
 // Dash patterns so groups differ by more than colour (WCAG 1.4.1).
 const DASHES = ['0', '6 3', '2 3', '8 3 2 3']
 const dashOf = (i: number) => DASHES[i % DASHES.length]
@@ -174,7 +181,7 @@ function MultiBody(p: ChartBodyProps & { groups: ReadonlyArray<ChartGroup>; vari
     const common = (
         <>
             <CartesianGrid vertical={false} stroke={CHART_GRID} strokeDasharray="3 3" />
-            <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+            <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" tickFormatter={(label) => dateTick(label, p.locale)} />
             {p.groups.map((g, i) => (
                 <YAxis
                     key={g.id}
@@ -239,7 +246,7 @@ export function BarChartBody(p: ChartBodyProps) {
         <ChartArea height={p.height}>
             <BarChart data={p.series as ChartPoint[]} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke={CHART_GRID} strokeDasharray="3 3" />
-                <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+                <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" tickFormatter={(label) => dateTick(label, p.locale)} />
                 <YAxis tick={tick} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => formatAxisTick(v, ctx)} />
                 <ChartTooltip ctx={ctx} />
                 <Bar dataKey="value" fill={a.chartVar} radius={[4, 4, 0, 0]} maxBarSize={48} />
@@ -256,7 +263,7 @@ export function LineChartBody(p: ChartBodyProps) {
         <ChartArea height={p.height}>
             <LineChart data={p.series as ChartPoint[]} margin={{ top: 4, right: 6, left: -16, bottom: 0 }}>
                 <CartesianGrid vertical={false} stroke={CHART_GRID} strokeDasharray="3 3" />
-                <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+                <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" tickFormatter={(label) => dateTick(label, p.locale)} />
                 <YAxis tick={tick} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => formatAxisTick(v, ctx)} />
                 <ChartTooltip ctx={ctx} />
                 <Line type="monotone" dataKey="value" stroke={a.chartVar} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
@@ -280,7 +287,7 @@ export function AreaChartBody(p: ChartBodyProps) {
                     </linearGradient>
                 </defs>
                 <CartesianGrid vertical={false} stroke={CHART_GRID} strokeDasharray="3 3" />
-                <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+                <XAxis dataKey="label" tick={tick} tickLine={false} axisLine={false} interval="preserveStartEnd" tickFormatter={(label) => dateTick(label, p.locale)} />
                 <YAxis tick={tick} tickLine={false} axisLine={false} width={44} tickFormatter={(v: number) => formatAxisTick(v, ctx)} />
                 <ChartTooltip ctx={ctx} />
                 <Area type="monotone" dataKey="value" stroke={a.chartVar} strokeWidth={2} fill={`url(#${gradId})`} />
