@@ -94,7 +94,7 @@ export interface DashboardWidgetSpec {
     empty?: string
     /** Optional visualization and localized labels for the existing grouped query. */
     presentation?: {
-        variant?: 'funnel' | 'world-map'
+        variant?: 'funnel' | 'world-map' | 'geo-country' | 'geo-region'
         series_labels?: Record<string, string>
         stage_order?: string[]
     }
