@@ -1,5 +1,11 @@
 # @asteby/metacore-runtime-react
 
+## 53.53.4
+
+### Patch Changes
+
+- 610eee8: Allow dashboard manifests to describe country and subdivision rankings using presentation variants.
+
 ## 53.53.3
 
 ### Patch Changes
