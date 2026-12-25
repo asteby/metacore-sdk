@@ -1042,3 +1042,5 @@ export { useModelLabels, resolveModelLabels, resolveModelNoun, modelVerbTitle, d
 export type { ModelLabels, ModelLabelInput, ModelLabelT } from './model-labels'
 
 export * from './fitment'
+
+export { diagnosticTraceHeaders, getOperationId } from './operation-trace'
