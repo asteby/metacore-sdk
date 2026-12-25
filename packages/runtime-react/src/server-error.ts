@@ -1,3 +1,4 @@
+import { getOperationId } from './operation-trace'
 // Shared server/network error surfacing for declarative mutations & actions.
 //
 // Kernel/host handlers answer a failed write with a consistent envelope:
@@ -254,6 +255,12 @@ export function toastServerError(
         })
         return
     }
+    const operationId = getOperationId((err as { response?: Parameters<typeof getOperationId>[0] } | null)?.response)
+    const referenceLabel = lang?.toLowerCase().startsWith('es') ? 'Operación {{id}}' : 'Operation {{id}}'
+    const operation = operationId
+        ? (t ? t('common.operation_reference', { defaultValue: referenceLabel, id: operationId }) : referenceLabel.replace('{{id}}', operationId))
+        : undefined
+    const describe = (message?: string) => [message, operation].filter(Boolean).join('\n') || undefined
     const map = extractFieldErrors(err)
     if (map) {
         const localized = t
@@ -267,7 +274,8 @@ export function toastServerError(
             : Object.entries(map)
                   .map(([k, issues]) => `${k}: ${issues[0]?.code ?? issues[0]?.message ?? ''}`)
                   .join('\n')
-        toast.error(title, description ? { description } : undefined)
+        const detail = describe(description)
+        toast.error(title, detail ? { description: detail } : undefined)
         return
     }
     const fallback =
@@ -277,5 +285,6 @@ export function toastServerError(
     if (extracted.title === 'validation failed' || extracted.title === 'validation.failed') {
         shownTitle = t ? t('validation.failed', { defaultValue: cat.failed }) : cat.failed
     }
-    toast.error(shownTitle, extracted.description ? { description: extracted.description } : undefined)
+    const detail = describe(extracted.description)
+    toast.error(shownTitle, detail ? { description: detail } : undefined)
 }
