@@ -12,6 +12,8 @@ import { AI_SEARCH_AGENTS, AI_TRAINING_AGENTS, AI_USER_AGENTS, WEB_SEARCH_AGENTS
 import type { Connection, Image, Money, Product, ProductVariant } from './types.js'
 
 export { emitMetaCatalog, metaCatalogItem, metaCatalogPayload } from './meta-catalog.js'
+export { emitProductEvent } from './product-events.js'
+export type { ProductEvent, ProductEventData } from './product-events.js'
 export type { MetaCatalogEvent, MetaCatalogGtmOptions, MetaCatalogItem } from './meta-catalog.js'
 
 export type FeedAvailability = 'in_stock' | 'out_of_stock' | 'preorder' | 'backorder'
