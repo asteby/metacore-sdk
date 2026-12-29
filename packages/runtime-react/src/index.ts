@@ -188,8 +188,11 @@ export {
     type FilePickButtonProps,
 } from './file-pick-button'
 export * from './barcode-scanner'
-export * from './form-layout'
-export * from './form-layout-ui'
+// Listed by name: hosts that re-export this package pay for every symbol, so the
+// internals of these modules stay internal.
+export { DEFAULT_SECTION_KEY, getFieldSection, groupFieldsBySection } from './form-layout'
+export type { FieldGroup, FormAssist, FormLayout, FormSection } from './form-layout'
+export { FieldSection, WizardProgress } from './form-layout-ui'
 // Setup/health: only the documented public components and their types live at
 // the root; helpers (flow-model, connector-form-model, messages…) come from the
 // `@asteby/metacore-runtime-react/setup` subpath so they do not pollute this namespace.

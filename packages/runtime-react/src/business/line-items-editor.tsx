@@ -1,9 +1,9 @@
 // DocumentLinesGrid — editor único de renglones (UX-2).
 // `LineItemsEditor` es el mismo componente: las props nuevas son opcionales.
 // Controlado: `value`/`onChange` con `LineItem[]`. Guardar = `serializeLineItems`.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Heading, Minus, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
+import { ChevronDown, Heading, Minus, Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
 import { Button, Input, ProductThumb } from '@asteby/metacore-ui'
 import { useCan } from '../permissions-context'
 import { useFormatter } from './format'
@@ -25,7 +25,9 @@ import {
     type LineItemsPolicy,
     type LineItemsValidation,
 } from './line-items'
+import { DecimalInput } from './decimal-input'
 import { LineProductCell } from './line-product-cell'
+import { LINE_CARDS_QUERY, useMediaQuery } from './use-media-query'
 import {
     type ProductQuery,
     type ProductResult,
@@ -100,8 +102,6 @@ export interface DocumentLinesGridProps {
 /** @deprecated Usa `DocumentLinesGridProps`. Es el mismo contrato. */
 export type LineItemsEditorProps = DocumentLinesGridProps
 
-const num = (s: string): number => (s.trim() === '' ? 0 : Number(s.replace(',', '.')) || 0)
-
 export function DocumentLinesGrid({
     value,
     onChange,
@@ -149,6 +149,7 @@ export function DocumentLinesGrid({
     const show = (c: LineItemsColumn) => columns.includes(c)
     const stepper = quantityStepper ?? !!search
     const canAdd = !locked && !fromSource
+    const cards = useMediaQuery(LINE_CARDS_QUERY)
     const [undo, setUndo] = useState<LineItem[] | null>(null)
 
     // Crear/editar desde la celda resuelven DESPUÉS de un modal: se trabaja
@@ -180,13 +181,14 @@ export function DocumentLinesGrid({
     const [focusQty, setFocusQty] = useState<string | null>(null)
     useEffect(() => {
         if (!focusQty) return
-        const el = rootRef.current?.querySelector<HTMLInputElement>(`[data-line-key="${focusQty}"] [data-cell="quantity"]`)
+        // En tarjetas no se roba el foco: abriría el teclado tras cada producto.
+        const el = cards ? null : rootRef.current?.querySelector<HTMLInputElement>(`[data-line-key="${focusQty}"] [data-cell="quantity"]`)
         if (el) {
             el.focus()
             el.select?.()
         }
         setFocusQty(null)
-    }, [focusQty, value])
+    }, [focusQty, value, cards])
 
     const blankLine = () => makeLine(discountMode === 'amount' ? { discount_kind: 'amount' } : {})
 
@@ -275,326 +277,424 @@ export function DocumentLinesGrid({
         }
     }
 
+    const addClass = cards ? 'h-11' : undefined
+    const emptyText = t('lineItems.empty', { defaultValue: 'Aún no hay renglones. Agrega un producto o un renglón libre.' })
+    /** Buscador del final (fila de la tabla) o de arriba (tarjetas). */
+    const draft: ProductSearchRowProps | undefined = search && {
+        search,
+        warehouseId,
+        currency,
+        onPick: (p: ProductResult, v?: ProductVariant) => pickProduct(p, v),
+        onFree: addFreeFromDraft,
+        onAddBlank: () => emit([...value, blankLine()]),
+        onCreate: createProduct ? (q: string) => void createProduct(q) : undefined,
+        entityLabel: entity,
+    }
+    const totalRows: Array<{ label: string; value: string; slot?: string; strong?: boolean }> = [
+        { label: t('lineItems.subtotal', { defaultValue: 'Subtotal' }), value: fmt.money(totals.subtotal) },
+        ...(totals.discount > 0 ? [{ label: t('lineItems.discountTotal', { defaultValue: 'Descuento' }), value: `-${fmt.money(totals.discount)}` }] : []),
+        ...(totals.tax > 0 ? [{ label: t('lineItems.taxTotal', { defaultValue: 'Impuestos' }), value: fmt.money(totals.tax), slot: 'tax-total' }] : []),
+        { label: t('lineItems.total', { defaultValue: 'Total' }), value: fmt.money(totals.total), slot: 'grand-total', strong: true },
+    ]
+    /** Le falta algo obligatorio (o es libre y sin precio): su tarjeta nace abierta. */
+    const needsCapture = (l: LineItem, i: number) =>
+        Object.keys(errors).some((k) => k.startsWith(`${i}.`) && errors[k]) || (!fromSource && !l.product_id && !l.unit_price)
+
+    const labels: Record<LineItemsColumn | 'description' | 'quantity' | 'unit_price', string> = {
+        description: t('lineItems.description', { defaultValue: 'Descripción' }),
+        quantity: t('lineItems.quantity', { defaultValue: 'Cant.' }),
+        unit_price:
+            priceSource === 'cost'
+                ? t('lineItems.unitCost', { defaultValue: 'Costo unitario' })
+                : t('lineItems.unitPrice', { defaultValue: 'Precio' }),
+        discount:
+            discountMode === 'amount'
+                ? t('lineItems.discountAmount', { defaultValue: 'Desc.' })
+                : t('lineItems.discount', { defaultValue: 'Desc. %' }),
+        tax: t('lineItems.tax', { defaultValue: 'IVA %' }),
+        unit: t('lineItems.unit', { defaultValue: 'Unidad' }),
+        technician: t('lineItems.technician', { defaultValue: 'Técnico' }),
+        lot: t('lineItems.lot', { defaultValue: 'Lote' }),
+        dot: 'DOT',
+    }
+
+    const removeButton = (i: number, card = false) => {
+        const size = card ? CARD_SIZE : TABLE_SIZE
+        return (
+            <Button type="button" size="icon" variant="ghost" className={size.remove} onClick={() => remove(i)} aria-label={t('common.delete', { defaultValue: 'Eliminar' })}>
+                <Trash2 className="size-4" />
+            </Button>
+        )
+    }
+
+    /** Aviso «cambió en el catálogo — aplicar» del renglón. */
+    const catalogNotice = (l: LineItem) =>
+        l.catalog_pending && !locked && (
+            <p className="mt-0.5 text-xs text-muted-foreground" data-slot="catalog-pending" role="status">
+                {l.catalog_pending.unit_price != null
+                    ? t('lineItems.catalogPriceChanged', {
+                          defaultValue: 'Precio de catálogo cambió a {{price}}',
+                          price: fmt.money(l.catalog_pending.unit_price),
+                      })
+                    : t('lineItems.catalogChanged', { defaultValue: 'El producto cambió en el catálogo' })}
+                {' — '}
+                <button
+                    type="button"
+                    className={(cards ? 'min-h-11 px-2 underline ' : '') + 'font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none'}
+                    onClick={() => emit(latest.current.map((x) => (x.key === l.key ? applyCatalogPending(x) : x)))}
+                >
+                    {t('lineItems.catalogApply', { defaultValue: 'aplicar' })}
+                </button>
+            </p>
+        )
+
+    /** Sección o nota: su texto y borrar. */
+    const textLine = (l: LineItem, i: number, card = false) => {
+        const size = card ? CARD_SIZE : TABLE_SIZE
+        return (
+            <>
+                <div className="flex items-center gap-2">
+                    <Input
+                        value={l.description}
+                        disabled={locked}
+                        aria-invalid={!!cell(i, 'description')}
+                        placeholder={l.kind === 'section' ? t('lineItems.sectionPlaceholder', { defaultValue: 'Sección' }) : t('lineItems.notePlaceholder', { defaultValue: 'Nota' })}
+                        className={size.input + ' ' + (l.kind === 'section' ? 'font-semibold' : 'italic')}
+                        onChange={(e) => patch(i, { description: e.target.value })}
+                        onKeyDown={(e) => {
+                            const cmd = lineGridKeyCommand(e.key, { cellEmpty: !l.description.trim(), mode })
+                            if (cmd === 'delete') {
+                                e.preventDefault()
+                                remove(i)
+                            }
+                        }}
+                    />
+                    {canAdd && removeButton(i, card)}
+                </div>
+                {cell(i, 'description') && <p className="mt-1 text-xs text-destructive">{cell(i, 'description')}</p>}
+            </>
+        )
+    }
+
+    /**
+     * Editores de un renglón. La tabla y las tarjetas pintan ESTOS: mismos
+     * cambios, validación y bloqueos; solo cambia el tamaño de los controles.
+     */
+    const editors = (l: LineItem, i: number, card = false): Record<LineItemsColumn | 'description' | 'quantity' | 'unit_price', ReactNode> => {
+        const size = card ? CARD_SIZE : TABLE_SIZE
+        const kind = (view[i] ?? l).discount_kind ?? 'percent'
+        const qtyMax = l.max_quantity
+        return {
+            description: (
+                <>
+                    {search && canAdd && !l.product_id ? (
+                        <LineProductCell
+                            search={search}
+                            text={l.description}
+                            onTextChange={(text) => patch(i, { description: text })}
+                            onPick={(p, v) => fillLine(i, p, v)}
+                            onKeyDownClosed={(e) => descKeys(e, i, l)}
+                            warehouseId={warehouseId}
+                            currency={currency}
+                            ariaLabel={labels.description}
+                            invalid={!!cell(i, 'description')}
+                            dataCell="description"
+                            className={card ? 'h-11' : undefined}
+                            onCreate={createProduct ? (q) => void createProduct(q, l.key) : undefined}
+                            entityLabel={entity}
+                        />
+                    ) : (
+                        <div className="flex items-start gap-2">
+                            {l.product_id && !card ? <ProductThumb src={l.image} name={l.description} size="sm" decorative /> : null}
+                            <div className="relative min-w-0 flex-1" data-slot="line-description">
+                                <Input
+                                    value={l.description}
+                                    disabled={locked}
+                                    className={size.input + (editProduct && l.product_id && !locked ? size.editPad : '')}
+                                    data-cell="description"
+                                    aria-label={labels.description}
+                                    aria-invalid={!!cell(i, 'description')}
+                                    onChange={(e) => patch(i, { description: e.target.value })}
+                                    onKeyDown={(e) => descKeys(e, i, l)}
+                                />
+                                {editProduct && l.product_id && !locked && (
+                                    <Button
+                                        type="button"
+                                        size="icon"
+                                        variant="ghost"
+                                        className={size.edit}
+                                        data-slot="line-edit-product"
+                                        aria-label={t('lineItems.editProduct', { defaultValue: 'Editar {{entity}}', entity })}
+                                        title={t('lineItems.editProduct', { defaultValue: 'Editar {{entity}}', entity })}
+                                        onClick={() => void editProduct(l)}
+                                    >
+                                        <Pencil className="size-3.5" />
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                    {(l.sku || unitText(l.unit)) && (
+                        <p className="mt-0.5 text-xs text-muted-foreground">{[l.sku, !show('unit') ? unitText(l.unit) : ''].filter(Boolean).join(' · ')}</p>
+                    )}
+                    {cell(i, 'description') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'description')}</p>}
+                </>
+            ),
+            quantity: (
+                <>
+                    {stepper || card ? (
+                        <div className="flex items-center justify-end gap-1">
+                            <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                className={size.step}
+                                disabled={locked || toNum(l.quantity) <= (fromSource ? 0 : 1)}
+                                aria-label={t('lineItems.decreaseQty', { defaultValue: 'Disminuir cantidad' })}
+                                onClick={() => patch(i, { quantity: Math.max(fromSource ? 0 : 1, toNum(l.quantity) - 1) })}
+                            >
+                                <Minus className="size-3" />
+                            </Button>
+                            <DecimalInput
+                                className={size.qty}
+                                data-cell="quantity"
+                                value={l.quantity}
+                                disabled={locked}
+                                aria-label={labels.quantity}
+                                aria-invalid={!!cell(i, 'quantity')}
+                                clamp={(q) => {
+                                    if (qtyMax != null && q > qtyMax) return qtyMax
+                                    return q < 0 && !effectivePolicy.allowNegative ? 0 : q
+                                }}
+                                onValueChange={(quantity) => patch(i, { quantity })}
+                            />
+                            <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                className={size.step}
+                                disabled={locked || (qtyMax != null && toNum(l.quantity) >= qtyMax)}
+                                aria-label={t('lineItems.increaseQty', { defaultValue: 'Aumentar cantidad' })}
+                                onClick={() => {
+                                    const next = toNum(l.quantity) + 1
+                                    patch(i, { quantity: qtyMax != null ? Math.min(next, qtyMax) : next })
+                                }}
+                            >
+                                <Plus className="size-3" />
+                            </Button>
+                        </div>
+                    ) : (
+                        <DecimalInput
+                            className={size.num}
+                            data-cell="quantity"
+                            value={l.quantity}
+                            disabled={locked}
+                            aria-label={labels.quantity}
+                            aria-invalid={!!cell(i, 'quantity')}
+                            onValueChange={(quantity) => patch(i, { quantity })}
+                        />
+                    )}
+                    {cell(i, 'quantity') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'quantity')}</p>}
+                    {!cell(i, 'quantity') && warn(i, 'quantity') && <p className="mt-0.5 text-xs text-muted-foreground">{warn(i, 'quantity')}</p>}
+                </>
+            ),
+            unit_price: (
+                <>
+                    <DecimalInput
+                        className={size.num}
+                        value={l.unit_price}
+                        disabled={locked}
+                        aria-label={labels.unit_price}
+                        aria-invalid={!!cell(i, 'unit_price')}
+                        onValueChange={(unit_price) => patch(i, { unit_price })}
+                    />
+                    {l.catalog_price != null && (
+                        <p className="mt-0.5 truncate whitespace-nowrap text-right text-xs text-muted-foreground">
+                            {t('lineItems.catalogPrice', { defaultValue: 'Catálogo' })} {fmt.money(l.catalog_price)}
+                        </p>
+                    )}
+                    {cell(i, 'unit_price') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'unit_price')}</p>}
+                    {!cell(i, 'unit_price') && warn(i, 'unit_price') && <p className="mt-0.5 text-xs text-muted-foreground">{warn(i, 'unit_price')}</p>}
+                </>
+            ),
+            discount: (
+                <>
+                    <div className="flex items-center gap-1">
+                        {discountMode === 'both' && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className={size.kind}
+                                aria-label={t('lineItems.discountKind', { defaultValue: 'Tipo de descuento' })}
+                                onClick={() => patch(i, { discount_kind: kind === 'amount' ? 'percent' : 'amount', discount: 0 })}
+                            >
+                                {kind === 'amount' ? '$' : '%'}
+                            </Button>
+                        )}
+                        <DecimalInput
+                            aria-label={labels.discount}
+                            className={size.num}
+                            value={l.discount}
+                            disabled={locked}
+                            aria-invalid={!!cell(i, 'discount')}
+                            onValueChange={(discount) => patch(i, { discount, discount_kind: kind })}
+                        />
+                    </div>
+                    {cell(i, 'discount') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'discount')}</p>}
+                </>
+            ),
+            tax: (
+                <DecimalInput
+                    aria-label={labels.tax}
+                    className={size.num}
+                    value={Math.round(l.tax_rate * 10000) / 100}
+                    disabled={locked}
+                    onValueChange={(pct) => patch(i, { tax_rate: pct / 100 })}
+                />
+            ),
+            unit: (
+                <Input className={size.input} value={l.unit ?? ''} disabled={locked} aria-label={labels.unit} onChange={(e) => patch(i, { unit: e.target.value })} />
+            ),
+            technician: (
+                <Input className={size.input} value={l.technician_id ?? ''} disabled={locked} aria-label={labels.technician} onChange={(e) => patch(i, { technician_id: e.target.value })} />
+            ),
+            lot: (
+                <Input className={size.input} value={l.lot ?? ''} disabled={locked} aria-label={labels.lot} onChange={(e) => patch(i, { lot: e.target.value })} />
+            ),
+            dot: (
+                <Input className={size.input} value={l.dot ?? ''} disabled={locked} aria-label={labels.dot} onChange={(e) => patch(i, { dot: e.target.value })} />
+            ),
+        }
+    }
+
     return (
         <div ref={rootRef} data-slot="line-items-editor" data-component="DocumentLinesGrid" data-mode={mode} className="space-y-2">
-            <div className="overflow-x-auto rounded-lg border bg-card/40">
-                {/* table-fixed: «Descripción» se queda con el ancho libre y las
-                    numéricas con el suyo; en pantallas angostas la tabla
-                    conserva un mínimo y desplaza en horizontal. */}
-                <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth }}>
-                    <thead className="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
-                        <tr>
-                            <th className="px-3 py-2 font-medium">{t('lineItems.description', { defaultValue: 'Descripción' })}</th>
-                            {show('unit') && <th className="w-20 px-3 py-2 font-medium">{t('lineItems.unit', { defaultValue: 'Unidad' })}</th>}
-                            <th className={(stepper ? 'w-36' : 'w-24') + ' px-3 py-2 text-right font-medium'}>{t('lineItems.quantity', { defaultValue: 'Cant.' })}</th>
-                            <th className="w-28 px-3 py-2 text-right font-medium">
-                                {priceSource === 'cost'
-                                    ? t('lineItems.unitCost', { defaultValue: 'Costo unitario' })
-                                    : t('lineItems.unitPrice', { defaultValue: 'Precio' })}
-                            </th>
-                            {show('discount') && (
-                                <th className={(discountMode === 'both' ? 'w-32' : 'w-24') + ' px-3 py-2 text-right font-medium'}>
-                                    {discountMode === 'amount'
-                                        ? t('lineItems.discountAmount', { defaultValue: 'Desc.' })
-                                        : t('lineItems.discount', { defaultValue: 'Desc. %' })}
+            {cards ? (
+                <div className="space-y-2 [&_[data-slot=record-picker-action]]:size-11">
+                    {canAdd && draft && <ProductSearchRow {...draft} className="h-11 bg-transparent" />}
+                    {value.length === 0 && !search && (
+                        <p className="rounded-lg border px-3 py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
+                    )}
+                    <ul className="space-y-2" data-slot="line-cards">
+                        {value.map((l, i) =>
+                            l.kind !== 'item' ? (
+                                <li key={l.key} className="group rounded-lg border bg-muted/30 p-2" data-line-key={l.key}>{textLine(l, i, true)}</li>
+                            ) : (
+                                <LineCard
+                                    key={l.key}
+                                    lineKey={l.key}
+                                    startOpen={needsCapture(l, i)}
+                                    thumb={l.product_id ? <ProductThumb src={l.image} name={l.description} size="sm" decorative /> : null}
+                                    name={l.description}
+                                    detail={[`${l.quantity} × ${fmt.money(l.unit_price)}`, l.sku].filter(Boolean).join(' · ')}
+                                    amount={fmt.money(computeLine(view[i] ?? l).net)}
+                                    // Plegada, lo que falla en un campo escondido se sigue leyendo.
+                                    issues={Object.entries(errors)
+                                        .filter(([k, msg]) => msg && k.startsWith(`${i}.`) && k !== `${i}.quantity`)
+                                        .map(([, msg]) => msg)}
+                                    warning={warn(i, 'unit_price')}
+                                    notice={catalogNotice(l)}
+                                    cells={editors(l, i, true)}
+                                    fields={CARD_FIELDS.filter((c) => c === 'unit_price' || show(c)).map((c) => ({
+                                        key: c,
+                                        label: labels[c],
+                                        // Precio y descuento ya pintan su error junto al editor.
+                                        error: c === 'unit_price' || c === 'discount' ? undefined : (errors[`${i}.${CARD_ERROR_FIELD[c] ?? c}`] as string | undefined),
+                                    }))}
+                                    remove={canAdd ? removeButton(i, true) : null}
+                                />
+                            ),
+                        )}
+                    </ul>
+                    {showTotals && (
+                        <dl className="space-y-1 rounded-lg border bg-muted/20 px-3 py-2 text-sm tabular-nums" data-slot="line-totals">
+                            {totalRows.map((r) => (
+                                <div key={r.label} className={'flex items-baseline justify-between gap-4 ' + (r.strong ? 'font-semibold' : 'text-muted-foreground')}>
+                                    <dt>{r.label}</dt>
+                                    <dd className={'text-foreground ' + (r.strong ? 'text-base' : '')} data-slot={r.slot}>{r.value}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    )}
+                </div>
+            ) : (
+                <div className="overflow-x-auto rounded-lg border bg-card/40">
+                    {/* table-fixed: «Descripción» se queda con el ancho libre y las
+                        numéricas con el suyo; en pantallas angostas la tabla
+                        conserva un mínimo y desplaza en horizontal. */}
+                    <table className="w-full table-fixed border-collapse text-sm" style={{ minWidth }}>
+                        <thead className="border-b bg-muted/40 text-left text-xs font-medium text-muted-foreground">
+                            <tr>
+                                <th className="px-3 py-2 font-medium">{labels.description}</th>
+                                {show('unit') && <th className="w-20 px-3 py-2 font-medium">{labels.unit}</th>}
+                                <th className={(stepper ? 'w-36' : 'w-24') + ' px-3 py-2 text-right font-medium'}>{labels.quantity}</th>
+                                <th className="w-28 px-3 py-2 text-right font-medium">
+                                    {labels.unit_price}
                                 </th>
-                            )}
-                            {show('tax') && <th className="w-16 px-3 py-2 text-right font-medium">{t('lineItems.tax', { defaultValue: 'IVA %' })}</th>}
-                            {show('technician') && <th className="w-32 px-3 py-2 font-medium">{t('lineItems.technician', { defaultValue: 'Técnico' })}</th>}
-                            {show('lot') && <th className="w-28 px-3 py-2 font-medium">{t('lineItems.lot', { defaultValue: 'Lote' })}</th>}
-                            {show('dot') && <th className="w-24 px-3 py-2 font-medium">DOT</th>}
-                            <th className="w-28 px-3 py-2 text-right font-medium">{t('lineItems.amount', { defaultValue: 'Importe' })}</th>
-                            <th className="w-10"><span className="sr-only">{t('common.actions', { defaultValue: 'Acciones' })}</span></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {value.map((l, i) => {
-                            if (l.kind !== 'item') {
+                                {show('discount') && (
+                                    <th className={(discountMode === 'both' ? 'w-32' : 'w-24') + ' px-3 py-2 text-right font-medium'}>
+                                        {labels.discount}
+                                    </th>
+                                )}
+                                {show('tax') && <th className="w-16 px-3 py-2 text-right font-medium">{labels.tax}</th>}
+                                {show('technician') && <th className="w-32 px-3 py-2 font-medium">{labels.technician}</th>}
+                                {show('lot') && <th className="w-28 px-3 py-2 font-medium">{labels.lot}</th>}
+                                {show('dot') && <th className="w-24 px-3 py-2 font-medium">DOT</th>}
+                                <th className="w-28 px-3 py-2 text-right font-medium">{t('lineItems.amount', { defaultValue: 'Importe' })}</th>
+                                <th className="w-10"><span className="sr-only">{t('common.actions', { defaultValue: 'Acciones' })}</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {value.map((l, i) => {
+                                if (l.kind !== 'item') {
+                                    return (
+                                        <tr key={l.key} className="group border-t bg-muted/30" data-line-key={l.key}>
+                                            <td colSpan={99} className={CELL}>{textLine(l, i)}</td>
+                                        </tr>
+                                    )
+                                }
+                                const cells = editors(l, i)
                                 return (
-                                    <tr key={l.key} className="group border-t bg-muted/30" data-line-key={l.key}>
-                                        <td colSpan={99} className={CELL}>
-                                            <div className="flex items-center gap-2">
-                                                <Input
-                                                    value={l.description}
-                                                    disabled={locked}
-                                                    aria-invalid={!!cell(i, 'description')}
-                                                    placeholder={l.kind === 'section' ? t('lineItems.sectionPlaceholder', { defaultValue: 'Sección' }) : t('lineItems.notePlaceholder', { defaultValue: 'Nota' })}
-                                                    className={'h-8 ' + (l.kind === 'section' ? 'font-semibold' : 'italic')}
-                                                    onChange={(e) => patch(i, { description: e.target.value })}
-                                                    onKeyDown={(e) => {
-                                                        const cmd = lineGridKeyCommand(e.key, { cellEmpty: !l.description.trim(), mode })
-                                                        if (cmd === 'delete') {
-                                                            e.preventDefault()
-                                                            remove(i)
-                                                        }
-                                                    }}
-                                                />
-                                                {canAdd && (
-                                                    <Button type="button" size="icon" variant="ghost" className={DELETE} onClick={() => remove(i)} aria-label={t('common.delete', { defaultValue: 'Eliminar' })}>
-                                                        <Trash2 className="size-4" />
-                                                    </Button>
-                                                )}
-                                            </div>
-                                            {cell(i, 'description') && <p className="mt-1 text-xs text-destructive">{cell(i, 'description')}</p>}
+                                    <tr key={l.key} className="group border-t align-top transition-colors hover:bg-muted/30 focus-within:bg-muted/20" data-line-key={l.key}>
+                                        <td className={CELL}>
+                                            {cells.description}
+                                            {catalogNotice(l)}
                                         </td>
+                                        {show('unit') && <td className={CELL}>{cells.unit}</td>}
+                                        <td className={CELL}>{cells.quantity}</td>
+                                        <td className={CELL}>{cells.unit_price}</td>
+                                        {show('discount') && <td className={CELL}>{cells.discount}</td>}
+                                        {show('tax') && <td className={CELL}>{cells.tax}</td>}
+                                        {show('technician') && <td className={CELL}>{cells.technician}</td>}
+                                        {show('lot') && <td className={CELL}>{cells.lot}</td>}
+                                        {show('dot') && <td className={CELL}>{cells.dot}</td>}
+                                        <td className="px-3 py-1.5 text-right align-top font-medium tabular-nums" data-slot="line-amount">
+                                            <span className="inline-flex h-8 items-center">{fmt.money(computeLine(view[i] ?? l).net)}</span>
+                                        </td>
+                                        <td className="px-1 py-1.5 align-top">{canAdd && removeButton(i)}</td>
                                     </tr>
                                 )
-                            }
-                            const shown = view[i] ?? l
-                            const a = computeLine(shown)
-                            const kind = shown.discount_kind ?? 'percent'
-                            const qtyMax = l.max_quantity
-                            return (
-                                <tr key={l.key} className="group border-t align-top transition-colors hover:bg-muted/30 focus-within:bg-muted/20" data-line-key={l.key}>
-                                    <td className={CELL}>
-                                        {search && canAdd && !l.product_id ? (
-                                            <LineProductCell
-                                                search={search}
-                                                text={l.description}
-                                                onTextChange={(text) => patch(i, { description: text })}
-                                                onPick={(p, v) => fillLine(i, p, v)}
-                                                onKeyDownClosed={(e) => descKeys(e, i, l)}
-                                                warehouseId={warehouseId}
-                                                currency={currency}
-                                                ariaLabel={t('lineItems.description', { defaultValue: 'Descripción' })}
-                                                invalid={!!cell(i, 'description')}
-                                                dataCell="description"
-                                                onCreate={createProduct ? (q) => void createProduct(q, l.key) : undefined}
-                                                entityLabel={entity}
-                                            />
-                                        ) : (
-                                            <div className="flex items-start gap-2">
-                                                {l.product_id ? <ProductThumb src={l.image} name={l.description} size="sm" decorative /> : null}
-                                                <div className="relative min-w-0 flex-1" data-slot="line-description">
-                                                    <Input
-                                                        value={l.description}
-                                                        disabled={locked}
-                                                        className={INPUT + (editProduct && l.product_id && !locked ? ' pr-9' : '')}
-                                                        data-cell="description"
-                                                        aria-label={t('lineItems.description', { defaultValue: 'Descripción' })}
-                                                        aria-invalid={!!cell(i, 'description')}
-                                                        onChange={(e) => patch(i, { description: e.target.value })}
-                                                        onKeyDown={(e) => descKeys(e, i, l)}
-                                                    />
-                                                    {editProduct && l.product_id && !locked && (
-                                                        <Button
-                                                            type="button"
-                                                            size="icon"
-                                                            variant="ghost"
-                                                            className={EDIT}
-                                                            data-slot="line-edit-product"
-                                                            aria-label={t('lineItems.editProduct', { defaultValue: 'Editar {{entity}}', entity })}
-                                                            title={t('lineItems.editProduct', { defaultValue: 'Editar {{entity}}', entity })}
-                                                            onClick={() => void editProduct(l)}
-                                                        >
-                                                            <Pencil className="size-3.5" />
-                                                        </Button>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        )}
-                                        {(l.sku || unitText(l.unit)) && (
-                                            <p className="mt-0.5 text-xs text-muted-foreground">{[l.sku, !show('unit') ? unitText(l.unit) : ''].filter(Boolean).join(' · ')}</p>
-                                        )}
-                                        {l.catalog_pending && !locked && (
-                                            <p className="mt-0.5 text-xs text-muted-foreground" data-slot="catalog-pending" role="status">
-                                                {l.catalog_pending.unit_price != null
-                                                    ? t('lineItems.catalogPriceChanged', {
-                                                          defaultValue: 'Precio de catálogo cambió a {{price}}',
-                                                          price: fmt.money(l.catalog_pending.unit_price),
-                                                      })
-                                                    : t('lineItems.catalogChanged', { defaultValue: 'El producto cambió en el catálogo' })}
-                                                {' — '}
-                                                <button
-                                                    type="button"
-                                                    className="font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
-                                                    onClick={() => emit(latest.current.map((x) => (x.key === l.key ? applyCatalogPending(x) : x)))}
-                                                >
-                                                    {t('lineItems.catalogApply', { defaultValue: 'aplicar' })}
-                                                </button>
-                                            </p>
-                                        )}
-                                        {cell(i, 'description') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'description')}</p>}
-                                    </td>
-                                    {show('unit') && (
-                                        <td className={CELL}>
-                                            <Input className={INPUT} value={l.unit ?? ''} disabled={locked} onChange={(e) => patch(i, { unit: e.target.value })} />
-                                        </td>
-                                    )}
-                                    <td className={CELL}>
-                                        {stepper ? (
-                                            <div className="flex items-center justify-end gap-1">
-                                                <Button
-                                                    type="button"
-                                                    size="icon"
-                                                    variant="outline"
-                                                    className="size-7"
-                                                    disabled={locked || toNum(l.quantity) <= (fromSource ? 0 : 1)}
-                                                    aria-label={t('lineItems.decreaseQty', { defaultValue: 'Disminuir cantidad' })}
-                                                    onClick={() => patch(i, { quantity: Math.max(fromSource ? 0 : 1, toNum(l.quantity) - 1) })}
-                                                >
-                                                    <Minus className="size-3" />
-                                                </Button>
-                                                <Input
-                                                    inputMode="decimal"
-                                                    className="h-8 w-14 text-right tabular-nums"
-                                                    data-cell="quantity"
-                                                    value={String(l.quantity)}
-                                                    disabled={locked}
-                                                    aria-label={t('lineItems.quantity', { defaultValue: 'Cant.' })}
-                                                    aria-invalid={!!cell(i, 'quantity')}
-                                                    onChange={(e) => {
-                                                        let q = num(e.target.value)
-                                                        if (qtyMax != null && q > qtyMax) q = qtyMax
-                                                        if (q < 0 && !effectivePolicy.allowNegative) q = 0
-                                                        patch(i, { quantity: q })
-                                                    }}
-                                                />
-                                                <Button
-                                                    type="button"
-                                                    size="icon"
-                                                    variant="outline"
-                                                    className="size-7"
-                                                    disabled={locked || (qtyMax != null && toNum(l.quantity) >= qtyMax)}
-                                                    aria-label={t('lineItems.increaseQty', { defaultValue: 'Aumentar cantidad' })}
-                                                    onClick={() => {
-                                                        const next = toNum(l.quantity) + 1
-                                                        patch(i, { quantity: qtyMax != null ? Math.min(next, qtyMax) : next })
-                                                    }}
-                                                >
-                                                    <Plus className="size-3" />
-                                                </Button>
-                                            </div>
-                                        ) : (
-                                            <Input
-                                                inputMode="decimal"
-                                                className={NUM}
-                                                data-cell="quantity"
-                                                value={String(l.quantity)}
-                                                disabled={locked}
-                                                aria-label={t('lineItems.quantity', { defaultValue: 'Cant.' })}
-                                                aria-invalid={!!cell(i, 'quantity')}
-                                                onChange={(e) => patch(i, { quantity: num(e.target.value) })}
-                                            />
-                                        )}
-                                        {cell(i, 'quantity') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'quantity')}</p>}
-                                        {!cell(i, 'quantity') && warn(i, 'quantity') && <p className="mt-0.5 text-xs text-muted-foreground">{warn(i, 'quantity')}</p>}
-                                    </td>
-                                    <td className={CELL}>
-                                        <Input
-                                            inputMode="decimal"
-                                            className={NUM}
-                                            value={String(l.unit_price)}
-                                            disabled={locked}
-                                            aria-label={priceSource === 'cost' ? t('lineItems.unitCost', { defaultValue: 'Costo unitario' }) : t('lineItems.unitPrice', { defaultValue: 'Precio' })}
-                                            aria-invalid={!!cell(i, 'unit_price')}
-                                            onChange={(e) => patch(i, { unit_price: num(e.target.value) })}
-                                        />
-                                        {l.catalog_price != null && (
-                                            <p className="mt-0.5 truncate whitespace-nowrap text-right text-xs text-muted-foreground">
-                                                {t('lineItems.catalogPrice', { defaultValue: 'Catálogo' })} {fmt.money(l.catalog_price)}
-                                            </p>
-                                        )}
-                                        {cell(i, 'unit_price') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'unit_price')}</p>}
-                                        {!cell(i, 'unit_price') && warn(i, 'unit_price') && <p className="mt-0.5 text-xs text-muted-foreground">{warn(i, 'unit_price')}</p>}
-                                    </td>
-                                    {show('discount') && (
-                                        <td className={CELL}>
-                                            <div className="flex items-center gap-1">
-                                                {discountMode === 'both' && (
-                                                    <Button
-                                                        type="button"
-                                                        size="sm"
-                                                        variant="ghost"
-                                                        className="h-8 px-1.5"
-                                                        aria-label={t('lineItems.discountKind', { defaultValue: 'Tipo de descuento' })}
-                                                        onClick={() => patch(i, { discount_kind: kind === 'amount' ? 'percent' : 'amount', discount: 0 })}
-                                                    >
-                                                        {kind === 'amount' ? '$' : '%'}
-                                                    </Button>
-                                                )}
-                                                <Input
-                                                    inputMode="decimal"
-                                                    className={NUM}
-                                                    value={String(l.discount)}
-                                                    disabled={locked}
-                                                    aria-invalid={!!cell(i, 'discount')}
-                                                    onChange={(e) => patch(i, { discount: num(e.target.value), discount_kind: kind })}
-                                                />
-                                            </div>
-                                            {cell(i, 'discount') && <p className="mt-0.5 text-xs text-destructive">{cell(i, 'discount')}</p>}
-                                        </td>
-                                    )}
-                                    {show('tax') && (
-                                        <td className={CELL}>
-                                            <Input
-                                                inputMode="decimal"
-                                                className={NUM}
-                                                value={String(Math.round(l.tax_rate * 10000) / 100)}
-                                                disabled={locked}
-                                                onChange={(e) => patch(i, { tax_rate: num(e.target.value) / 100 })}
-                                            />
-                                        </td>
-                                    )}
-                                    {show('technician') && (
-                                        <td className={CELL}>
-                                            <Input className={INPUT} value={l.technician_id ?? ''} disabled={locked} onChange={(e) => patch(i, { technician_id: e.target.value })} />
-                                        </td>
-                                    )}
-                                    {show('lot') && (
-                                        <td className={CELL}>
-                                            <Input className={INPUT} value={l.lot ?? ''} disabled={locked} onChange={(e) => patch(i, { lot: e.target.value })} />
-                                        </td>
-                                    )}
-                                    {show('dot') && (
-                                        <td className={CELL}>
-                                            <Input className={INPUT} value={l.dot ?? ''} disabled={locked} onChange={(e) => patch(i, { dot: e.target.value })} />
-                                        </td>
-                                    )}
-                                    <td className="px-3 py-1.5 text-right align-top font-medium tabular-nums" data-slot="line-amount">
-                                        <span className="inline-flex h-8 items-center">{fmt.money(a.net)}</span>
-                                    </td>
-                                    <td className="px-1 py-1.5 align-top">
-                                        {canAdd && (
-                                            <Button type="button" size="icon" variant="ghost" className={DELETE} onClick={() => remove(i)} aria-label={t('common.delete', { defaultValue: 'Eliminar' })}>
-                                                <Trash2 className="size-4" />
-                                            </Button>
-                                        )}
+                            })}
+                            {value.length === 0 && !search && (
+                                <tr>
+                                    <td colSpan={99} className="px-3 py-6 text-center text-muted-foreground">
+                                        {emptyText}
                                     </td>
                                 </tr>
-                            )
-                        })}
-                        {value.length === 0 && !search && (
-                            <tr>
-                                <td colSpan={99} className="px-3 py-6 text-center text-muted-foreground">
-                                    {t('lineItems.empty', { defaultValue: 'Aún no hay renglones. Agrega un producto o un renglón libre.' })}
-                                </td>
-                            </tr>
+                            )}
+                            {canAdd && draft && (
+                                <DraftRow {...draft} span={colCount - 2} />
+                            )}
+                        </tbody>
+                        {showTotals && (
+                            <tfoot className="border-t bg-muted/20 text-sm tabular-nums" data-slot="line-totals">
+                                {totalRows.map((r) => <TotalRow key={r.label} span={colCount - 2} {...r} />)}
+                            </tfoot>
                         )}
-                        {canAdd && search && (
-                            <DraftRow
-                                search={search}
-                                warehouseId={warehouseId}
-                                currency={currency}
-                                onPick={(p, v) => pickProduct(p, v)}
-                                onFree={addFreeFromDraft}
-                                onAddBlank={() => emit([...value, blankLine()])}
-                                onCreate={createProduct ? (q) => void createProduct(q) : undefined}
-                                entityLabel={entity}
-                                span={colCount - 2}
-                            />
-                        )}
-                    </tbody>
-                    {showTotals && (
-                        <tfoot className="border-t bg-muted/20 text-sm tabular-nums" data-slot="line-totals">
-                            <TotalRow span={colCount - 2} label={t('lineItems.subtotal', { defaultValue: 'Subtotal' })} value={fmt.money(totals.subtotal)} />
-                            {totals.discount > 0 && <TotalRow span={colCount - 2} label={t('lineItems.discountTotal', { defaultValue: 'Descuento' })} value={`-${fmt.money(totals.discount)}`} />}
-                            {totals.tax > 0 && <TotalRow span={colCount - 2} label={t('lineItems.taxTotal', { defaultValue: 'Impuestos' })} value={fmt.money(totals.tax)} slot="tax-total" />}
-                            <TotalRow span={colCount - 2} label={t('lineItems.total', { defaultValue: 'Total' })} value={fmt.money(totals.total)} slot="grand-total" strong />
-                        </tfoot>
-                    )}
-                </table>
-            </div>
+                    </table>
+                </div>
+            )}
 
             {validation.form && value.length > 0 && <p role="alert" className="text-sm text-destructive">{validation.form}</p>}
 
@@ -603,7 +703,7 @@ export function DocumentLinesGrid({
                     {t('lineItems.removed', { defaultValue: 'Renglón eliminado.' })}{' '}
                     <button
                         type="button"
-                        className="underline"
+                        className={cards ? 'min-h-11 px-2 font-medium underline' : 'underline'}
                         onClick={() => {
                             emit(undo)
                             setUndo(null)
@@ -618,22 +718,22 @@ export function DocumentLinesGrid({
                 {canAdd ? (
                     <div className="flex flex-wrap gap-1">
                         {onRequestProduct && !search && (
-                            <Button type="button" size="sm" variant="outline" onClick={onRequestProduct}>
+                            <Button type="button" size="sm" variant="outline" className={addClass} onClick={onRequestProduct}>
                                 <Plus className="mr-1 size-4" />
                                 {t('lineItems.addProduct', { defaultValue: 'Agregar producto' })}
                             </Button>
                         )}
-                        <Button type="button" size="sm" variant="ghost" onClick={() => emit([...value, blankLine()])}>
+                        <Button type="button" size="sm" variant="ghost" className={addClass} onClick={() => emit([...value, blankLine()])}>
                             <Plus className="mr-1 size-4" />
                             {t('lineItems.addLine', { defaultValue: 'Renglón libre' })}
                         </Button>
                         {allowSections && (
                             <>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => emit([...value, makeLine({ kind: 'section' })])}>
+                                <Button type="button" size="sm" variant="ghost" className={addClass} onClick={() => emit([...value, makeLine({ kind: 'section' })])}>
                                     <Heading className="mr-1 size-4" />
                                     {t('lineItems.addSection', { defaultValue: 'Sección' })}
                                 </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => emit([...value, makeLine({ kind: 'note' })])}>
+                                <Button type="button" size="sm" variant="ghost" className={addClass} onClick={() => emit([...value, makeLine({ kind: 'note' })])}>
                                     <StickyNote className="mr-1 size-4" />
                                     {t('lineItems.addNote', { defaultValue: 'Nota' })}
                                 </Button>
@@ -667,19 +767,7 @@ function toNum(n: number): number {
  * celda «Descripción» (no en una barra a todo lo ancho). Elegir agrega el
  * producto; Enter con texto sin coincidencias lo agrega como renglón libre.
  */
-function DraftRow({
-    search,
-    warehouseId,
-    currency,
-    onPick,
-    onFree,
-    onAddBlank,
-    onCreate,
-    entityLabel,
-    span,
-}: {
-    /** Columnas antes de «Importe» y acciones; el buscador ocupa solo la primera. */
-    span: number
+interface ProductSearchRowProps {
     onCreate?: (query: string) => void
     entityLabel?: string
     search: NonNullable<DocumentLinesGridProps['search']>
@@ -688,46 +776,56 @@ function DraftRow({
     onPick: (product: ProductResult, variant?: ProductVariant) => void
     onFree: (description: string) => void
     onAddBlank: () => void
-}) {
+    className?: string
+}
+
+function ProductSearchRow({ search, warehouseId, currency, onPick, onFree, onAddBlank, onCreate, entityLabel, className }: ProductSearchRowProps) {
     const { t } = useTranslation()
     const [text, setText] = useState('')
+    return (
+        <LineProductCell
+            search={search}
+            text={text}
+            onTextChange={setText}
+            onPick={(p, v) => {
+                setText('')
+                onPick(p, v)
+            }}
+            onKeyDownClosed={(e) => {
+                if (e.key !== 'Enter') return
+                e.preventDefault()
+                const typed = text.trim()
+                setText('')
+                if (typed) onFree(typed)
+                else onAddBlank()
+            }}
+            warehouseId={warehouseId}
+            currency={currency}
+            ariaLabel={t('lineItems.searchProduct', { defaultValue: 'Buscar producto' })}
+            className={className}
+            dataCell="search"
+            onCreate={
+                onCreate
+                    ? (q) => {
+                          setText('')
+                          onCreate(q)
+                      }
+                    : undefined
+            }
+            entityLabel={entityLabel}
+        />
+    )
+}
+
+/** El buscador como última fila de la tabla. `span`: columnas antes de «Importe» y acciones. */
+function DraftRow({ span, ...row }: ProductSearchRowProps & { span: number }) {
     return (
         <tr className="border-t border-dashed" data-slot="line-draft-row">
             {/* El buscador vive SOLO en la celda «Descripción», como cualquier
                 renglón: no invade Cant./Precio/Desc. (esas celdas quedan vacías
                 hasta elegir producto). */}
             <td className={CELL}>
-                <LineProductCell
-                    search={search}
-                    text={text}
-                    onTextChange={setText}
-                    onPick={(p, v) => {
-                        setText('')
-                        onPick(p, v)
-                    }}
-                    onKeyDownClosed={(e) => {
-                        if (e.key !== 'Enter') return
-                        e.preventDefault()
-                        const typed = text.trim()
-                        setText('')
-                        if (typed) onFree(typed)
-                        else onAddBlank()
-                    }}
-                    warehouseId={warehouseId}
-                    currency={currency}
-                    ariaLabel={t('lineItems.searchProduct', { defaultValue: 'Buscar producto' })}
-                    className="border-dashed bg-transparent shadow-none"
-                    dataCell="search"
-                    onCreate={
-                        onCreate
-                            ? (q) => {
-                                  setText('')
-                                  onCreate(q)
-                              }
-                            : undefined
-                    }
-                    entityLabel={entityLabel}
-                />
+                <ProductSearchRow {...row} className="border-dashed bg-transparent shadow-none" />
             </td>
             {Array.from({ length: Math.max(0, span - 1) }, (_, i) => (
                 <td key={i} aria-hidden />
@@ -765,3 +863,107 @@ const CELL = 'px-2 py-1.5 align-top'
 const INPUT = 'h-8'
 /** Numéricos: alineados a la derecha y con cifras tabulares. */
 const NUM = 'h-8 text-right tabular-nums'
+
+/** Tamaños de los controles en la tabla (densos) y en las tarjetas (dedo: 44 px). */
+const TABLE_SIZE = {
+    input: INPUT,
+    num: NUM,
+    qty: 'h-8 w-14 text-right tabular-nums',
+    step: 'size-7',
+    kind: 'h-8 px-1.5',
+    remove: DELETE,
+    edit: EDIT,
+    editPad: ' pr-9',
+}
+const CARD_SIZE: typeof TABLE_SIZE = {
+    input: 'h-11',
+    num: 'h-11 text-right tabular-nums',
+    qty: 'h-11 w-16 text-center tabular-nums',
+    step: 'size-11',
+    kind: 'h-11 min-w-11 px-2',
+    remove: 'size-11 shrink-0 text-muted-foreground hover:text-destructive',
+    edit: 'absolute right-0 top-0 size-11 text-muted-foreground hover:text-foreground',
+    editPad: ' pr-12',
+}
+
+/** Campos del detalle de la tarjeta, en orden (las columnas no declaradas se omiten). */
+const CARD_FIELDS = ['unit_price', 'discount', 'tax', 'unit', 'lot', 'dot', 'technician'] as const
+/** Columnas cuyo error viaja con otro nombre de campo. */
+const CARD_ERROR_FIELD: Partial<Record<(typeof CARD_FIELDS)[number], keyof LineItem>> = { tax: 'tax_rate', technician: 'technician_id' }
+
+/**
+ * Renglón como tarjeta (teléfono). Plegada: producto, cantidad × precio, importe
+ * y stepper. Tocar el cuerpo abre el resto de las columnas en dos columnas.
+ */
+function LineCard({
+    lineKey,
+    startOpen,
+    thumb,
+    name,
+    detail,
+    amount,
+    issues,
+    warning,
+    notice,
+    cells,
+    fields,
+    remove,
+}: {
+    lineKey: string
+    /** Solo cuenta al montar: completar el dato no debe cerrar la tarjeta a media captura. */
+    startOpen: boolean
+    thumb: ReactNode
+    name: string
+    detail: string
+    amount: string
+    issues: string[]
+    warning?: string
+    notice: ReactNode
+    cells: Record<(typeof CARD_FIELDS)[number] | 'description' | 'quantity', ReactNode>
+    fields: Array<{ key: (typeof CARD_FIELDS)[number]; label: string; error?: string }>
+    remove: ReactNode
+}) {
+    const { t } = useTranslation()
+    const [open, setOpen] = useState(startOpen)
+    const id = useId()
+    return (
+        <li className="group rounded-lg border bg-card/40 p-2" data-slot="line-card" data-line-key={lineKey} data-state={open ? 'open' : 'closed'}>
+            <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={id}
+                onClick={() => setOpen(!open)}
+                className="flex min-h-11 w-full items-center gap-2 rounded-md px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+                {thumb}
+                <span className="min-w-0 flex-1">
+                    <span className="line-clamp-2 break-words text-sm font-medium">{name || t('lineItems.untitled', { defaultValue: 'Renglón sin descripción' })}</span>
+                    <span className="block truncate text-xs tabular-nums text-muted-foreground">{detail}</span>
+                </span>
+                <span className="shrink-0 text-sm font-semibold tabular-nums" data-slot="line-amount">{amount}</span>
+                <ChevronDown className={'size-4 shrink-0 text-muted-foreground transition-transform ' + (open ? 'rotate-180' : '')} aria-hidden />
+            </button>
+            {!open && issues.length > 0 && <p className="px-1 text-xs text-destructive">{issues.join(' · ')}</p>}
+            {!open && issues.length === 0 && warning && <p className="px-1 text-xs text-muted-foreground">{warning}</p>}
+            {notice && <div className="px-1">{notice}</div>}
+            <div className="mt-1 flex items-start justify-between gap-2">
+                <div>{cells.quantity}</div>
+                {remove}
+            </div>
+            <div id={id} hidden={!open}>
+                {open && (
+                    <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 border-t pt-2">
+                        <div className="col-span-2 min-w-0">{cells.description}</div>
+                        {fields.map((f) => (
+                            <div key={f.key} className="min-w-0" data-field={f.key}>
+                                <span className="mb-1 block text-xs text-muted-foreground" aria-hidden>{f.label}</span>
+                                {cells[f.key]}
+                                {f.error && <p className="mt-0.5 text-xs text-destructive">{f.error}</p>}
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </div>
+        </li>
+    )
+}

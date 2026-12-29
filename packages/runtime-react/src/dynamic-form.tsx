@@ -3,8 +3,17 @@
 // outside the full record-edit modal.
 import { isUnreadableColumn } from './unreadable-fields'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { groupFieldsBySection, type FormLayout } from './form-layout'
-import { FieldSection, WizardProgress } from './form-layout-ui'
+import { useTranslation } from 'react-i18next'
+import { groupFieldsBySection, pickMoreFieldKeys, splitMoreFields, type FormLayout } from './form-layout'
+import { FieldSection, ShowMoreFieldsButton, WizardProgress, focusFirstMarkedField } from './form-layout-ui'
+import {
+    fieldHoldsData,
+    getCreateDefault,
+    passesFieldGates,
+    readFieldValue,
+    withKeys,
+    type FieldVisibilityScope,
+} from './form-field-visibility'
 import { AssistInterview } from './assist-interview'
 import {
     Input,
@@ -26,8 +35,6 @@ import {
     evaluateBalance,
     applyOptionWhen,
     getDependsOn,
-    getVisibleWhen,
-    evaluateVisibleWhen,
 } from './dynamic-form-schema'
 import { ScanLine } from 'lucide-react'
 import { BarcodeScanner } from './barcode-scanner'
@@ -114,9 +121,33 @@ function seedValues(fields: ActionFieldDef[], initialValues?: Record<string, any
             defaults[f.key] = null
             continue
         }
-        defaults[f.key] = initialValues?.[f.key] ?? f.defaultValue ?? (f.type === 'boolean' ? false : '')
+        // `create_default` solo siembra un alta: con registro, un NULL guardado no
+        // se convierte en el default.
+        const createDefault = initialValues ? undefined : getCreateDefault(f)
+        defaults[f.key] = initialValues?.[f.key] ?? f.defaultValue ?? createDefault ?? (f.type === 'boolean' ? false : '')
     }
     return defaults
+}
+
+const NO_KEYS: ReadonlySet<string> = new Set()
+
+// Formulario largo sin secciones: qué campos van a «Más datos». Se decide al
+// sembrar y se conserva, para que nada se mueva mientras el usuario escribe.
+function seedMoreKeys(
+    fields: ActionFieldDef[],
+    initialValues: Record<string, any> | undefined,
+    layout: FormLayout | undefined,
+): ReadonlySet<string> {
+    const values = seedValues(fields, initialValues)
+    const visible = fields.filter((f) => passesFieldGates(f, values, { layout, baseline: initialValues }))
+    return pickMoreFieldKeys(
+        groupFieldsBySection(visible, layout, values),
+        layout,
+        (f) =>
+            isLineItemsField(f) ||
+            (!!f.widget && (f.widget.includes('.') || !!getFieldWidget(f.widget))) ||
+            fieldHoldsData(f, readFieldValue(initialValues, f.key)),
+    )
 }
 
 const isReadonlyField = (f: ActionFieldDef) =>
@@ -135,8 +166,21 @@ export function DynamicForm({
     scrollableBody = false,
     onFieldMeta,
 }: DynamicFormProps) {
+    const { t } = useTranslation()
     const [errors, setErrors] = useState<Record<string, string>>({})
     const [submitting, setSubmitting] = useState(false)
+    // Sube en cada envío fallido: abre la sección y lleva el foco al campo.
+    const [failedSubmits, setFailedSubmits] = useState(0)
+    const formRef = useRef<HTMLFormElement | null>(null)
+    const markErrors = (next: Record<string, string>) => {
+        setErrors(next)
+        setFailedSubmits((n) => n + 1)
+    }
+    useEffect(() => {
+        if (failedSubmits > 0) focusFirstMarkedField(formRef.current, 'data-form-field', errors)
+        // Solo cuando falla un envío, no con cada error editado.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [failedSubmits])
 
     // Readonly fields are system-owned (connection state, sync-written values):
     // the server writes them, so the form never captures them — hidden outright
@@ -153,16 +197,25 @@ export function DynamicForm({
     // En edición, un select que sigue vacío y nadie tocó no viaja en el PATCH.
     const touched = useRef<Set<string>>(new Set())
 
-    // Conditional visibility: a field carrying `visible_when` is rendered — and
-    // validated — only while the referenced sibling field's current value
-    // matches the predicate. Driving BOTH the schema and the render off the same
-    // filtered list means a hidden field never blocks submit (its required-gate
-    // is dropped with it), matching the primitive's contract. Fields with no
-    // `visible_when` are always kept (retrocompat).
-    const visibleFields = useMemo(
-        () => editableFields.filter((f) => evaluateVisibleWhen(getVisibleWhen(f), values)),
-        [editableFields, values],
-    )
+    // Fields the organization does not use (`org_unmet`) stay hidden unless the
+    // record already held data, code wrote into them, or the user asks for them.
+    const [revealed, setRevealed] = useState<ReadonlySet<string>>(NO_KEYS)
+    const [showOrgUnmet, setShowOrgUnmet] = useState(false)
+    const [moreKeys, setMoreKeys] = useState<ReadonlySet<string>>(() => seedMoreKeys(editableFields, initialValues, formLayout))
+
+    // Conditional visibility: a field is rendered — and validated, and submitted —
+    // only while the shared predicate (form-field-visibility.ts) says so. Driving
+    // BOTH the schema and the render off the same filtered list means a hidden
+    // field never blocks submit (its required-gate is dropped with it) and never
+    // reaches the payload (zod strips what the schema does not declare).
+    const { visibleFields, orgHiddenCount } = useMemo(() => {
+        const scope: FieldVisibilityScope = { layout: formLayout, baseline: initialValues, revealed, showOrgUnmet }
+        const visible = editableFields.filter((f) => passesFieldGates(f, values, scope))
+        const all = showOrgUnmet
+            ? visible
+            : editableFields.filter((f) => passesFieldGates(f, values, { ...scope, showOrgUnmet: true }))
+        return { visibleFields: visible, orgHiddenCount: all.length - visible.length }
+    }, [editableFields, values, formLayout, initialValues, revealed, showOrgUnmet])
 
     const schema = useMemo(() => buildZodSchema(visibleFields), [visibleFields])
 
@@ -182,9 +235,10 @@ export function DynamicForm({
     // because visibleFields is already visibility-filtered). Without a layout
     // this is a single default group → the render below collapses to the legacy
     // flat grid, byte-for-byte.
+    const moreTitle = t('dynamic.more_fields', { defaultValue: 'Más datos' })
     const groups = useMemo(
-        () => groupFieldsBySection(visibleFields, formLayout, values),
-        [visibleFields, formLayout, values],
+        () => splitMoreFields(groupFieldsBySection(visibleFields, formLayout, values), moreKeys, moreTitle),
+        [visibleFields, formLayout, values, moreKeys, moreTitle],
     )
     const isSteps = formLayout?.mode === 'steps' && groups.length > 1
 
@@ -205,6 +259,10 @@ export function DynamicForm({
         touched.current = new Set()
         setValues(seedValues(editableFields, initialValues))
         setErrors({})
+        setRevealed(NO_KEYS)
+        setShowOrgUnmet(false)
+        setMoreKeys(seedMoreKeys(editableFields, initialValues, formLayout))
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [editableFields, initialValues])
 
     const update = (k: string, v: any) => {
@@ -222,7 +280,7 @@ export function DynamicForm({
                 const key = issue.path[0]
                 if (typeof key === 'string' && !next[key]) next[key] = issue.message
             }
-            setErrors(next)
+            markErrors(next)
             return
         }
         setErrors({})
@@ -254,7 +312,11 @@ export function DynamicForm({
         try { await onSubmit(data) } finally { setSubmitting(false) }
     }
 
-    const patchValues = (patch: Record<string, any>) => setValues((prev: Record<string, any>) => ({ ...prev, ...patch }))
+    // Writes that do not come from typing: the fields show, so their value is seen and submitted.
+    const patchValues = (patch: Record<string, any>) => {
+        setValues((prev: Record<string, any>) => ({ ...prev, ...patch }))
+        setRevealed((prev) => withKeys(prev, Object.keys(patch)))
+    }
 
     // Renders one group's fields into the responsive 2-column grid: scalar
     // header fields flow through it; line-items grids (and textareas) span full
@@ -280,7 +342,7 @@ export function DynamicForm({
     // scrollableBody: el cuerpo hace scroll y el footer de botones queda fijo.
     const formClass = scrollableBody ? 'flex min-h-0 flex-1 flex-col gap-4' : 'grid gap-4'
     const bodyClass = scrollableBody ? '-mx-1 grid min-h-0 flex-1 gap-4 overflow-y-auto px-1' : 'grid gap-4'
-    const footerExtra = scrollableBody ? ' shrink-0 border-t' : ''
+    const footerExtra = (scrollableBody ? ' shrink-0 border-t' : '') + ' max-md:[&>button]:min-h-11'
 
     // ── Steps (wizard) mode ────────────────────────────────────────────────
     // One step per section; Anterior/Siguiente navigate, submit only on the
@@ -299,7 +361,7 @@ export function DynamicForm({
                     const key = issue.path[0]
                     if (typeof key === 'string' && !next[key]) next[key] = issue.message
                 }
-                setErrors(next)
+                markErrors(next)
                 return
             }
             setErrors({})
@@ -308,7 +370,7 @@ export function DynamicForm({
         const goBack = () => setStepIndex((i) => Math.max(i - 1, 0))
 
         return (
-            <form onSubmit={handleSubmit} className={formClass}>
+            <form ref={formRef} onSubmit={handleSubmit} className={formClass}>
                 <div className={bodyClass}>
                     <WizardProgress groups={groups} stepIndex={stepIndex} onStepClick={i => setStepIndex(i)} />
                     {step.assist ? (
@@ -317,11 +379,12 @@ export function DynamicForm({
                             values={values}
                             eyebrow={step.title}
                             autoStart={step.assist.trigger !== 'button'}
-                            onApply={fields => setValues(prev => ({ ...prev, ...fields }))}
+                            onApply={patchValues}
                         />
                     ) : (
                         renderGrid(step.fields)
                     )}
+                    {isLast && <ShowMoreFieldsButton count={orgHiddenCount} onClick={() => setShowOrgUnmet(true)} />}
                 </div>
                 <div className={'flex justify-between gap-2 pt-2' + footerExtra}>
                     {stepIndex > 0 ? (
@@ -356,13 +419,21 @@ export function DynamicForm({
     // stays fully declarative — driven only by field shape. With no layout this
     // is a single default group rendered without section chrome (unchanged).
     return (
-        <form onSubmit={handleSubmit} className={formClass}>
+        <form ref={formRef} onSubmit={handleSubmit} className={formClass}>
             <div className={bodyClass}>
                 {groups.map((group) => (
-                    <FieldSection key={group.key} group={group}>
+                    <FieldSection
+                        key={group.key}
+                        group={group}
+                        foldable={formLayout?.mode !== 'steps'}
+                        hasError={group.fields.some((f) => !!errors[f.key])}
+                        errorSignal={failedSubmits}
+                        filledCount={group.fields.filter((f) => fieldHoldsData(f, values[f.key])).length}
+                    >
                         {renderGrid(group.fields)}
                     </FieldSection>
                 ))}
+                <ShowMoreFieldsButton count={orgHiddenCount} onClick={() => setShowOrgUnmet(true)} />
             </div>
             <div className={'flex justify-end gap-2 pt-2' + footerExtra}>
                 {onCancel && (
@@ -432,7 +503,7 @@ function FieldRow({ field, value, onChange, values, error, initialValues, onFiel
         (isStructuredValue(value) && ['text', 'textarea'].includes(resolveWidget(field))) ||
         resolveWidget(field) === 'richtext'
     return (
-        <div className={'grid gap-2 ' + (fullWidth ? 'sm:col-span-2' : '')}>
+        <div className={'grid gap-2 ' + (fullWidth ? 'sm:col-span-2' : '')} data-form-field={field.key}>
             <Label id={labelId} htmlFor={field.key}>
                 {field.label}
                 {field.required && <span className="text-red-500 ml-1">*</span>}

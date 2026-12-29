@@ -75,6 +75,23 @@ the brand painted by `applyBranding`. Import it after your tokens:
 It includes a near-opaque fallback for browsers without `backdrop-filter`
 and for `prefers-reduced-transparency`.
 
+#### Panels vs. layers that cover content
+
+- A panel that sits in the page uses `bg-background` or `bg-card` (translucent in glass).
+- Anything that floats over content (sheet, detail layer, sticky bar, toolbar) uses `data-surface="cover"`:
+  always opaque in glass, unchanged in the other themes, so keep a `bg-background` next to it.
+
+`bg-background`/`bg-card` combined with `fixed`, `sticky` or `absolute` is made opaque automatically. For
+inline styles use the token as `background` (it is a gradient in glass, invalid as `background-color`):
+
+```tsx
+<div data-surface="cover" className="bg-background fixed inset-0 z-50">…</div>
+<div style={{ background: 'var(--surface-cover, var(--background))' }}>…</div>
+```
+
+Dialogs and menus keep their glass on desktop and turn opaque below 768px. A full-screen phone dialog
+adds `data-mobile-fullscreen=""` to drop the rim and the radius.
+
 #### Host chrome and mobile floating panel (optional variables)
 
 A host with fixed chrome around the shell publishes its sizes on `:root`. All

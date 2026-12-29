@@ -9,7 +9,7 @@
 //
 // El SDK no hardcodea catálogos SAT: campos, valores fijos y el valor del tipo
 // vienen del manifest que sirve el kernel o el addon.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
     Button,
@@ -20,6 +20,8 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@asteby/metacore-ui/primitives'
+import { ConfirmDialog } from '@asteby/metacore-ui/dialogs'
+import { cn } from '@asteby/metacore-ui/lib'
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useApi } from './api-context'
@@ -45,6 +47,8 @@ import { emitRecordMutation } from './record-mutation-events'
 import { isLineItemsField, resolveWidget, scopeValueFromFilterToken } from './dynamic-form-schema'
 import { createCatalogProductSearch, withDefaultTaxRate } from './business/catalog-product-search'
 import { DocumentEditor } from './business/document-editor'
+import { useIsPhone } from './business/use-media-query'
+import { useUserEdits } from './business/use-user-edits'
 import { editorLinesConfig, isEditorLayout, isFullscreenEditor } from './business/document-editor-model'
 import type {
     ActionFieldDef,
@@ -150,6 +154,18 @@ export function scopeDocumentFormsToFilter(
 
 type Step = 'type' | 'fields' | 'lines'
 
+/**
+ * Bajo 768 px el diálogo ES la pantalla: sin márgenes ni esquinas y con la X a
+ * 44 px. El margen inferior seguro lo pone el pie de cada variante.
+ */
+const PHONE_FULLSCREEN = [
+    'flex flex-col overflow-hidden',
+    'max-md:h-dvh max-md:max-h-dvh max-md:w-full max-md:max-w-none max-md:rounded-none max-md:border-0 sm:max-w-none',
+    'max-md:gap-3 max-md:px-4 max-md:pb-0 max-md:pt-[max(1rem,env(safe-area-inset-top))]',
+    'max-md:[&>[data-slot=dialog-header]]:px-10',
+    'max-md:[&>[data-slot=dialog-close]]:end-1 max-md:[&>[data-slot=dialog-close]]:top-[calc(env(safe-area-inset-top)+0.25rem)] max-md:[&>[data-slot=dialog-close]]:grid max-md:[&>[data-slot=dialog-close]]:size-11 max-md:[&>[data-slot=dialog-close]]:place-items-center',
+].join(' ')
+
 export function DocumentFormDialog({
     open,
     onOpenChange,
@@ -218,6 +234,10 @@ export function DocumentFormDialog({
     // painted with the previous type/step, so the wizard (or the previous
     // type's editor) flashed before the right DocumentEditor (QA Pitsline r6).
     const openKey = open ? `${initialType ?? ''}\u0000${single?.key ?? ''}` : null
+    const phone = useIsPhone()
+    const edits = useUserEdits()
+    const editorDirty = useRef(false)
+    const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null)
     const [resetFor, setResetFor] = useState<string | null>(null)
     if (openKey !== resetFor) {
         setResetFor(openKey)
@@ -226,24 +246,30 @@ export function DocumentFormDialog({
             setTypeKey(start)
             setStep(start ? 'fields' : 'type')
             setLines([])
+            setPendingLeave(null)
+            editorDirty.current = false
+            edits.reset()
             setFieldErrors({})
             setServerLineErrors({})
             setFormError(undefined)
         }
     }
 
-    // Seed field defaults for the chosen type.
+    // Seed field defaults for the chosen type (again on every open).
     useEffect(() => {
-        if (!type) return
+        if (!type || openKey === null) return
+        edits.reset()
         setFormData({
             ...buildFieldDefaults(type.fields, record, undefined, { timeZone: orgTimeZone }),
             ...(type.defaults ?? {}),
         })
         setFieldErrors({})
         setFormError(undefined)
-    }, [type, record, orgTimeZone])
+        // openKey: reabrir el mismo tipo empieza en blanco, no con lo descartado.
+    }, [type, record, orgTimeZone, openKey])
 
     const updateField = (key: string, value: any) => {
+        edits.note(key, formData[key])
         setFormData((prev) => ({ ...prev, [key]: value }))
         setFieldErrors((prev) => clearFieldErrorTree(prev, key))
     }
@@ -334,6 +360,33 @@ export function DocumentFormDialog({
         }
     }
 
+    // ---- Cerrar sin perder lo capturado ---------------------------------------
+    const isDirty = () => editorDirty.current || lines.length > 0 || edits.changed(formData)
+    /** Escape, tocar fuera, la X o Cancelar: con captura sin guardar se pregunta antes. */
+    const guard = (leave: () => void) => {
+        if (isDirty()) setPendingLeave(() => leave)
+        else leave()
+    }
+    const requestOpenChange = (next: boolean) => (next ? onOpenChange(true) : guard(() => onOpenChange(false)))
+    const discardPrompt = (
+        <ConfirmDialog
+            open={pendingLeave !== null}
+            onOpenChange={(next) => {
+                if (!next) setPendingLeave(null)
+            }}
+            destructive
+            className="max-md:[&_button]:h-11"
+            title={t('documentForm.discard_title', { defaultValue: '¿Descartar este documento?' })}
+            desc={t('documentForm.discard_description', { defaultValue: 'Lo que capturaste todavía no se guarda y se perderá.' })}
+            cancelBtnText={t('documentForm.discard_cancel', { defaultValue: 'Seguir editando' })}
+            confirmText={t('documentForm.discard_confirm', { defaultValue: 'Descartar' })}
+            handleConfirm={() => {
+                setPendingLeave(null)
+                pendingLeave?.()
+            }}
+        />
+    )
+
     const canGoBackToTypes = types.length > 1 && !initialType
     const stepLabel = (s: Step) =>
         s === 'type'
@@ -351,11 +404,15 @@ export function DocumentFormDialog({
     if (open && type && step !== 'type' && (isEditorLayout(type) || !!initialSource)) {
         const fullscreen = isFullscreenEditor(type, forms)
         return (
-            <Dialog open={open} onOpenChange={onOpenChange}>
+            <Dialog open={open} onOpenChange={requestOpenChange}>
                 <DialogContent
-                    className={fullscreen ? 'flex flex-col overflow-hidden sm:max-w-none' : 'flex max-h-[92dvh] flex-col overflow-hidden'}
+                    className={cn(PHONE_FULLSCREEN, fullscreen ? 'md:max-w-[1440px]' : 'max-h-[92dvh] md:max-w-[960px]')}
+                    data-mobile-fullscreen=""
+                    // Lo que va en línea gana a las clases: solo en escritorio.
                     style={
-                        fullscreen
+                        phone
+                            ? undefined
+                            : fullscreen
                             ? { width: 'calc(100vw - 2rem)', maxWidth: '1440px', height: 'calc(100dvh - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }
                             : { maxHeight: '92dvh', maxWidth: '960px', width: '95vw' }
                     }
@@ -377,22 +434,27 @@ export function DocumentFormDialog({
                         searchProducts={lineSearch}
                         currency={currency}
                         fullscreen={fullscreen}
-                        onCancel={() => (canGoBackToTypes ? setStep('type') : onOpenChange(false))}
+                        onCancel={() => guard(() => (canGoBackToTypes ? setStep('type') : onOpenChange(false)))}
+                        onDirtyChange={(dirty) => {
+                            editorDirty.current = dirty
+                        }}
                         onSaved={(rec) => {
                             onSaved?.(rec)
                             onOpenChange(false)
                         }}
                     />
+                    {discardPrompt}
                 </DialogContent>
             </Dialog>
         )
     }
 
     return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
+        <Dialog open={open} onOpenChange={requestOpenChange}>
             <DialogContent
-                className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-2xl"
-                style={{ maxHeight: '90dvh', ...(step === 'lines' ? { maxWidth: '980px', width: '95vw' } : {}) }}
+                className={cn(PHONE_FULLSCREEN, 'max-h-[90dvh] md:max-w-2xl')}
+                data-mobile-fullscreen=""
+                style={phone ? undefined : { maxHeight: '90dvh', ...(step === 'lines' ? { maxWidth: '980px', width: '95vw' } : {}) }}
                 data-slot="document-form-dialog"
             >
                 <DialogHeader className="shrink-0">
@@ -402,7 +464,7 @@ export function DocumentFormDialog({
                     <DialogDescription>{stepLabel(step)}</DialogDescription>
                 </DialogHeader>
 
-                <div className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 py-3">
+                <div className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 py-3" {...edits.rootProps}>
                     <FormErrorBanner message={formError} />
 
                     {step === 'type' && (
@@ -475,9 +537,9 @@ export function DocumentFormDialog({
                     )}
                 </div>
 
-                <DialogFooter className="shrink-0">
+                <DialogFooter className="shrink-0 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:[&_button]:h-11">
                     {step === 'type' ? (
-                        <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                        <Button type="button" variant="outline" onClick={() => requestOpenChange(false)}>
                             {t('common.cancel', { defaultValue: 'Cancelar' })}
                         </Button>
                     ) : (
@@ -488,7 +550,7 @@ export function DocumentFormDialog({
                             onClick={() => {
                                 if (step === 'lines') setStep('fields')
                                 else if (canGoBackToTypes) setStep('type')
-                                else onOpenChange(false)
+                                else guard(() => onOpenChange(false))
                             }}
                         >
                             {step === 'fields' && !canGoBackToTypes
@@ -508,6 +570,7 @@ export function DocumentFormDialog({
                         </Button>
                     )}
                 </DialogFooter>
+                {discardPrompt}
             </DialogContent>
         </Dialog>
     )

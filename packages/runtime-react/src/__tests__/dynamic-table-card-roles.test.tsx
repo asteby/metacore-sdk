@@ -165,7 +165,7 @@ describe('DynamicTable with card roles', () => {
         expect(heads.findIndex((h) => h?.includes('Cliente'))).toBeLessThan(heads.findIndex((h) => h?.includes('Folio')))
     })
 
-    it('without roles the mobile card keeps label/value rows', async () => {
+    it('without roles the mobile card guesses title, status and figures (was: only label/value rows); the desktop table keeps its order', async () => {
         useMetadataCache.getState().setMetadata('order', meta(false))
         render(
             <ApiProvider client={fakeApi(false)}>
@@ -173,7 +173,11 @@ describe('DynamicTable with card roles', () => {
             </ApiProvider>,
         )
         await waitFor(() => expect(screen.getAllByText('Ana Perez').length).toBeGreaterThan(0))
-        expect(document.querySelector('[data-card-zone]')).toBeNull()
+        const card = document.querySelector('[data-card-zone="head"]')!.parentElement!
+        expect(card.querySelector('[role="heading"]')?.textContent).toBe('PED-1')
+        expect(card.querySelector('[data-card-zone="metrics"]')?.textContent).toContain('Total')
+        const rowLabels = [...card.querySelectorAll('[data-card-zone="row"]')].map((r) => r.firstElementChild?.textContent)
+        expect(rowLabels).toEqual(['Direccion', 'Cliente', 'Interno'])
         const heads = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())
         expect(heads.findIndex((h) => h?.includes('Folio'))).toBeLessThan(heads.findIndex((h) => h?.includes('Cliente')))
     })

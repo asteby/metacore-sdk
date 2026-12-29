@@ -66,11 +66,24 @@ import { formatMoney, rowCurrency } from '../money'
 import { AuditInfo, readAuditMeta } from '../audit-info'
 import type { AuditMeta } from '../types'
 import { useOptionsResolver, type ResolvedOption } from '../use-options-resolver'
-import { getFieldRef, getVisibleWhen, evaluateVisibleWhen, getUploadConfig, ATTRIBUTE_CLASSES_KEY } from '../dynamic-form-schema'
+import { getFieldRef, getVisibleWhen, getUploadConfig, ATTRIBUTE_CLASSES_KEY } from '../dynamic-form-schema'
 import { useAttributeClasses, type AttributeClass } from '../attribute-classes'
 import type { VisibleWhen } from '../types'
-import { groupFieldsBySection, type FormLayout } from '../form-layout'
-import { FieldSection, WizardProgress } from '../form-layout-ui'
+import { getFieldSection, groupFieldsBySection, pickMoreFieldKeys, splitMoreFields, type FormLayout } from '../form-layout'
+import { FieldSection, ShowMoreFieldsButton, WizardProgress, focusFirstMarkedField } from '../form-layout-ui'
+import {
+    equalsDeclaredDefault,
+    fieldHoldsData,
+    getCreateDefault,
+    isEmptyViewValue,
+    isFormFieldVisible,
+    isOrgUnmet,
+    passesOrgGate,
+    passesSectionGate,
+    readFieldValue,
+    withKeys,
+    type FieldVisibilityScope,
+} from '../form-field-visibility'
 import { AssistInterview } from '../assist-interview'
 import { RecordPrefillBar } from '../record-prefill-bar'
 import { FieldCell } from '../field-grid'
@@ -222,6 +235,17 @@ export interface FieldDef {
     /** camelCase alias for `visible_when`. */
     visibleWhen?: VisibleWhen
     /**
+     * The host marks a field that does not apply to this organization. It hides
+     * unless it already holds data; see `form-field-visibility.ts`.
+     */
+    org_unmet?: boolean
+    /** camelCase alias for `org_unmet`. */
+    orgUnmet?: boolean
+    /** Manifest default used ONLY to seed a new record, never to fill a stored empty value. */
+    create_default?: string | boolean
+    /** camelCase alias for `create_default`. */
+    createDefault?: string | boolean
+    /**
      * View mode only: keep the field on screen even when the record has no
      * value for it. By default the read-only detail hides empty fields so the
      * modal shows what matters instead of a wall of "—". Tolerates snake_case.
@@ -279,11 +303,13 @@ const getDeriveFrom = (f: FieldDef) => f.deriveFrom ?? f.derive_from
 /**
  * `editPayload: 'declared'` — keeps only the keys of the fields declared in the
  * modal metadata. A declared field with no value is sent as '' (so a value can
- * be cleared); one hidden by `visible_when` (already stripped) stays out.
+ * be cleared); one hidden by `visible_when` (already stripped) stays out, and so
+ * does any key in `omit` (hidden by its section or by the organization).
  */
 export function pickDeclaredFieldValues(
     values: Record<string, any>,
     fields: FieldDef[] | undefined,
+    omit?: ReadonlySet<string>,
 ): Record<string, any> {
     const out: Record<string, any> = {}
     for (const f of fields ?? []) {
@@ -291,7 +317,7 @@ export function pickDeclaredFieldValues(
             // Un booleano opcional en null viaja null («Sin definir»): '' lo
             // descartaría el kernel y no podría volver a NULL.
             out[f.key] = values[f.key] === null && isNullableBooleanField(f) ? null : values[f.key] ?? ''
-        } else if (!getVisibleWhen(f) && !f.hidden && f.type !== 'hidden' && !f.readonly) {
+        } else if (!omit?.has(f.key) && !getVisibleWhen(f) && !f.hidden && f.type !== 'hidden' && !f.readonly) {
             out[f.key] = ''
         }
     }
@@ -804,6 +830,12 @@ const MODE_CONFIG = {
 // image leads, tz-aware dates) without prop-drilling through every renderer.
 const ModelContext = createContext('')
 
+const NO_KEYS: ReadonlySet<string> = new Set()
+
+/** A widget an addon provides (federated `addon.Widget`, or registered by name). */
+const isAddonWidget = (widget: string | undefined): boolean =>
+    !!widget && (widget.includes('.') || !!getFieldWidget(widget))
+
 // Money-key heuristic mirroring the backend's `inferDisplayCellStyle`: lets the
 // dialog format obvious money fields as currency even when the backend hasn't
 // stamped `cellStyle:'currency'` yet. Case-insensitive; matches a key that
@@ -835,36 +867,25 @@ export function isMoneyField(field: FieldDef, value: any): boolean {
 // dropped while the referenced sibling's value does not match. Driving both the
 // render and the required-gate off this same list means a hidden field never
 // blocks submit. Omitting `formValues` keeps the legacy (always-visible)
-// behaviour for callers that only gate on mode.
+// behaviour for callers that only gate on mode. `scope` adds the section and
+// organization rules (see form-field-visibility.ts, the one predicate).
 export function filterVisibleFields(
     fields: FieldDef[] | undefined,
     mode: 'view' | 'edit' | 'create',
     formValues?: Record<string, any>,
     attributeClasses?: string[],
+    scope?: FieldVisibilityScope,
 ): FieldDef[] {
-    const values = formValues && attributeClasses ? { ...formValues, [ATTRIBUTE_CLASSES_KEY]: attributeClasses } : formValues
-    return (fields ?? []).filter(f => {
-        if (f.hidden || f.type === 'hidden') return false
-        if (mode === 'create' && f.readonly) return false
-        if (values && !evaluateVisibleWhen(getVisibleWhen(f), values)) return false
-        return true
-    })
+    const values = withAttributeClasses(formValues, attributeClasses)
+    return (fields ?? []).filter(f => isFormFieldVisible(f, mode, values, scope))
 }
 
-// isEmptyViewValue — a value that renders as "—" in the read-only detail:
-// null/undefined, blank strings, empty arrays/objects, the nil UUID and the Go
-// zero time. `false` and `0` are real values and are NOT empty.
-export function isEmptyViewValue(raw: unknown): boolean {
-    const value = normalizeNilUuid(raw as any)
-    if (value === null || value === undefined) return true
-    if (typeof value === 'string') {
-        const v = value.trim()
-        return v === '' || v.startsWith('0001-01-01')
-    }
-    if (Array.isArray(value)) return value.length === 0
-    if (typeof value === 'object') return Object.keys(value as object).length === 0
-    return false
+/** The form values plus the record's attribute classes, which `visible_when.class` reads. */
+function withAttributeClasses<T extends Record<string, any> | undefined>(values: T, classes: string[] | undefined): T {
+    return values && classes ? { ...values, [ATTRIBUTE_CLASSES_KEY]: classes } : values
 }
+
+export { isEmptyViewValue }
 
 // hideEmptyViewFields drops, for the read-only detail only, the fields the
 // record has no value for (industry-agnostic: a POS sale has no shipping
@@ -872,16 +893,26 @@ export function isEmptyViewValue(raw: unknown): boolean {
 // boolean/checkbox fields (tri-state NULL is meaningful) stay.
 // With no loaded values at all it is a no-op so a cold modal never flashes
 // empty while the record is still loading.
-export function hideEmptyViewFields(fields: FieldDef[], values: Record<string, any> | undefined): FieldDef[] {
+//
+// With `layout`, a boolean still at its declared default is dropped too when its
+// section starts collapsed or the organization does not use it: a fold full of
+// "No" says nothing. Elsewhere booleans stay, as always.
+export function hideEmptyViewFields(
+    fields: FieldDef[],
+    values: Record<string, any> | undefined,
+    layout?: FormLayout | null,
+): FieldDef[] {
     if (!values || Object.keys(values).length === 0) return fields
-    // Booleans stay: a NULL tri-state is a state ("Sin definir"), not a gap.
-    return fields.filter(
-        f =>
-            (f.showWhenEmpty ?? f.show_when_empty) === true ||
-            f.type === 'boolean' ||
-            f.type === 'checkbox' ||
-            !isEmptyViewValue(values[f.key]),
-    )
+    const folded = new Set((layout?.sections ?? []).filter(s => s.collapsed === true).map(s => s.key))
+    return fields.filter(f => {
+        if ((f.showWhenEmpty ?? f.show_when_empty) === true) return true
+        // Booleans stay: a NULL tri-state is a state ("Sin definir"), not a gap.
+        if (f.type === 'boolean' || f.type === 'checkbox') {
+            const quiet = layout !== undefined && (isOrgUnmet(f) || folded.has(getFieldSection(f) ?? ''))
+            return !(quiet && equalsDeclaredDefault(f, values[f.key]))
+        }
+        return !isEmptyViewValue(values[f.key])
+    })
 }
 
 // stripHiddenFieldValues drops from a flat form-values object the keys of any
@@ -895,6 +926,9 @@ export function hideEmptyViewFields(fields: FieldDef[], values: Record<string, a
 // NOTE: a `type:'hidden'` field is never in the visible set, so with a
 // `visible_when` it is ALWAYS stripped (even when the predicate is true);
 // without `visible_when` it passes through with its default. Pinned by tests.
+// With `scope`, a field hidden by its section or by the organization is stripped
+// too: omitted (the server keeps the stored value or applies its default), never
+// sent empty.
 // TODO(deuda): hay dos resolvers de campos (EditField de este diálogo y
 // resolveWidget de dynamic-form); converger en uno solo.
 export function stripHiddenFieldValues(
@@ -902,12 +936,17 @@ export function stripHiddenFieldValues(
     fields: FieldDef[] | undefined,
     mode: 'view' | 'edit' | 'create',
     attributeClasses?: string[],
+    scope?: FieldVisibilityScope,
 ): Record<string, any> {
-    const visibleKeys = new Set(filterVisibleFields(fields, mode, values, attributeClasses).map(f => f.key))
+    const visibleKeys = new Set(filterVisibleFields(fields, mode, values, attributeClasses, scope).map(f => f.key))
+    const gateValues = withAttributeClasses(values, attributeClasses)
     const out: Record<string, any> = {}
     for (const [key, value] of Object.entries(values)) {
         const field = (fields ?? []).find(f => f.key === key)
-        if (field && !visibleKeys.has(key) && getVisibleWhen(field)) continue
+        if (field && !visibleKeys.has(key)) {
+            if (getVisibleWhen(field)) continue
+            if (scope && !(passesSectionGate(field, gateValues, scope.layout) && passesOrgGate(field, scope))) continue
+        }
         out[key] = value
     }
     return out
@@ -1094,6 +1133,36 @@ function DynamicRecordDialogImpl({
     // Wizard step cursor (form_layout mode:"steps" only).
     const [stepIndex, setStepIndex] = useState(0)
 
+    // What decides whether a field the organization does not use still shows (see
+    // form-field-visibility.ts): the record as loaded (or `defaults` on create),
+    // the keys code wrote, and the "Mostrar N campos más" button.
+    const [baseline, setBaseline] = useState<Record<string, any> | null>(null)
+    const [revealed, setRevealed] = useState<ReadonlySet<string>>(NO_KEYS)
+    const [showOrgUnmet, setShowOrgUnmet] = useState(false)
+    const formLayout = modalMeta?.form_layout ?? modalMeta?.formLayout
+    const visibility: FieldVisibilityScope = { layout: formLayout, baseline, revealed, showOrgUnmet }
+    // Every write that does not come from the user's typing goes through here:
+    // the field shows, so its value is seen and submitted.
+    const patchFormValues = useCallback((patch: Record<string, any>) => {
+        setFormValues(prev => ({ ...prev, ...patch }))
+        setRevealed(prev => withKeys(prev, Object.keys(patch)))
+    }, [])
+    // Bumped once per seeded form: the long-form split is decided then and kept.
+    const [seedCount, setSeedCount] = useState(0)
+    const [moreFields, setMoreFields] = useState<{ seed: string; keys: ReadonlySet<string> }>({ seed: '', keys: NO_KEYS })
+    // Bumped on every failed submit: opens the section and moves the focus.
+    const [failedSubmits, setFailedSubmits] = useState(0)
+    const formRef = useRef<HTMLFormElement | null>(null)
+    const markFieldErrors = (errors: Record<string, string>) => {
+        setFieldErrors(errors)
+        setFailedSubmits(n => n + 1)
+    }
+    useEffect(() => {
+        if (failedSubmits > 0) focusFirstMarkedField(formRef.current, 'data-aby-field', fieldErrors)
+        // Only when a submit fails, not on every edited error.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [failedSubmits])
+
     const isCreate = mode === 'create'
 
     // Widgets de relación (`relation.widget`): el host puede pintar la relación en lugar de la tabla.
@@ -1216,17 +1285,14 @@ function DynamicRecordDialogImpl({
         () => new Set<string>((modalMeta?.fields ?? []).filter((f: any) => !f.readonly).map((f: any) => f.key)),
         [modalMeta],
     )
-    const applyPrefill = useCallback(
-        (patch: Record<string, any>) => setFormValues(prev => ({ ...prev, ...patch })),
-        [],
-    )
+    const applyPrefill = patchFormValues
     // Widgets de relación que derivan campos del padre: solo los capturables del modal (mismo filtro que el prefill).
     const patchFromRelationWidget = useCallback(
         (patch: Record<string, any>) => {
             const allowed = Object.fromEntries(Object.entries(patch ?? {}).filter(([k]) => prefillAllowedKeys.has(k)))
-            if (Object.keys(allowed).length > 0) setFormValues(prev => ({ ...prev, ...allowed }))
+            if (Object.keys(allowed).length > 0) patchFormValues(allowed)
         },
-        [prefillAllowedKeys],
+        [prefillAllowedKeys, patchFormValues],
     )
     // Loom: seam `record.dialog.header`. Los injertos proponen; el diálogo muestra el diff y aplica.
     const proposals = useProposalQueue(formValues, applyPrefill)
@@ -1313,6 +1379,9 @@ function DynamicRecordDialogImpl({
         setFieldErrors({})
         setStepIndex(0)
         setFormReady(false)
+        setBaseline(null)
+        setRevealed(NO_KEYS)
+        setShowOrgUnmet(false)
         manualDerived.current.clear()
 
         let cancelled = false
@@ -1374,6 +1443,7 @@ function DynamicRecordDialogImpl({
                 }
             }
             seededValues.current = initial
+            setBaseline(rec)
             initializeTranslations(meta, initial, rec)
         }
 
@@ -1407,11 +1477,12 @@ function DynamicRecordDialogImpl({
                 if (isCreate) {
                     const initial: Record<string, any> = {}
                     for (const field of meta?.fields ?? []) {
+                        const given = defaults?.[field.key]
+                        // An explicit null (a copied record's empty value) stays empty.
                         initial[field.key] =
-                            (defaults && Object.prototype.hasOwnProperty.call(defaults, field.key)
-                                ? defaults[field.key]
-                                : field.defaultValue) ?? ''
+                            given === null ? '' : given ?? field.defaultValue ?? getCreateDefault(field) ?? ''
                     }
+                    setBaseline(defaults ?? null)
                     if (meta) initializeTranslations(meta, initial)
                     else setFormValues(initial)
                     return
@@ -1444,6 +1515,7 @@ function DynamicRecordDialogImpl({
                 if (!cancelled) {
                     setLoading(false)
                     setFormReady(true)
+                    setSeedCount(n => n + 1)
                 }
             }
         }
@@ -1469,6 +1541,9 @@ function DynamicRecordDialogImpl({
             translationBaseline.current = {}
             setInlineRows({})
             setInlineErrors({})
+            setBaseline(null)
+            setRevealed(NO_KEYS)
+            setShowOrgUnmet(false)
         }
     }, [open])
 
@@ -1523,6 +1598,12 @@ function DynamicRecordDialogImpl({
                 const rec = recRes.data?.data ?? recRes.data
                 if (rec) {
                     setRecord((prev: any) => (prev ? { ...prev, ...rec } : rec))
+                    // The refresh may bring data into a field the organization
+                    // does not use: stored data is never hidden.
+                    const gained = (modalMeta?.fields ?? [])
+                        .filter(f => isOrgUnmet(f) && fieldHoldsData(f, readFieldValue(rec, f.key)))
+                        .map(f => f.key)
+                    setRevealed(prev => withKeys(prev, gained))
                     setFormValues(prev => {
                         const next = { ...prev }
                         for (const field of modalMeta?.fields ?? []) {
@@ -1571,9 +1652,9 @@ function DynamicRecordDialogImpl({
             for (const [key, issues] of Object.entries(map)) {
                 next[key] = localizeFieldIssue(issues[0], labelForKey(key), t)
             }
-            setFieldErrors(next)
+            markFieldErrors(next)
             const visibleKeys = new Set(
-                filterVisibleFields(modalMeta?.fields ?? [], mode, formValues, attributeClasses).map(f => f.key),
+                filterVisibleFields(modalMeta?.fields ?? [], mode, formValues, attributeClasses, visibility).map(f => f.key),
             )
             const orphans = Object.entries(next).filter(([k]) => !visibleKeys.has(k))
             const description = orphans.length
@@ -1607,7 +1688,7 @@ function DynamicRecordDialogImpl({
         if (isEditable) {
             // Laravel-style: collect every issue from the shared validator
             // (required + rule strings / min/max / email…) on visible fields only.
-            const visible = filterVisibleFields(modalMeta.fields, mode, primaryValues, attributeClasses)
+            const visible = filterVisibleFields(modalMeta.fields, mode, primaryValues, attributeClasses, visibility)
             let bag = validateValues(requiredGateFields(visible, mode, primaryValues) as ActionFieldDef[], primaryValues)
             // Edit: a legacy value re-sent unchanged is not re-judged by a rule
             // added after it was written (same grandfathering as the kernel).
@@ -1624,7 +1705,7 @@ function DynamicRecordDialogImpl({
                 for (const f of visible) labels[f.key] = localizeFieldLabel(f.label, t)
                 const next = localizeFieldErrorMap(bag, t, { labels })
                 if (translationConfig && translationLocale !== translationConfig.primary) switchTranslationLocale(translationConfig.primary)
-                setFieldErrors(next)
+                markFieldErrors(next)
                 const description = Object.entries(next)
                     .map(([k, msg]) => {
                         const label = labels[k] || labelForKey(k)
@@ -1646,7 +1727,7 @@ function DynamicRecordDialogImpl({
         if (translationConfig && translationsLoaded) {
             for (const locale of translationConfig.locales.filter(l => l !== translationConfig.primary)) {
                 const values = { ...primaryValues, ...drafts[locale] }
-                const fields = filterVisibleFields(modalMeta.fields, mode, values, attributeClasses).filter(f =>
+                const fields = filterVisibleFields(modalMeta.fields, mode, values, attributeClasses, visibility).filter(f =>
                     translationConfig.fields.includes(f.key) && values[f.key] !== '' && values[f.key] != null &&
                     values[f.key] !== (translationBaseline.current[locale]?.[f.key] ?? ''))
                     .map(f => ({ ...f, required: false }))
@@ -1654,7 +1735,7 @@ function DynamicRecordDialogImpl({
                 if (bagHasErrors(bag)) {
                     if (locale !== translationLocale) switchTranslationLocale(locale)
                     const labels = Object.fromEntries(fields.map(f => [f.key, localizeFieldLabel(f.label, t)]))
-                    setFieldErrors(localizeFieldErrorMap(bag, t, { labels }))
+                    markFieldErrors(localizeFieldErrorMap(bag, t, { labels }))
                     toast.error(t('dynamic.validation_failed', { defaultValue: 'Revisa los campos marcados' }))
                     return
                 }
@@ -1670,14 +1751,16 @@ function DynamicRecordDialogImpl({
             return
         }
 
-        // Fields hidden by their `visible_when` predicate must not be POSTed:
+        // Fields hidden by their `visible_when` predicate, by their section or by
+        // the organization must not be POSTed:
         // the render, the required-gate and the payload all drive off the same
         // filter, so a DiscountRule with scope=category never submits the
         // product_id / customer_id it isn't showing. Mirrors dynamic-form.tsx,
         // which builds its Zod only over visibleFields.
-        let submittedValues = stripHiddenFieldValues(primaryValues, modalMeta.fields, mode, attributeClasses)
+        let submittedValues = stripHiddenFieldValues(primaryValues, modalMeta.fields, mode, attributeClasses, visibility)
         if (mode === 'edit' && (modalMeta.editPayload ?? modalMeta.edit_payload) === 'declared') {
-            submittedValues = pickDeclaredFieldValues(submittedValues, modalMeta.fields)
+            const stripped = new Set(Object.keys(primaryValues).filter(k => !(k in submittedValues)))
+            submittedValues = pickDeclaredFieldValues(submittedValues, modalMeta.fields, stripped)
         }
 
         // Empty reference pickers → null (not "" / nil-UUID) so nullable FK
@@ -1703,7 +1786,7 @@ function DynamicRecordDialogImpl({
                     if (primaryValues[field] === seededValues.current[field]) delete payload[field]
                 }
             }
-            const visible = new Set(filterVisibleFields(modalMeta.fields, mode, primaryValues, attributeClasses).map(f => f.key))
+            const visible = new Set(filterVisibleFields(modalMeta.fields, mode, primaryValues, attributeClasses, visibility).map(f => f.key))
             const patches = translationsLoaded ? buildTranslationPatches(translationConfig, drafts, translationBaseline.current, visible) : []
             if (patches.length) payload._translation_patches = patches
         }
@@ -1828,25 +1911,63 @@ function DynamicRecordDialogImpl({
 
     // Generic dialog texts go through the host's i18n (`dynamic.*`, es defaults) so an English host
     // gets English buttons without per-model metadata; per-model metadata texts still win.
+    const genericDescription = t(`dynamic.${mode}_description`, { defaultValue: config.description })
     const texts = modeTexts(modalMeta, mode, {
-        description: t(`dynamic.${mode}_description`, { defaultValue: config.description }),
+        description: genericDescription,
         submitLabel: t(`dynamic.${mode}_submit`, { defaultValue: config.submitLabel }),
     })
     const submittingLabel = t(`dynamic.${mode}_submitting`, { defaultValue: config.submittingLabel })
     const cancelLabel = t(`dynamic.${mode}_cancel`, { defaultValue: config.cancelLabel })
 
-    const allVisibleFields = filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses)
+    const allVisibleFields = filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses, visibility)
     // Read-only detail: show only what the record actually has.
-    const visibleFields = isView ? hideEmptyViewFields(allVisibleFields, formValues) : allVisibleFields
+    const visibleFields = isView ? hideEmptyViewFields(allVisibleFields, formValues, formLayout ?? null) : allVisibleFields
+    // Fields this organization does not use, behind one button. Never in view mode.
+    const orgHiddenCount =
+        isEditable && !showOrgUnmet
+            ? filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses, { ...visibility, showOrgUnmet: true }).length -
+              allVisibleFields.length
+            : 0
 
     // Declarative form layout: group the (already visibility-filtered) fields by
     // their section. Empty sections drop out for free. Steps mode only drives a
     // wizard in editable modes — view mode always stacks the sections.
-    const formLayout = modalMeta?.form_layout ?? modalMeta?.formLayout
-    const groups = groupFieldsBySection(visibleFields, formLayout, formValues)
+    const sectionGroups = groupFieldsBySection(visibleFields, formLayout, withAttributeClasses(formValues, attributeClasses))
+    // Long form with no sections: the tail goes to a collapsed "Más datos" group.
+    // Decided once per seeded form (state adjusted while rendering) and kept, so
+    // nothing moves while the user types.
+    const seed = `${seedCount}:${mode}`
+    if (isEditable && formReady && modalMeta && moreFields.seed !== seed) {
+        const keys = pickMoreFieldKeys(
+            sectionGroups,
+            formLayout,
+            f => revealed.has(f.key) || isAddonWidget(f.widget) || fieldHoldsData(f, readFieldValue(baseline, f.key)),
+        )
+        setMoreFields({ seed, keys })
+    }
+    const groups = isEditable
+        ? splitMoreFields(sectionGroups, moreFields.keys, t('dynamic.more_fields', { defaultValue: 'Más datos' }))
+        : sectionGroups
+    const foldable = formLayout?.mode !== 'steps'
     const isSteps = isEditable && formLayout?.mode === 'steps' && groups.length > 1
     const clampedStep = Math.min(stepIndex, Math.max(groups.length - 1, 0))
     const isLastStep = clampedStep === groups.length - 1
+
+    // Siblings that follow `key` (`deriveFrom`) and nobody typed by hand.
+    const derivedPatch = (prev: Record<string, any>, key: string, val: any): Record<string, any> => {
+        const patch: Record<string, any> = {}
+        for (const target of modalMeta?.fields ?? []) {
+            const d = getDeriveFrom(target)
+            if (!d || d.field !== key || d.transform !== 'slug') continue
+            // A secondary translation must not derive a shared or primary field.
+            if (translationConfig && translationLocale !== translationConfig.primary &&
+                translationConfig.fields.includes(key) && !translationConfig.fields.includes(target.key)) continue
+            if (manualDerived.current.has(target.key)) continue
+            const current = prev[target.key] ?? ''
+            if (current === '' || current === slugify(prev[key])) patch[target.key] = slugify(val)
+        }
+        return patch
+    }
 
     // Renders a list of fields into the shared two-column grid (each FieldCell
     // gives min-w-0 so long values can't blow the columns past the dialog).
@@ -1865,28 +1986,18 @@ function DynamicRecordDialogImpl({
                         mode={mode}
                         locked={isCreate && !!lockedFields?.includes(field.key)}
                         error={fieldErrors[field.key]}
-                        setValues={patch => setFormValues((prev: Record<string, any>) => ({ ...prev, ...patch }))}
+                        setValues={patchFormValues}
                         onChange={val => {
                             if (getDeriveFrom(field)) {
                                 if (val === '' || val == null) manualDerived.current.delete(field.key)
                                 else manualDerived.current.add(field.key)
                             }
-                            setFormValues((prev: Record<string, any>) => {
-                                const next = { ...prev, [field.key]: val }
-                                for (const target of modalMeta?.fields ?? []) {
-                                    const d = getDeriveFrom(target)
-                                    if (!d || d.field !== field.key || d.transform !== 'slug') continue
-                                    // A secondary translation must not derive a shared or primary field.
-                                    if (translationConfig && translationLocale !== translationConfig.primary &&
-                                        translationConfig.fields.includes(field.key) && !translationConfig.fields.includes(target.key)) continue
-                                    if (manualDerived.current.has(target.key)) continue
-                                    const current = prev[target.key] ?? ''
-                                    if (current === '' || current === slugify(prev[field.key])) {
-                                        next[target.key] = slugify(val)
-                                    }
-                                }
-                                return next
-                            })
+                            setFormValues((prev: Record<string, any>) => ({
+                                ...prev,
+                                [field.key]: val,
+                                ...derivedPatch(prev, field.key, val),
+                            }))
+                            setRevealed(prev => withKeys(prev, Object.keys(derivedPatch(formValues, field.key, val))))
                             setFieldErrors(prev => {
                                 if (!prev[field.key]) return prev
                                 const next = { ...prev }
@@ -1898,6 +2009,8 @@ function DynamicRecordDialogImpl({
                 </FieldCell>
             )
         })
+
+    const filledCount = (groupFields: FieldDef[]) => groupFields.filter(f => fieldHoldsData(f, formValues[f.key])).length
 
     // Wizard "Siguiente": gate only the CURRENT step's required (visible) fields,
     // then advance. Mirrors handleSubmit's required check but scoped to the step.
@@ -1913,7 +2026,7 @@ function DynamicRecordDialogImpl({
             if (translationConfig && translationLocale !== translationConfig.primary) switchTranslationLocale(translationConfig.primary)
             const labels: Record<string, string> = {}
             for (const f of stepFields) labels[f.key] = localizeFieldLabel(f.label, t)
-            setFieldErrors(localizeFieldErrorMap(bag, t, { labels }))
+            markFieldErrors(localizeFieldErrorMap(bag, t, { labels }))
             toast.error(t('dynamic.validation_failed', { defaultValue: 'Revisa los campos marcados' }))
             return
         }
@@ -1925,13 +2038,21 @@ function DynamicRecordDialogImpl({
     return (
         <RecordDialogModelContext.Provider value={model}>
         <Dialog open={open} onOpenChange={onOpenChange} nestedInlineCreateSelf={nestedInlineCreateSelf}>
-            <DialogContent className="sm:max-w-2xl max-h-[90dvh] flex flex-col p-0 gap-0 overflow-hidden" style={{ maxHeight: '90dvh' }}>
-                <DialogHeader className="p-6 pb-4 border-b shrink-0">
+            {/* Phones: the whole screen, one scroller (the body). An inline
+                max-height would win over the phone classes. */}
+            <DialogContent
+                data-mobile-fullscreen=""
+                className="max-md:h-dvh max-md:max-h-dvh max-md:w-full max-md:max-w-none max-md:rounded-none max-md:border-0 sm:max-w-none md:max-w-2xl md:max-h-[90dvh] flex flex-col p-0 gap-0 overflow-hidden"
+            >
+                <DialogHeader className="p-4 md:p-6 md:pb-4 border-b shrink-0">
                     <DialogTitle>{title}</DialogTitle>
-                    <DialogDescription>{texts.description}</DialogDescription>
+                    {/* The generic sentence only takes room on a phone; a text the model wrote stays. */}
+                    <DialogDescription className={texts.description === genericDescription ? 'max-md:sr-only' : undefined}>
+                        {texts.description}
+                    </DialogDescription>
                 </DialogHeader>
 
-                <div className="flex-1 overflow-y-auto p-6">
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6">
                     {loading ? (
                         <LoadingSkeleton />
                     ) : modalMeta ? (
@@ -1969,6 +2090,7 @@ function DynamicRecordDialogImpl({
                             {isEditable && <ProposalReview queue={proposals} values={formValues} labelOf={fieldLabelOf} />}
                             <form
                                 id={formId}
+                                ref={formRef}
                                 // Stable Aby / guidance contract: unique id={formId}
                                 // keeps nested create footers from submitting the
                                 // parent, while data-aby-* lets tours find the
@@ -2002,10 +2124,18 @@ function DynamicRecordDialogImpl({
                                             values={formValues}
                                             eyebrow={group.title}
                                             autoStart={group.assist.trigger !== 'button'}
-                                            onApply={fields => setFormValues(prev => ({ ...prev, ...fields }))}
+                                            onApply={patchFormValues}
                                         />
                                     ) : (
-                                        <FieldSection key={group.key} group={group}>
+                                        <FieldSection
+                                            key={group.key}
+                                            group={group}
+                                            foldable={foldable}
+                                            hasError={group.fields.some(f => !!fieldErrors[f.key])}
+                                            errorSignal={failedSubmits}
+                                            filledCount={filledCount(group.fields)}
+                                            startOpen={isView && filledCount(group.fields) > 0}
+                                        >
                                             <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
                                                 {renderFields(group.fields)}
                                             </div>
@@ -2015,11 +2145,15 @@ function DynamicRecordDialogImpl({
                                                     values={formValues}
                                                     eyebrow={group.title}
                                                     autoStart={group.assist.trigger === 'auto'}
-                                                    onApply={fields => setFormValues(prev => ({ ...prev, ...fields }))}
+                                                    onApply={patchFormValues}
                                                 />
                                             )}
                                         </FieldSection>
                                     ),
+                                )}
+
+                                {(!isSteps || isLastStep) && (
+                                    <ShowMoreFieldsButton count={orgHiddenCount} onClick={() => setShowOrgUnmet(true)} />
                                 )}
 
                                 {record?.external_url && (
@@ -2149,7 +2283,7 @@ function DynamicRecordDialogImpl({
                     ) : null}
                 </div>
 
-                <DialogFooter className="p-4 border-t shrink-0 sm:justify-between">
+                <DialogFooter className="p-4 border-t shrink-0 sm:justify-between max-md:pb-[max(1rem,env(safe-area-inset-bottom))] max-md:[&_button]:min-h-11">
                     {isView && onOpenFullPage ? (
                         <Button
                             variant="ghost"
@@ -2161,7 +2295,7 @@ function DynamicRecordDialogImpl({
                             Ver página completa
                         </Button>
                     ) : <span />}
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 max-sm:[&>button]:flex-1">
                         {/* Wizard "Anterior" replaces Cancel from the second step
                             on; the first step still shows Cancel. */}
                         {isSteps && clampedStep > 0 ? (

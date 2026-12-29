@@ -129,16 +129,23 @@ export function DataTableBulkActions<TData>({
         onKeyDown={handleKeyDown}
         className={cn(
           'fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-xl',
-          'transition-all delay-100 duration-300 ease-out hover:scale-105',
+          'transition-all delay-100 duration-300 ease-out md:hover:scale-105',
+          // Phones: as wide as its content up to the viewport, above the safe
+          // area and the host's bottom dock.
+          'max-md:inset-x-2 max-md:mx-auto max-md:w-fit max-md:translate-x-0',
+          'max-md:bottom-[calc(var(--app-bottombar-h,0px)+max(0.75rem,env(safe-area-inset-bottom)))]',
           'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none'
         )}
       >
         <div
+          data-surface='cover'
           className={cn(
             'p-2 shadow-xl',
             'rounded-xl border',
-            'bg-background/95 supports-[backdrop-filter]:bg-background/60 backdrop-blur-lg',
-            'flex items-center gap-x-2'
+            'bg-background',
+            'flex items-center gap-x-2',
+            'max-md:flex-wrap max-md:justify-center max-md:gap-y-1',
+            'max-md:[&_[data-slot=button]]:min-h-11 max-md:[&_[data-slot=button]]:min-w-11'
           )}
         >
           <Tooltip>
@@ -161,7 +168,7 @@ export function DataTableBulkActions<TData>({
           </Tooltip>
 
           <Separator
-            className='h-5'
+            className='h-5 max-md:hidden'
             orientation='vertical'
             aria-hidden='true'
           />
@@ -185,7 +192,7 @@ export function DataTableBulkActions<TData>({
           </div>
 
           <Separator
-            className='h-5'
+            className='h-5 max-md:hidden'
             orientation='vertical'
             aria-hidden='true'
           />

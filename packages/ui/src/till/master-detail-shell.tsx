@@ -23,7 +23,7 @@ export type MasterDetailShellProps = {
 
 /**
  * Master–detail till shell: card list + fixed-width preview on desktop;
- * full-screen detail overlay on mobile.
+ * full-screen detail overlay on mobile (the covered master is `inert`).
  */
 export function MasterDetailShell({
   master,
@@ -37,6 +37,12 @@ export function MasterDetailShell({
   className,
   detailClassName,
 }: MasterDetailShellProps) {
+  const masterRef = React.useRef<HTMLDivElement>(null)
+  const covered = isMobile && mobileDetailOpen
+  // Through the DOM: React 18 (peer range) does not support a boolean `inert` prop.
+  React.useEffect(() => {
+    masterRef.current?.toggleAttribute('inert', covered)
+  }, [covered])
   return (
     <div
       className={cn(
@@ -46,7 +52,10 @@ export function MasterDetailShell({
     >
       {toolbar}
       <div className='relative flex min-h-0 flex-1 overflow-hidden'>
-        <div className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'>
+        <div
+          ref={masterRef}
+          className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+        >
           {master}
         </div>
         {!isMobile ? (
@@ -60,13 +69,17 @@ export function MasterDetailShell({
             {detail}
           </aside>
         ) : null}
-        {isMobile && mobileDetailOpen ? (
-          <div className='bg-background absolute inset-0 z-30 flex flex-col'>
-            <div className='border-border flex h-11 shrink-0 items-center border-b px-2'>
+        {covered ? (
+          <div
+            data-surface='cover'
+            className='bg-background absolute inset-0 z-30 flex flex-col'
+          >
+            <div className='border-border flex h-12 shrink-0 items-center border-b px-2'>
               <Button
                 type='button'
                 variant='ghost'
                 size='sm'
+                className='h-11'
                 onClick={onMobileDetailClose}
               >
                 ← {mobileBackLabel}

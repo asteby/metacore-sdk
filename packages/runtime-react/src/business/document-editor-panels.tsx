@@ -55,15 +55,15 @@ export function CollapsibleSection({ title, summary, open, defaultOpen = false, 
                 aria-expanded={isOpen}
                 aria-controls={id}
                 onClick={toggle}
-                className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-sm transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                className="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-3 text-left max-md:min-h-11 max-md:px-3 text-sm transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
-                <span className="font-medium">{title}</span>
+                <span className="font-medium max-md:shrink-0">{title}</span>
                 <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                     {!isOpen && summary && <span className="truncate">{summary}</span>}
                     <ChevronDown className={`size-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} aria-hidden />
                 </span>
             </button>
-            <div id={id} hidden={!isOpen} className="space-y-4 px-4 pb-4">
+            <div id={id} hidden={!isOpen} className="space-y-4 px-4 pb-4 max-md:px-3 max-md:pb-3">
                 {children}
             </div>
         </section>
@@ -81,7 +81,7 @@ export interface PartyCardProps {
 /** Tarjeta compacta de la contraparte: nombre, 3-6 datos clave y estado de crédito. */
 export function PartyCard({ name, rows, credit, fmt, children }: PartyCardProps) {
     return (
-        <div className="rounded-lg bg-muted/40 px-4 py-3 text-sm" data-slot="party-card">
+        <div className="rounded-lg bg-muted/40 px-4 py-3 text-sm max-md:px-3" data-slot="party-card">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 {name && <span className="font-medium">{name}</span>}
                 {credit && (

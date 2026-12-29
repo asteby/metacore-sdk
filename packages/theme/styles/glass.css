@@ -77,6 +77,9 @@
   --surface-panel: var(--card);
   --surface-raised: var(--card);
   --surface-field: var(--glass-field);
+  /* The page tint flattened over the opaque backdrop. Dark needs no copy:
+     both variables are redefined there and --glass-backdrop stays opaque. */
+  --surface-cover: linear-gradient(var(--background), var(--background)), var(--glass-backdrop);
   --border-rim: var(--glass-rim);
   --elevation-raised: var(--glass-highlight), 0 1px 2px oklch(0.25 0.04 260 / 0.06);
   --elevation-panel: var(--glass-highlight), var(--glass-shadow);
@@ -304,6 +307,30 @@
   backdrop-filter: blur(40px) saturate(var(--glass-saturate));
 }
 
+/* ─── Layers that cover content are opaque ───
+ * --background is half transparent here, so a `bg-background` layer painted
+ * over the page would show the page's text through its own. Dialogs, alert
+ * dialogs and sheets match `.bg-background.fixed` too and are excluded: their
+ * rule below only sets background-color, which a gradient left by this
+ * shorthand would hide.
+ */
+[data-ui-theme='glass'] .bg-background:where(.fixed, .sticky, .absolute):where(:not([data-slot='dialog-content'], [data-slot='alert-dialog-content'], [data-slot='sheet-content'])),
+[data-ui-theme='glass'] .bg-card:where(.fixed, .sticky, .absolute),
+[data-ui-theme='glass'] .bg-popover:where(.absolute),
+[data-ui-theme='glass'] [data-surface='cover'] {
+  background: var(--surface-cover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Toasts float over the header. Only the neutral fill: sonner's rich colors
+   (success, error…) have their own opaque one. */
+[data-ui-theme='glass'] [data-sonner-toast][data-styled='true'] {
+  --normal-bg: var(--surface-cover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* ─── Floating layers: dialogs, sheets, menus ─── */
 [data-ui-theme='glass'] [data-slot='dialog-overlay'],
 [data-ui-theme='glass'] [data-slot='alert-dialog-overlay'],
@@ -315,8 +342,10 @@
 
 [data-ui-theme='glass'] [data-slot='dialog-content'],
 [data-ui-theme='glass'] [data-slot='alert-dialog-content'],
-[data-ui-theme='glass'] [data-slot='sheet-content'] {
-  background-color: var(--popover);
+[data-ui-theme='glass'] [data-slot='sheet-content'],
+[data-ui-theme='glass'] [data-slot='responsive-dialog'][data-variant='dialog'] {
+  /* Shorthand: clears the gradient the net rule leaves on responsive-dialog. */
+  background: var(--popover);
   color: var(--popover-foreground);
   border: 1px solid var(--glass-rim);
   box-shadow: var(--glass-highlight), var(--glass-shadow-float);
@@ -326,7 +355,8 @@
 }
 
 [data-ui-theme='glass'] [data-slot='dialog-content'],
-[data-ui-theme='glass'] [data-slot='alert-dialog-content'] {
+[data-ui-theme='glass'] [data-slot='alert-dialog-content'],
+[data-ui-theme='glass'] [data-slot='responsive-dialog'][data-variant='dialog'] {
   border-radius: calc(var(--radius) + 6px);
 }
 
@@ -349,6 +379,39 @@
   border-color: var(--glass-rim);
   box-shadow: var(--glass-highlight), var(--glass-shadow);
   background-clip: padding-box;
+}
+
+/* ─── Phones: every floating layer is opaque ───
+ * On a small screen these layers sit on dense text and the blur is not enough
+ * to separate both. responsive-dialog is listed twice because its dense rule
+ * above has one more attribute; so does the mobile sidebar.
+ */
+@media (max-width: 767px) {
+  [data-ui-theme='glass'] {
+    --glass-overlay: oklch(0.3 0.03 260 / 0.45);
+  }
+
+  [data-ui-theme='glass'] [data-slot='dialog-content'],
+  [data-ui-theme='glass'] [data-slot='alert-dialog-content'],
+  [data-ui-theme='glass'] [data-slot='sheet-content'],
+  [data-ui-theme='glass'] [data-slot='responsive-dialog'],
+  [data-ui-theme='glass'] [data-slot='responsive-dialog'][data-variant='dialog'],
+  [data-ui-theme='glass'] [data-slot='popover-content'],
+  [data-ui-theme='glass'] [data-slot='select-content'],
+  [data-ui-theme='glass'] [data-slot='dropdown-menu-content'],
+  [data-ui-theme='glass'] [data-slot='dropdown-menu-sub-content'],
+  [data-ui-theme='glass'] [data-slot='context-menu-content'],
+  [data-ui-theme='glass'] [data-mobile='true'][data-slot='sidebar'] {
+    background: var(--surface-cover);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* Full-screen dialogs. By attribute: some of them override data-slot. */
+  [data-ui-theme='glass'] [data-mobile-fullscreen] {
+    border-radius: 0;
+    border: 0;
+  }
 }
 
 /* ─── Fields ─── */
@@ -406,9 +469,9 @@
 
 /* Sticky cells (actions column, totals footer) must not show rows through. */
 [data-ui-theme='glass'] [data-slot='table-cell'].sticky {
-  background-color: var(--glass-thead);
-  -webkit-backdrop-filter: blur(16px) saturate(var(--glass-saturate));
-  backdrop-filter: blur(16px) saturate(var(--glass-saturate));
+  background: var(--surface-cover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 /* ─── Without backdrop-filter translucency just muddies text ─── */

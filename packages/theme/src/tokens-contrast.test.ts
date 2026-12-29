@@ -7,59 +7,10 @@
  * extremes of the gradient (bare backdrop and all three blob peaks stacked,
  * no blur). Fails CI when any pair drops below AA.
  */
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { WCAG, composite, contrastRatio, flatten, parseColor, type Rgba } from './contrast.js'
+import { NO_BACKDROP_FILTER, REDUCED_TRANSPARENCY, pageColors, resolver, themeVars, type Vars } from '../test/css.js'
+import { WCAG, composite, contrastRatio, parseColor, type Rgba } from './contrast.js'
 import { chartTokens, colorTokens } from './preset.js'
-
-const stylesDir = resolve(dirname(fileURLToPath(import.meta.url)), '../styles')
-const read = (f: string) => readFileSync(resolve(stylesDir, f), 'utf8')
-const tokensCss = read('tokens.css')
-const glassCss = read('glass.css')
-
-type Vars = Record<string, string>
-
-/** `--x: value;` declarations of the top-level blocks whose selector is exactly `selector`. */
-function blockVars(css: string, selector: string): Vars {
-  const src = css.replace(/\/\*[\s\S]*?\*\//g, '')
-  const out: Vars = {}
-  let from = 0
-  for (;;) {
-    const idx = src.indexOf(`${selector} {`, from)
-    if (idx < 0) break
-    from = idx + 1
-    if (idx > 0 && !/\s/.test(src[idx - 1]!)) continue
-    let depth = 1
-    let j = src.indexOf('{', idx) + 1
-    const start = j
-    while (depth && j < src.length) {
-      if (src[j] === '{') depth++
-      else if (src[j] === '}') depth--
-      j++
-    }
-    for (const m of src.slice(start, j - 1).matchAll(/(--[\w-]+)\s*:\s*([^;{}]+);/g)) {
-      out[m[1]!] = m[2]!.trim().replace(/\s+/g, ' ')
-    }
-  }
-  return out
-}
-
-function resolver(vars: Vars) {
-  const get = (name: string, depth = 0): string => {
-    const v = vars[name]
-    if (v === undefined || depth > 12) throw new Error(`Missing token ${name}`)
-    const ref = /^var\((--[\w-]+)(?:,\s*(.+))?\)$/.exec(v)
-    return ref ? get(ref[1]!, depth + 1) : v
-  }
-  return get
-}
-
-const gradientPeaks = (vars: Vars) =>
-  ['--glass-gradient-1', '--glass-gradient-2', '--glass-gradient-3'].flatMap((k) =>
-    [...(vars[k] ?? '').matchAll(/oklch\([^)]*\)/g)].map((m) => m[0]),
-  )
 
 interface Scenario {
   name: string
@@ -69,17 +20,15 @@ interface Scenario {
   glass: boolean
 }
 
-const rootVars = blockVars(tokensCss, ':root')
-const darkVars = { ...rootVars, ...blockVars(tokensCss, '.dark') }
-const glassLight = { ...rootVars, ...blockVars(glassCss, "[data-ui-theme='glass']") }
-const glassDark = { ...darkVars, ...blockVars(glassCss, "[data-ui-theme='glass']"), ...blockVars(glassCss, ".dark[data-ui-theme='glass']") }
+/*
+ * The glass scenarios measure the pack WITH its two near-opaque fallbacks applied, as this test always has (its parser used
+ * to read those nested blocks too). The default, translucent alphas are not covered here: some pairs are below AA there
+ * (on-tone-muted at 2.2:1 in dark, soft badges at 4.3–4.5:1, widget amber in light). Drop the arguments to see them.
+ */
+const { light: rootVars, dark: darkVars, glassLight, glassDark } = themeVars(NO_BACKDROP_FILTER, REDUCED_TRANSPARENCY)
 
 function scenario(name: string, vars: Vars, glass: boolean): Scenario {
-  const get = resolver(vars)
-  const pages = glass
-    ? [flatten(get('--glass-backdrop')), flatten(get('--glass-backdrop'), ...gradientPeaks(vars))]
-    : [flatten(get('--background'))]
-  return { name, get, pages, glass }
+  return { name, get: resolver(vars), pages: pageColors(vars, glass), glass }
 }
 
 const scenarios = [
