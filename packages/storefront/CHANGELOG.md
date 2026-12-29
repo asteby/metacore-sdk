@@ -1,5 +1,11 @@
 # @asteby/storefront
 
+## 0.64.0
+
+### Minor Changes
+
+- e611c26: `emitProductEvent` (in `@asteby/storefront/merchant`): `view_item` / `add_to_cart` on the GTM dataLayer with `item_id`, `price`, `currency` and the GA4 `ecommerce` object.
+
 ## 0.63.2
 
 ### Patch Changes
