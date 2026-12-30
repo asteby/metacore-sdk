@@ -22,7 +22,9 @@ jobs:
       # by `tsr watch` during dev and not committed. They are private, not
       # published, and already marked `ignore` in the Changesets release
       # pipeline; extending the intent to CI keeps unrelated PRs green.
-      - run: pnpm turbo run build typecheck test --filter=...[origin/main] --filter=!@asteby/metacore-starter-vite --filter=!@asteby/metacore-fullstack-example
+      # Cada vitest ya usa todos los nucleos. Con el valor por defecto de turbo (10 tareas a la vez) las pruebas se
+      # quedaban sin CPU y vencian su tiempo limite en paquetes que el PR no tocaba.
+      - run: pnpm turbo run build typecheck test --concurrency=2 --filter=...[origin/main] --filter=!@asteby/metacore-starter-vite --filter=!@asteby/metacore-fullstack-example
       - run: node --test scripts/publish-staged.test.mjs
       # Sin `.data.data` nuevo: usar @asteby/metacore-lib/envelope.
       - run: node scripts/check-no-data-data.mjs
