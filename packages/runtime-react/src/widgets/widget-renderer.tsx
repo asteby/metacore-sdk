@@ -56,10 +56,15 @@ export function defaultSize(spec: DashboardWidgetSpec): WidgetSize {
     return TALL_KINDS.has(spec.kind) ? 'md' : 'sm'
 }
 
+/** Kinds backed by a chart: unreadable in half a phone row. */
+const CHART_KINDS = new Set(['bar', 'line', 'area', 'pie', 'donut'])
+
 /** Combined col + row span for a widget's grid cell. Row-span drives the
  * height contrast (chart=2, stat=1) that makes the layout feel designed. */
 export function spanClass(spec: DashboardWidgetSpec): string {
-    const col = SIZE_CLASS[defaultSize(spec)]
+    const size = defaultSize(spec)
+    // `sm` charts keep their desktop quarter but take the full row on phones.
+    const col = size === 'sm' && CHART_KINDS.has(spec.kind) ? 'col-span-2 lg:col-span-1' : SIZE_CLASS[size]
     return `${col} ${TALL_KINDS.has(spec.kind) ? 'row-span-2' : 'row-span-1'}`
 }
 

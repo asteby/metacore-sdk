@@ -45,6 +45,9 @@ import { useApi } from './api-context'
 import { useMetadataCache } from './metadata-cache'
 import { cacheScope } from './cache-scope'
 import { OptionsContext } from './options-context'
+import { MobileRecordCardBody, useMobileCardLayout } from './mobile-record-card'
+import { LINE_CARDS_QUERY, useMediaQuery } from './business/use-media-query'
+import { getCreateDefault, isOrgUnmet } from './form-field-visibility'
 import { DynamicForm } from './dynamic-form'
 import { useImageUrl } from './image-url-context'
 import { useTimeZone, useCurrency, useRowCurrency } from './org-runtime-context'
@@ -279,7 +282,7 @@ function OneToManyRelation({
     const scopeCurrency = useCurrency()
     const parentCurrency = useRowCurrency()
     const currency = parentCurrency || scopeCurrency
-    const { i18n } = useTranslation()
+    const { t, i18n } = useTranslation()
     const { getMetadata, setMetadata: cacheMetadata } = useMetadataCache()
     const cachedMeta = getMetadata(model)
     const labels = { ...DEFAULT_STRINGS, ...(strings || {}) }
@@ -451,10 +454,16 @@ function OneToManyRelation({
     const isGallery = !!relationGalleryColumn(metadata)
     const showSearch = !isGallery && (debouncedSearch !== '' || search !== '' || total > REL_PAGE_SIZE)
 
-    const formFields = useMemo(
-        () => deriveRelationFormFields(metadata, foreignKey),
-        [metadata, foreignKey],
-    )
+    const formFields = useMemo(() => {
+        const columns = new Map((metadata?.columns ?? []).map((c) => [c.key, c]))
+        // What the host resolved for the organization travels to the child form too.
+        return deriveRelationFormFields(metadata, foreignKey).map((f) => {
+            const col = columns.get(f.key)
+            const seed = col && getCreateDefault(col)
+            if (!isOrgUnmet(col) && seed === undefined) return f
+            return { ...f, ...(isOrgUnmet(col) ? { org_unmet: true } : {}), ...(seed !== undefined ? { create_default: seed } : {}) }
+        })
+    }, [metadata, foreignKey])
 
     // Ordered view of the loaded rows (also covers the first page, fetched
     // before the metadata told us there is a position column).
@@ -473,6 +482,16 @@ function OneToManyRelation({
         () => relationInitialValues(metadata, parentRecord),
         [metadata, parentRecord],
     )
+    // Values taken from the parent make the form treat the new row as a record,
+    // and `create_default` never fills a record: seed both together.
+    const createSeed = useMemo(() => {
+        if (Object.keys(createInitialValues).length === 0) return undefined
+        const declared = formFields.flatMap((f) => {
+            const seed = f.defaultValue ?? getCreateDefault(f)
+            return seed === undefined ? [] : [[f.key, seed] as const]
+        })
+        return { ...Object.fromEntries(declared), ...createInitialValues }
+    }, [createInitialValues, formFields])
     // Size of the image uploaded in the open form (fills derived width/height).
     const uploadedImageRef = useRef<ImageMeta | null>(null)
     // Rows deleted from the gallery but still undoable.
@@ -542,6 +561,7 @@ function OneToManyRelation({
                         <Button
                             size="sm"
                             variant="ghost"
+                            className="max-sm:size-11"
                             onClick={() => { setEditingRow(row.original); uploadedImageRef.current = null; setFormOpen(true) }}
                             aria-label={labels.editLabel}
                         >
@@ -552,6 +572,7 @@ function OneToManyRelation({
                         <Button
                             size="sm"
                             variant="ghost"
+                            className="max-sm:size-11"
                             onClick={() => setRowToDelete(row.original)}
                             aria-label={labels.removeLabel}
                         >
@@ -569,6 +590,17 @@ function OneToManyRelation({
         columns,
         getCoreRowModel: getCoreRowModel(),
     })
+
+    // Phones: one card per row instead of a wide table with its own scroll.
+    const asCards = useMediaQuery(LINE_CARDS_QUERY)
+    const cardLayout = useMobileCardLayout(visibleColumns, metadata)
+    const [expandedCards, setExpandedCards] = useState<ReadonlySet<string>>(new Set())
+    const toggleCard = (id: string) =>
+        setExpandedCards((prev) => {
+            const next = new Set(prev)
+            if (!next.delete(id)) next.add(id)
+            return next
+        })
 
     const handleSubmit = useCallback(async (values: Record<string, any>) => {
         setSubmitting(true)
@@ -816,7 +848,7 @@ function OneToManyRelation({
     return (
         <div className={className} data-relation-kind={kind} data-relation-model={model}>
             {(labels.title || canCreate || showSearch) && (
-                <div className="flex items-center justify-between gap-2 pb-3">
+                <div className="flex items-center justify-between gap-2 pb-3 max-sm:flex-wrap">
                     {labels.title ? <h3 className="text-sm font-medium">{labels.title}</h3> : <span />}
                     <div className="flex items-center gap-2">
                         {showSearch && (
@@ -826,7 +858,7 @@ function OneToManyRelation({
                                     value={search}
                                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSearch(e.target.value)}
                                     placeholder={labels.searchPlaceholder}
-                                    className="h-8 w-40 ps-7 sm:w-56"
+                                    className="h-8 w-40 ps-7 max-sm:h-11 sm:w-56"
                                 />
                             </div>
                         )}
@@ -834,6 +866,7 @@ function OneToManyRelation({
                             <Button
                                 size="sm"
                                 variant="outline"
+                                className="max-sm:h-11"
                                 onClick={() => { setEditingRow(null); uploadedImageRef.current = null; setFormOpen(true) }}
                             >
                                 <Plus className="h-4 w-4 mr-1" />
@@ -883,6 +916,33 @@ function OneToManyRelation({
                           ? (labels.errorState ?? 'No se pudieron cargar los registros relacionados.')
                           : labels.emptyState}
                 </div>
+            ) : asCards ? (
+                <OptionsContext.Provider value={optionsCtx}>
+                    <div className="flex flex-col gap-2" data-relation-cards="">
+                        {table.getRowModel().rows.map((row: Row<any>, idx: number) => {
+                            const id = String(relationRowKey(row.original, idx, foreignKey))
+                            return (
+                                <div key={id} className="flex flex-col gap-1.5 rounded-lg border bg-card p-3">
+                                    <MobileRecordCardBody
+                                        cells={row.getVisibleCells()}
+                                        layout={cardLayout}
+                                        expanded={expandedCards.has(id)}
+                                        onToggleExpanded={() => toggleCard(id)}
+                                    />
+                                </div>
+                            )
+                        })}
+                        {/* No inner scroll here, so the next page is asked for, not
+                            guessed from a sentinel inside a scroll box. */}
+                        {loadingMore ? (
+                            <Skeleton className="h-11 w-full" />
+                        ) : canLoadMore ? (
+                            <Button variant="outline" className="min-h-11" onClick={() => fetchPage(page + 1, true)}>
+                                {t('dynamic.load_more', { defaultValue: 'Cargar más' })}
+                            </Button>
+                        ) : null}
+                    </div>
+                </OptionsContext.Provider>
             ) : (
                 // Real metadata-driven table — same metacore-ui primitives and
                 // cell renderers as `<DynamicTable>` so headers, money/currency,
@@ -952,7 +1012,10 @@ function OneToManyRelation({
                 {/* Alto acotado al viewport: el cuerpo del form hace scroll y el
                     footer (Guardar) queda fijo, para que un renglón con muchos
                     campos no deje el botón fuera de pantalla. */}
-                <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden">
+                <DialogContent
+                    data-mobile-fullscreen=""
+                    className="max-md:h-dvh max-md:max-h-dvh max-md:w-full max-md:max-w-none max-md:rounded-none max-md:border-0 sm:max-w-none md:max-w-lg md:max-h-[90dvh] flex flex-col overflow-hidden p-4 md:p-6 max-md:pb-[max(1rem,env(safe-area-inset-bottom))]"
+                >
                     <DialogHeader className="shrink-0">
                         <DialogTitle>{editingRow ? labels.editLabel : labels.addLabel}</DialogTitle>
                     </DialogHeader>
@@ -960,7 +1023,7 @@ function OneToManyRelation({
                         key={editingRow ? `edit-${editingRow.id ?? ''}` : 'new'}
                         scrollableBody
                         fields={formFields}
-                        initialValues={editingRow || (Object.keys(createInitialValues).length ? createInitialValues : undefined)}
+                        initialValues={editingRow || createSeed}
                         onFieldMeta={(_key, meta) => { uploadedImageRef.current = meta }}
                         onSubmit={handleSubmit}
                         onCancel={() => { setFormOpen(false); setEditingRow(null); uploadedImageRef.current = null }}

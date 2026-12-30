@@ -49,6 +49,8 @@ export function WidgetCard({
                 // `@container`: the KPI value scales with the card's own width
                 // (2-column phone grids give ~190px cards), see StatWidget.
                 '@container group/widget relative flex h-full flex-col overflow-hidden',
+                // phones: only the header/body padding, not the Card's own on top of it
+                'max-md:gap-1 max-md:py-0',
                 'border-border/60 transition-all duration-200',
                 'hover:border-border hover:ring-1 hover:ring-ring/30 hover:shadow-sm',
                 'motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-500',

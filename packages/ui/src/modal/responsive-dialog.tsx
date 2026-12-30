@@ -156,7 +156,8 @@ function useIsDesktop() {
 
 /**
  * Space the on-screen keyboard takes at the bottom of the layout viewport
- * (`visualViewport`), so a bottom sheet's sticky footer stays above it.
+ * (`visualViewport`), so the sticky footer of a bottom sheet or a fullscreen
+ * dialog stays above it.
  */
 function useKeyboardInset(enabled: boolean) {
   const [inset, setInset] = React.useState(0)
@@ -230,7 +231,12 @@ export function ResponsiveDialog({
   const { t } = useTranslation()
   const isDesktop = useIsDesktop()
   const variant: 'dialog' | 'sheet' | 'fullscreen' = isDesktop ? 'dialog' : mobile
-  const keyboardInset = useKeyboardInset(open && variant === 'sheet')
+  const keyboardInset = useKeyboardInset(open && variant !== 'dialog')
+  const keyboardStyle: React.CSSProperties | null = !keyboardInset
+    ? null
+    : variant === 'sheet'
+      ? { bottom: keyboardInset, maxHeight: `calc(92dvh - ${keyboardInset}px)` }
+      : { height: `calc(100dvh - ${keyboardInset}px)`, maxHeight: `calc(100dvh - ${keyboardInset}px)` }
   const [busy, setBusy] = React.useState<string | null>(null)
   const [confirming, setConfirming] = React.useState<{ action: ResponsiveDialogAction; id: string } | null>(null)
   const contentRef = React.useRef<HTMLDivElement>(null)
@@ -479,7 +485,7 @@ export function ResponsiveDialog({
           onInteractOutside={withGuard(onInteractOutside ?? contentRest.onInteractOutside, guard)}
           onPointerDownOutside={withGuard(onPointerDownOutside ?? contentRest.onPointerDownOutside, guard)}
           onFocusOutside={(e) => guardNestedInlineCreateDismiss(e)}
-          style={{ ...(variant === 'sheet' && keyboardInset ? { bottom: keyboardInset, maxHeight: `calc(92dvh - ${keyboardInset}px)` } : null), ...contentStyle }}
+          style={{ ...keyboardStyle, ...contentStyle }}
           className={cn(
             'bg-background fixed z-50 flex w-full flex-col overflow-hidden shadow-lg outline-none',
             'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',

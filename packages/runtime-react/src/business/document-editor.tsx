@@ -70,6 +70,8 @@ import {
     type PreviewContent,
     type TotalsRow,
 } from './document-editor-panels'
+import { LINE_CARDS_QUERY, useIsPhone, useMediaQuery } from './use-media-query'
+import { useUserEdits } from './use-user-edits'
 import { PaymentAllocator, type PaymentAllocatorValue } from './payment-allocator'
 import { actionErrorBannerMessage, buildFieldDefaults, prefillFromFieldRelationRequest, renderField } from '../action-modal-dispatcher'
 import { extractFieldErrors, localizeFieldErrorMap } from '../server-error'
@@ -95,6 +97,8 @@ export interface DocumentEditorProps {
     initialSource?: { key: string; id: string }
     onSaved?: (record?: unknown) => void
     onCancel: () => void
+    /** Hay captura sin guardar (renglones, encabezado o reparto que cambió la persona): quien lo contiene confirma antes de cerrar. */
+    onDirtyChange?: (dirty: boolean) => void
     searchProducts?: DocumentLinesGridProps['search']
     /**
      * Modelo de catálogo: buscador por defecto y alta/edición del producto
@@ -126,6 +130,7 @@ export function DocumentEditor({
     initialSource,
     onSaved,
     onCancel,
+    onDirtyChange,
     searchProducts,
     productModel,
     productLabelField = 'name',
@@ -181,6 +186,19 @@ export function DocumentEditor({
     const [loadedSource, setLoadedSource] = useState<DocumentFormSource | null>(null)
     const [sourceNote, setSourceNote] = useState<string | undefined>()
     const [sourceSeed, setSourceSeed] = useState<SeedLabel | null>(null)
+    const phone = useIsPhone()
+    const lineCards = useMediaQuery(LINE_CARDS_QUERY)
+    // En teléfono «Cargar desde…» arranca plegado; se abre solo al cargar algo.
+    const [loadFromOpen, setLoadFromOpen] = useState<boolean | null>(null)
+    const edits = useUserEdits()
+    const [linesTouched, setLinesTouched] = useState(false)
+    const headerNow = useRef(header)
+    headerNow.current = header
+    const dirty = (linesTouched && (isAllocation || lines.length > 0)) || edits.changed(header)
+    const dirtySink = useRef(onDirtyChange)
+    dirtySink.current = onDirtyChange
+    useEffect(() => dirtySink.current?.(dirty), [dirty])
+    useEffect(() => () => dirtySink.current?.(false), [])
     const relCache = useRef(new Map<string, Promise<any[]>>())
 
     const taxRate = defaultTaxRate ?? orgTaxRate
@@ -642,7 +660,14 @@ export function DocumentEditor({
 
     // ---- Contribuciones de otros addons -----------------------------------------
     const ctx = useMemo<DocumentEditorContext>(() => ({ kind: type.key, model, values: header, mode: 'create' }), [type.key, model, header])
-    const setValue = useCallback((key: string, value: unknown) => setHeader((h) => (h[key] === value ? h : { ...h, [key]: value })), [])
+    const noteEdit = edits.note
+    const setValue = useCallback(
+        (key: string, value: unknown) => {
+            noteEdit(key, headerNow.current[key])
+            setHeader((h) => (h[key] === value ? h : { ...h, [key]: value }))
+        },
+        [noteEdit],
+    )
     const report = useCallback((key: string, issue: { severity: 'error' | 'warning'; message: string } | null) => {
         setContributed((prev) => {
             const cur = prev[key]
@@ -667,6 +692,7 @@ export function DocumentEditor({
 
     // ---- Render -------------------------------------------------------------------
     const updateField = (key: string, value: any) => {
+        edits.note(key, headerNow.current[key])
         setHeader((h) => ({ ...h, [key]: value }))
         setFieldErrors((prev) => clearFieldErrorTree(prev, key))
     }
@@ -731,7 +757,7 @@ export function DocumentEditor({
         <EditorSection slot="editor-essentials">
             {/* Contraparte + fechas + condiciones en un bloque: tres columnas cuando
                 el contenedor lo permite (la contraparte ocupa dos), una en móvil. */}
-            <div className="@container rounded-xl border bg-card/40 p-4">
+            <div className="@container rounded-xl border bg-card/40 p-4 max-md:border-0 max-md:bg-transparent max-md:p-0">
                 <FieldGrid className="gap-x-4 @2xl:grid-cols-3">
                     {groups.party && fieldCell(groups.party, false, '@2xl:col-span-2')}
                     {groups.essential.map((f) => fieldCell(f))}
@@ -747,71 +773,85 @@ export function DocumentEditor({
         </EditorSection>
     )
 
-    const loadFrom = sources.length > 0 && !isAllocation && (
-        <EditorSection
-            slot="load-from-source"
-            title={t('documentEditor.load_from', { defaultValue: 'Cargar desde…' })}
-            hint={
-                busy === 'source'
-                    ? t('documentEditor.loading_source', { defaultValue: 'Cargando…' })
-                    : sourceNote ?? (sourceId ? undefined : t('documentEditor.load_from_hint', { defaultValue: 'Opcional · precarga contraparte y renglones' }))
-            }
-        >
-            <div className="flex flex-wrap items-center gap-2">
-                {sources.length > 1 && (
-                    <div
-                        role="radiogroup"
-                        aria-label={t('documentEditor.source_kind', { defaultValue: 'Documento de origen' })}
-                        className="inline-flex h-9 shrink-0 items-center gap-0.5 rounded-md border bg-muted/40 p-0.5"
-                    >
-                        {sources.map((s) => (
-                            <button
-                                key={s.key}
-                                type="button"
-                                role="radio"
-                                aria-checked={s.key === sourceKey}
-                                data-source-kind={s.key}
-                                onClick={() => {
-                                    setSourceKey(s.key)
-                                    setSourceId('')
-                                }}
-                                className={`h-full rounded-sm px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-                                    s.key === sourceKey
-                                        ? 'bg-background font-medium text-foreground shadow-xs dark:bg-input/60'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                }`}
-                            >
-                                {tl(s.label)}
-                            </button>
-                        ))}
-                    </div>
-                )}
-                {!activeSource && (
-                    <div
-                        className="flex h-9 min-w-60 flex-1 items-center rounded-md border border-dashed px-3 text-sm text-muted-foreground"
-                        data-slot="source-picker-empty"
-                    >
-                        {t('documentEditor.pick_source_kind', { defaultValue: 'Elige el tipo de documento para buscarlo' })}
-                    </div>
-                )}
-                {activeSource && (
-                    <SourcePicker
-                        key={activeSource.key}
-                        source={activeSource}
-                        value={sourceId}
-                        seed={sourceSeed}
-                        header={header}
-                        label={tl(activeSource.label)}
-                        onPick={(id) => {
-                            setSourceKey(activeSource.key)
-                            setSourceId(id)
-                            if (id) void loadFromSource(activeSource, id)
-                        }}
-                    />
-                )}
-            </div>
-        </EditorSection>
+    const loadFromTitle = t('documentEditor.load_from', { defaultValue: 'Cargar desde…' })
+    const loadFromHint =
+        busy === 'source'
+            ? t('documentEditor.loading_source', { defaultValue: 'Cargando…' })
+            : sourceNote ?? (sourceId ? undefined : t('documentEditor.load_from_hint', { defaultValue: 'Opcional · precarga contraparte y renglones' }))
+    const loadFromBody = sources.length > 0 && !isAllocation && (
+        <div className="flex flex-wrap items-center gap-2">
+            {sources.length > 1 && (
+                <div
+                    role="radiogroup"
+                    aria-label={t('documentEditor.source_kind', { defaultValue: 'Documento de origen' })}
+                    className="inline-flex h-9 shrink-0 max-md:h-11 items-center gap-0.5 rounded-md border bg-muted/40 p-0.5"
+                >
+                    {sources.map((s) => (
+                        <button
+                            key={s.key}
+                            type="button"
+                            role="radio"
+                            aria-checked={s.key === sourceKey}
+                            data-source-kind={s.key}
+                            onClick={() => {
+                                setSourceKey(s.key)
+                                setSourceId('')
+                            }}
+                            className={`h-full rounded-sm px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+                                s.key === sourceKey
+                                    ? 'bg-background font-medium text-foreground shadow-xs dark:bg-input/60'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            {tl(s.label)}
+                        </button>
+                    ))}
+                </div>
+            )}
+            {!activeSource && (
+                <div
+                    className="flex h-9 min-w-60 flex-1 items-center rounded-md border border-dashed px-3 text-sm text-muted-foreground"
+                    data-slot="source-picker-empty"
+                >
+                    {t('documentEditor.pick_source_kind', { defaultValue: 'Elige el tipo de documento para buscarlo' })}
+                </div>
+            )}
+            {activeSource && (
+                <SourcePicker
+                    key={activeSource.key}
+                    source={activeSource}
+                    value={sourceId}
+                    seed={sourceSeed}
+                    header={header}
+                    label={tl(activeSource.label)}
+                    onPick={(id) => {
+                        setSourceKey(activeSource.key)
+                        setSourceId(id)
+                        if (id) setLinesTouched(true)
+                        if (id) void loadFromSource(activeSource, id)
+                    }}
+                />
+            )}
+        </div>
     )
+    const loadFrom =
+        loadFromBody &&
+        (phone ? (
+            <CollapsibleSection
+                slot="load-from-source"
+                title={loadFromTitle}
+                summary={loadFromHint}
+                open={loadFromOpen ?? !!sourceId}
+                onOpenChange={setLoadFromOpen}
+            >
+                {loadFromBody}
+                {loadFromHint && <p className="text-xs text-muted-foreground">{loadFromHint}</p>}
+            </CollapsibleSection>
+        ) : (
+            <EditorSection slot="load-from-source" title={loadFromTitle} hint={loadFromHint}>
+                {loadFromBody}
+            </EditorSection>
+        ))
 
     // Sin renglones todavía: un estado vacío amable en vez de $0.00 en cada fila.
     const noLines = !isAllocation && !!lineCfg && lines.length === 0
@@ -823,7 +863,11 @@ export function DocumentEditor({
     const totalsEmpty = noLines && (
         <div className="flex items-start gap-3 text-sm text-muted-foreground" data-slot="totals-empty">
             <ReceiptText className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <p>{t('documentEditor.totals_empty', { defaultValue: 'Aún no hay renglones. Busca un producto en la tabla para ver el desglose.' })}</p>
+            <p>
+                {lineCards
+                    ? t('documentEditor.totals_empty_phone', { defaultValue: 'Aún no hay renglones. Busca un producto para ver el desglose.' })
+                    : t('documentEditor.totals_empty', { defaultValue: 'Aún no hay renglones. Busca un producto en la tabla para ver el desglose.' })}
+            </p>
         </div>
     )
 
@@ -845,7 +889,10 @@ export function DocumentEditor({
                         documents={openDocs}
                         result={allocation}
                         value={alloc}
-                        onChange={setAlloc}
+                        onChange={(next) => {
+                            setAlloc(next)
+                            setLinesTouched(true)
+                        }}
                         currency={currency}
                         loading={docsLoading}
                         today={today}
@@ -860,6 +907,7 @@ export function DocumentEditor({
                     value={lines}
                     onChange={(next) => {
                         setLines(next)
+                        setLinesTouched(true)
                         setServerIssues([])
                     }}
                     columns={(lineCfg.columns as LineItemsColumn[] | undefined) ?? ['discount', 'tax']}
@@ -948,6 +996,7 @@ export function DocumentEditor({
             data-slot="document-editor"
             data-kind={kind}
             data-layout={fullscreen ? 'fullscreen' : 'dialog'}
+            {...edits.rootProps}
             onKeyDown={(e) => {
                 // ⌘/Ctrl+Enter guarda desde cualquier campo del editor.
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && busy === null) {
@@ -958,7 +1007,7 @@ export function DocumentEditor({
         >
             {fullscreen ? (
                 <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-2 lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6">
-                    <div className="min-w-0 space-y-6" data-slot="editor-main">
+                    <div className="min-w-0 space-y-6 max-md:space-y-4" data-slot="editor-main">
                         <FormErrorBanner message={formError} />
                         {essentials}
                         {loadFrom}
@@ -967,8 +1016,8 @@ export function DocumentEditor({
                         {contributedSections}
                         {notes}
                     </div>
-                    <aside className="mt-6 space-y-4 lg:sticky lg:top-0 lg:mt-0 lg:self-start" data-slot="editor-aside">
-                        <div className="space-y-3 rounded-xl border bg-card/40 p-4">
+                    <aside className="mt-6 space-y-4 max-md:mt-4 lg:sticky lg:top-0 lg:mt-0 lg:self-start" data-slot="editor-aside">
+                        <div className="space-y-3 rounded-xl border bg-card/40 p-4 max-md:p-3">
                             {totalsEmpty}
                             {totalsPanel}
                         </div>
@@ -977,7 +1026,7 @@ export function DocumentEditor({
                     </aside>
                 </div>
             ) : (
-                <div className="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-2">
+                <div className="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 py-2 max-md:space-y-4">
                     <FormErrorBanner message={formError} />
                     {essentials}
                     {loadFrom}
@@ -990,7 +1039,7 @@ export function DocumentEditor({
                 </div>
             )}
 
-            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-4" data-slot="editor-actions">
+            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-4 max-md:gap-3 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pt-3" data-slot="editor-actions">
                 <span className="mr-auto hidden items-center gap-1 text-xs text-muted-foreground sm:inline-flex" data-slot="editor-shortcut">
                     <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.7rem]">{isMac ? '⌘' : 'Ctrl'}</kbd>
                     <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.7rem]">Enter</kbd>
@@ -999,13 +1048,22 @@ export function DocumentEditor({
                 {footerContribs.map(({ id, component: C }) => (
                     <C key={id} {...contribProps} />
                 ))}
-                <Button type="button" variant="ghost" onClick={onCancel} disabled={busy === 'save'}>
+                <Button type="button" variant="ghost" className="max-md:mr-auto max-md:h-11 max-md:px-3" onClick={onCancel} disabled={busy === 'save'}>
                     {t('common.cancel', { defaultValue: 'Cancelar' })}
                 </Button>
-                <Button type="button" data-primary="true" onClick={() => void submit()} disabled={busy !== null}>
-                    {busy === 'save' && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />}
-                    {type.submit_label ? tl(type.submit_label) : t('common.save', { defaultValue: 'Guardar' })}
-                </Button>
+                <div className="flex min-w-0 items-center gap-3">
+                    {/* El total siempre a la vista: en teléfono el bloque de totales queda fuera de pantalla. */}
+                    {phone && (
+                        <span className="min-w-0 text-right leading-tight" data-slot="footer-total">
+                            <span className="block text-xs text-muted-foreground">{t('documentEditor.total', { defaultValue: 'Total' })}</span>
+                            <span className="block text-base font-semibold tabular-nums">{fmt.money(documentTotal)}</span>
+                        </span>
+                    )}
+                    <Button type="button" data-primary="true" className="max-md:h-11" onClick={() => void submit()} disabled={busy !== null}>
+                        {busy === 'save' && <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />}
+                        {type.submit_label ? tl(type.submit_label) : t('common.save', { defaultValue: 'Guardar' })}
+                    </Button>
+                </div>
             </footer>
         </div>
     )

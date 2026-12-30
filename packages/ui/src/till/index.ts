@@ -13,8 +13,10 @@ export {
   type SidePanelResizeHandleProps,
 } from './side-panel-resize-handle'
 export {
+  PRODUCT_TILE_LAYOUTS,
   ProductTile,
   resolveTillImageUrl,
+  type ProductTileLayout,
   type ProductTileProps,
 } from './product-tile'
 export {

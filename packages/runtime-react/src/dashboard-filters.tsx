@@ -204,7 +204,8 @@ export function DashboardFilters({
               : t('dashboardFilters.branchesCount', { count: knownSelected.length, defaultValue: '{{count}} branches' })
 
     const summary = [
-        presetLabel(filter.preset),
+        // The dates say more than "Custom range".
+        filter.preset === 'custom' ? periodText : presetLabel(filter.preset),
         showBranches && knownSelected.length > 0 ? branchSummary : null,
         (filter.compare ?? 'none') !== 'none' ? compareLabelOf(filter.compare!) : null,
     ]
@@ -256,7 +257,7 @@ export function DashboardFilters({
                         type="button"
                         variant="outline"
                         size="sm"
-                        className="min-w-0 flex-1 justify-between md:hidden"
+                        className="h-11 min-w-0 flex-1 justify-between md:hidden"
                         aria-expanded={open}
                         aria-controls={panelId}
                         onClick={() => setOpen((o) => !o)}
@@ -267,6 +268,16 @@ export function DashboardFilters({
                             <span className="truncate">
                                 {t('dashboardFilters.toggleActive', { summary, defaultValue: 'Filters ({{summary}})' })}
                             </span>
+                            {/* Same dates as the status line below, which is only read aloud while folded. */}
+                            {filter.preset !== 'custom' && !open ? (
+                                <span
+                                    aria-hidden="true"
+                                    data-testid="dashboard-filters-toggle-period"
+                                    className="min-w-0 flex-1 truncate text-left text-xs font-normal tabular-nums text-muted-foreground"
+                                >
+                                    {periodText}
+                                </span>
+                            ) : null}
                         </span>
                         <ChevronDown aria-hidden="true" className={cn('transition-transform', open && 'rotate-180')} />
                     </Button>
@@ -279,12 +290,15 @@ export function DashboardFilters({
                         onClick={onRefresh}
                         disabled={refreshing}
                         aria-busy={refreshing}
+                        className={cn(collapsible && 'shrink-0 max-md:size-11 max-md:px-0')}
                         data-testid="dashboard-filters-refresh"
                     >
                         <RefreshCw aria-hidden="true" className={cn(refreshing && 'motion-safe:animate-spin')} />
-                        {refreshing
-                            ? t('dashboardFilters.refreshing', { defaultValue: 'Refreshing…' })
-                            : t('dashboardFilters.refresh', { defaultValue: 'Refresh' })}
+                        <span className={cn(collapsible && 'max-md:sr-only')}>
+                            {refreshing
+                                ? t('dashboardFilters.refreshing', { defaultValue: 'Refreshing…' })
+                                : t('dashboardFilters.refresh', { defaultValue: 'Refresh' })}
+                        </span>
                     </Button>
                 ) : null}
             </div>
@@ -453,7 +467,11 @@ export function DashboardFilters({
             <p
                 role="status"
                 data-testid="dashboard-filters-period"
-                className="text-sm tabular-nums text-muted-foreground md:order-3 md:basis-full"
+                className={cn(
+                    'text-sm tabular-nums text-muted-foreground md:order-3 md:basis-full',
+                    // Phones, folded: the toggle already shows the dates; one row in total.
+                    collapsible && !open && 'max-md:sr-only',
+                )}
             >
                 {t('dashboardFilters.periodLabel', { range: periodText, defaultValue: 'Period: {{range}}' })}
                 {comparedText ? (

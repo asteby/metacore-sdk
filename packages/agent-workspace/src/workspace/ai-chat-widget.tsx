@@ -51,7 +51,7 @@ import { ABY_CHANNEL_ID, consumeTeamDraft, registerAbyWidgetOpener, registerChat
 import { readLastAbySession, readLastChatFocus, rememberAbyFocus, rememberTeamChannel } from '../lib/chat-context'
 import { AbyChatPane } from './aby-chat-pane'
 import { AbyLivePip } from './aby-live-pip'
-import { useDraggableFab } from './use-draggable-fab'
+import { FAB_COVERED_CLASS, useDraggableFab } from './use-draggable-fab'
 import { Mascot } from './mascot'
 import { useMascotFaceStore } from '../lib/mascot-face-store'
 import { AGENT_BAR, AGENT_PANEL } from './agent-surfaces'
@@ -601,7 +601,10 @@ export function AIChatWidget({ fabDefault }: { fabDefault?: FabPosition } = {}) 
           handleOpen()
         }}
         style={fabStyle}
-        className="fixed z-40 flex h-12 w-12 cursor-grab items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 active:scale-95 active:cursor-grabbing"
+        className={cn(
+          'fixed z-40 flex h-12 w-12 cursor-grab items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 active:scale-95 active:cursor-grabbing',
+          FAB_COVERED_CLASS,
+        )}
         title="Chat (arrastrar para mover)"
       >
         <MessagesSquare className="h-6 w-6" />
@@ -636,6 +639,7 @@ export function AIChatWidget({ fabDefault }: { fabDefault?: FabPosition } = {}) 
       style={fabStyle}
       className={cn(
         'fixed z-[45] flex h-12 w-12 cursor-grab items-center justify-center rounded-full shadow-lg transition-transform active:cursor-grabbing',
+        FAB_COVERED_CLASS,
         panelHidden
           ? 'bg-primary text-primary-foreground hover:scale-105 active:scale-95'
           : 'border-2 border-primary bg-card text-primary hover:bg-muted',

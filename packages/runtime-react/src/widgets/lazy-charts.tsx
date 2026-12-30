@@ -29,7 +29,7 @@ function ChartFallback(p: WidgetRenderProps) {
             icon={p.spec.icon}
             accent={p.spec.accent}
         >
-            <div className="h-[190px] w-full animate-pulse rounded-md bg-muted" />
+            <div className="h-[140px] w-full md:h-[190px] animate-pulse rounded-md bg-muted" />
         </WidgetCard>
     )
 }

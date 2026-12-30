@@ -3,6 +3,7 @@
 // two renderers (`dynamic-form.tsx`, `dialogs/dynamic-record.tsx`) share one
 // look for sections and the wizard progress bar.
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
     Collapsible,
     CollapsibleContent,
@@ -21,16 +22,46 @@ import type { FieldGroup } from './form-layout'
  *  - A section whose `collapsed` is defined (true/false) is rendered COLLAPSIBLE,
  *    starting collapsed when `collapsed === true`. A section with no `collapsed`
  *    flag renders as a plain, always-open titled block.
+ *  - With `foldable` (record dialog and DynamicForm) every titled section folds,
+ *    open unless `collapsed === true`.
+ *
+ * Closed content is NOT mounted. The values live in the form, not in the inputs,
+ * so a closed section still validates and submits; but a widget that writes a
+ * value when it mounts does nothing until its section is opened. Do not put such
+ * a field in a section that starts collapsed.
  */
 export function FieldSection({
     group,
     children,
+    foldable = false,
+    startOpen = false,
+    hasError = false,
+    errorSignal = 1,
+    filledCount = 0,
 }: {
     group: FieldGroup<unknown>
     children: React.ReactNode
+    /** Every titled section folds, and a closed one says how much it holds. */
+    foldable?: boolean
+    /** Start open even when `collapsed` (read-only detail with data inside). */
+    startOpen?: boolean
+    /** A field inside is marked: the section opens itself. */
+    hasError?: boolean
+    /** Changes on every failed submit, so a section closed over its error reopens. */
+    errorSignal?: number
+    /** How many fields inside hold data (hint of a closed foldable section). */
+    filledCount?: number
 }) {
-    const collapsible = group.collapsed !== undefined
-    const [open, setOpen] = useState(!group.collapsed)
+    const collapsible = group.collapsed !== undefined || (foldable && !!group.title)
+    const signal = hasError ? errorSignal : 0
+    const [open, setOpen] = useState(!group.collapsed || startOpen || hasError)
+    // Adjusted while rendering (not in an effect) so the marked field is already
+    // mounted when the form looks for it to move the focus.
+    const [seenSignal, setSeenSignal] = useState(signal)
+    if (signal !== seenSignal) {
+        setSeenSignal(signal)
+        if (signal) setOpen(true)
+    }
 
     if (group.isDefault) return <>{children}</>
 
@@ -42,6 +73,7 @@ export function FieldSection({
             {group.description && (
                 <p className="pt-1 text-sm text-muted-foreground">{group.description}</p>
             )}
+            {foldable && !open && filledCount > 0 && <FilledHint count={filledCount} />}
         </div>
     )
 
@@ -60,7 +92,10 @@ export function FieldSection({
                 <Button
                     type="button"
                     variant="ghost"
-                    className="h-auto w-full justify-between px-0 py-1 hover:bg-transparent"
+                    className={
+                        'h-auto w-full justify-between px-0 py-1 hover:bg-transparent' +
+                        (foldable ? ' min-h-11 whitespace-normal' : '')
+                    }
                 >
                     {header}
                     <ChevronDown
@@ -73,6 +108,50 @@ export function FieldSection({
             <CollapsibleContent className="grid gap-3">{children}</CollapsibleContent>
         </Collapsible>
     )
+}
+
+function FilledHint({ count }: { count: number }) {
+    const { t } = useTranslation()
+    return (
+        <p className="truncate pt-1 text-xs font-normal text-muted-foreground">
+            {withCount(t('dynamic.section_filled', { defaultValue: 'Con datos: {{count}}', count }), count)}
+        </p>
+    )
+}
+
+// Without an i18n instance `t` returns the default text uninterpolated.
+const withCount = (text: string, count: number) => text.replace('{{count}}', String(count))
+
+/** The single "Mostrar N campos más" button: brings the fields this organization does not use. */
+export function ShowMoreFieldsButton({ count, onClick }: { count: number; onClick: () => void }) {
+    const { t } = useTranslation()
+    if (count <= 0) return null
+    return (
+        <Button type="button" variant="ghost" className="min-h-11 justify-self-start text-muted-foreground" onClick={onClick}>
+            {withCount(t('dynamic.show_more_fields', { defaultValue: 'Mostrar {{count}} campos más', count }), count)}
+        </Button>
+    )
+}
+
+/**
+ * After a failed submit: scrolls to the first marked field (screen order) and
+ * focuses its control. `attribute` is the one that carries the field key.
+ */
+export function focusFirstMarkedField(
+    root: HTMLElement | null,
+    attribute: string,
+    errors: Record<string, string>,
+): void {
+    if (!root) return
+    const row = Array.from(root.querySelectorAll<HTMLElement>(`[${attribute}]`)).find(
+        (el) => !!errors[el.getAttribute(attribute) ?? ''],
+    )
+    if (!row) return
+    row.scrollIntoView?.({ block: 'center' })
+    const control = Array.from(
+        row.querySelectorAll<HTMLElement>('input, textarea, select, button, [tabindex]:not([tabindex="-1"])'),
+    ).find((el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && (el as HTMLInputElement).type !== 'hidden')
+    control?.focus({ preventScroll: true })
 }
 
 /**

@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { RecordPicker } from '../record-picker'
 import { ProductHitRow, productHitKey, productHitLabel, useProductSearch, type ProductHit } from './product-options'
 import { availableStock, type ProductQuery, type ProductResult, type ProductVariant } from './product-search'
+import { isCoarsePointer } from './use-media-query'
 
 export interface ProductPickerProps {
     /**
@@ -85,7 +86,7 @@ export function ProductPicker({
                 }
             }}
             disabled={disabled}
-            triggerProps={{ autoFocus }}
+            triggerProps={{ autoFocus: autoFocus && !isCoarsePointer() }}
             minListWidth="22rem"
             placeholder={placeholder ?? t('productPicker.placeholder', { defaultValue: 'Producto, medida (205/55R16), SKU o código de barras' })}
             loadingText={t('common.searching', { defaultValue: 'Buscando…' })}

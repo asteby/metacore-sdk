@@ -11,7 +11,8 @@ import { withRelatedRecordActions } from './related-record-action'
 //   * `@/components/dynamic/dynamic-columns` → host-injected via the
 //     `getDynamicColumns` prop (hosts retain ownership because the rendered
 //     column cells are tightly coupled to their design system).
-import { MobileRecordCardBody } from './mobile-record-card'
+import { MobileRecordCardBody, useMobileCardLayout } from './mobile-record-card'
+import { isOrgUnmet, withKeys } from './form-field-visibility'
 import { columnCardRole, orderColumnsByCardRole } from './card-roles'
 import { useEffect, useState, useMemo, useCallback, useRef, type MouseEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -91,7 +92,7 @@ import {
 import { OptionsContext } from './options-context'
 import { RowActionsModelContext } from './row-actions-menu'
 import type { TableMetadata, ApiResponse, ColumnDefinition, ActionDefinition } from './types'
-import { getSearchableColumnKeys } from './column-visibility'
+import { getSearchableColumnKeys, isColumnVisibleInTable } from './column-visibility'
 import { visibleRelationInclude } from './list-include'
 import { useDebouncedValue } from './use-debounced-value'
 import { useCan, usePermissionsActive, useRoleGate, gateTableMetadata, modelCapability } from './permissions-context'
@@ -1596,10 +1597,33 @@ export function DynamicTable({
 
     const filters = useMemo(() => [], [])
 
+    // Columns the organization does not use start hidden and stay in the column
+    // picker; what the user toggles wins.
+    const tableVisibility = useMemo<VisibilityState>(() => {
+        const unmet = ((viewMetadata?.columns ?? []) as ColumnDefinition[]).filter(isOrgUnmet)
+        if (unmet.length === 0) return columnVisibility
+        return { ...Object.fromEntries(unmet.map((c) => [c.key, false])), ...columnVisibility }
+    }, [viewMetadata, columnVisibility])
+
+    // Phone cards: roles guessed from the columns on screen, and which cards the
+    // user unfolded (by row id: a virtualized card unmounts off screen).
+    const cardColumns = useMemo(
+        () =>
+            ((viewMetadata?.columns ?? []) as ColumnDefinition[]).filter(
+                (c) => isColumnVisibleInTable(c) && !effectiveHiddenColumns.includes(c.key) && tableVisibility[c.key] !== false,
+            ),
+        [viewMetadata, effectiveHiddenColumns, tableVisibility],
+    )
+    const cardLayout = useMobileCardLayout(cardColumns, viewMetadata)
+    const [expandedCards, setExpandedCards] = useState<ReadonlySet<string>>(() => new Set())
+    useEffect(() => setExpandedCards(new Set()), [model])
+    const toggleCard = (id: string) =>
+        setExpandedCards((prev) => (prev.has(id) ? new Set([...prev].filter((k) => k !== id)) : withKeys(prev, [id])))
+
     const table = useReactTable({
         data,
         columns,
-        state: { sorting, columnVisibility, rowSelection, columnFilters, globalFilter, pagination },
+        state: { sorting, columnVisibility: tableVisibility, rowSelection, columnFilters, globalFilter, pagination },
         pageCount: Math.ceil(rowCount / pagination.pageSize),
         manualPagination: true,
         manualSorting: true,
@@ -1999,6 +2023,7 @@ export function DynamicTable({
                                         <div
                                             key={row.id}
                                             data-index={virtualRow.index}
+                                            // Observed for size changes: unfolding a card re-measures it.
                                             ref={mobileVirtualizer.measureElement}
                                             data-state={row.getIsSelected() && 'selected'}
                                             className={cn(
@@ -2008,7 +2033,13 @@ export function DynamicTable({
                                             style={{ transform: `translateY(${virtualRow.start}px)` }}
                                             onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                                         >
-                                            <MobileRecordCardBody cells={cells} clickable={!!onRowClick} />
+                                            <MobileRecordCardBody
+                                                cells={cells}
+                                                clickable={!!onRowClick}
+                                                layout={cardLayout}
+                                                expanded={expandedCards.has(row.id)}
+                                                onToggleExpanded={() => toggleCard(row.id)}
+                                            />
                                         </div>
                                     )
                                 })}
@@ -2023,7 +2054,13 @@ export function DynamicTable({
                                     className={cn('flex flex-col gap-1.5 rounded-lg border bg-card p-3 data-[state=selected]:border-primary/40', onRowClick && 'cursor-pointer')}
                                     onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                                 >
-                                    <MobileRecordCardBody cells={cells} clickable={!!onRowClick} />
+                                    <MobileRecordCardBody
+                                        cells={cells}
+                                        clickable={!!onRowClick}
+                                        layout={cardLayout}
+                                        expanded={expandedCards.has(row.id)}
+                                        onToggleExpanded={() => toggleCard(row.id)}
+                                    />
                                 </div>
                             )
                         })

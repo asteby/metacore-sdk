@@ -219,6 +219,8 @@ export interface TableMetadata {
     plural_label?: string
     new_label?: string
     gender?: 'm' | 'f' | 'n'
+    /** Column whose value heads a record (kernel `Model.title_field`), when the host serves it. */
+    title_field?: string
     endpoint: string
     columns: ColumnDefinition[]
     actions: ActionDefinition[]
@@ -627,6 +629,21 @@ export interface ColumnDefinition {
     /** camelCase alias for `visible_when`. */
     visibleWhen?: VisibleWhen
     /**
+     * The host marks what does not apply to this organization (kernel
+     * `visible_for`, resolved server-side). The column
+     * starts hidden and stays available in the column picker. Absent = applies.
+     */
+    org_unmet?: boolean
+    /** camelCase alias for `org_unmet`. */
+    orgUnmet?: boolean
+    /**
+     * Manifest default, served by the host ONLY to seed a new record. Never used
+     * to fill the empty value of a stored one (that is what `defaultValue` does).
+     */
+    create_default?: string | boolean
+    /** camelCase alias for `create_default`. */
+    createDefault?: string | boolean
+    /**
      * Role of the column in the compact record card (mobile list) and a hint for
      * the order of the list columns: title and subtitle lead, status and metrics
      * (figures) close. Absent keeps declared order and plain label/value rows.
@@ -958,6 +975,21 @@ export interface ActionFieldDef {
     visible_when?: VisibleWhen
     /** camelCase alias for `visible_when`. */
     visibleWhen?: VisibleWhen
+    /**
+     * The host marks what does not apply to this organization (kernel
+     * `visible_for`, resolved server-side). The field
+     * hides unless it already holds data; see `form-field-visibility.ts`. Absent = applies.
+     */
+    org_unmet?: boolean
+    /** camelCase alias for `org_unmet`. */
+    orgUnmet?: boolean
+    /**
+     * Manifest default, served by the host ONLY to seed a new record. Never used
+     * to fill the empty value of a stored one (that is what `defaultValue` does).
+     */
+    create_default?: string | boolean
+    /** camelCase alias for `create_default`. */
+    createDefault?: string | boolean
     /**
      * Form-layout membership: the key of the `form_layout` section this field
      * belongs to (kernel PR #230). Absent → the field lands in the default

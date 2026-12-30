@@ -39,6 +39,7 @@ function ChartWidget(p: WidgetRenderProps & { Body: React.ComponentType<ChartBod
         format: p.spec.format,
         locale: p.locale,
         id: p.spec.key,
+        othersLabel: t('dashboardWidget.others', { defaultValue: 'Otros' }),
     }
 
     let body: React.ReactNode

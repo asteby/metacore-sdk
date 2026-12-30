@@ -177,6 +177,46 @@ describe('ResponsiveDialog — phone (< 768px)', () => {
     expect(q('[data-slot=responsive-dialog-more]')).toBeNull()
   })
 
+  it('sheet and fullscreen shrink to stay above the on-screen keyboard', () => {
+    setViewport(false)
+    const real = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+    const vv = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 })
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv })
+    const keyboard = (px: number) =>
+      act(() => {
+        vv.height = window.innerHeight - px
+        vv.dispatchEvent(new Event('resize'))
+      })
+    try {
+      mount(
+        <ResponsiveDialog open onOpenChange={() => {}} title='T' mobile='fullscreen' footer={footer()}>
+          x
+        </ResponsiveDialog>,
+      )
+      const dialog = q('[role=dialog]')!
+      expect(dialog.style.height).toBe('')
+      keyboard(300)
+      expect(dialog.style.height).toBe('calc(100dvh - 300px)')
+      expect(dialog.style.maxHeight).toBe('calc(100dvh - 300px)')
+      keyboard(0)
+      expect(dialog.style.height).toBe('')
+      act(() =>
+        root!.render(
+          <ResponsiveDialog open onOpenChange={() => {}} title='T' footer={footer()}>
+            x
+          </ResponsiveDialog>,
+        ),
+      )
+      keyboard(300)
+      expect(dialog.style.bottom).toBe('300px')
+      expect(dialog.style.maxHeight).toBe('calc(92dvh - 300px)')
+      expect(dialog.style.height).toBe('')
+    } finally {
+      if (real) Object.defineProperty(window, 'visualViewport', real)
+      else delete (window as { visualViewport?: unknown }).visualViewport
+    }
+  })
+
   it('supports fullscreen and dialog on phones', () => {
     setViewport(false)
     mount(<ResponsiveDialog open onOpenChange={() => {}} title='T' mobile='fullscreen' />)

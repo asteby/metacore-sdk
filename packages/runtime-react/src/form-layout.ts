@@ -165,3 +165,53 @@ export function groupFieldsBySection<F extends { section?: string }>(
     }
     return groups
 }
+
+/** Synthetic key of the "Más datos" group. Not a legal section key, so it never collides. */
+export const MORE_FIELDS_KEY = '__more__'
+
+/** A default group with this many fields or fewer is never split. */
+const LONG_FORM_MAX = 12
+/** The first fields, by order, always stay in place. */
+const LONG_FORM_LEAD = 8
+/** Moving fewer than this many fields is not worth a fold. */
+const LONG_FORM_MIN_MOVED = 4
+
+/**
+ * Long-form fallback: which fields of an overlong untitled group go to the
+ * collapsed "Más datos" group. Returns their keys (empty = leave the form as
+ * is). The caller decides ONCE, when the form is seeded, and keeps the answer:
+ * re-deciding on every keystroke would make fields jump under the user.
+ *
+ * Stay in place: the first 8 by order, required fields, and whatever
+ * `staysInPlace` says (baseline data, revealed fields, addon widgets).
+ */
+export function pickMoreFieldKeys<F extends { key: string; required?: boolean }>(
+    groups: FieldGroup<F>[],
+    layout: FormLayout | undefined,
+    staysInPlace: (field: F) => boolean,
+): ReadonlySet<string> {
+    const none = new Set<string>()
+    if (layout?.mode === 'steps') return none
+    const lead = groups.find((g) => g.isDefault)
+    if (!lead || lead.fields.length <= LONG_FORM_MAX) return none
+    const moved = lead.fields.slice(LONG_FORM_LEAD).filter((f) => !f.required && !staysInPlace(f))
+    return moved.length < LONG_FORM_MIN_MOVED ? none : new Set(moved.map((f) => f.key))
+}
+
+/** Applies a {@link pickMoreFieldKeys} decision: the moved fields become a collapsed group right after the default one. */
+export function splitMoreFields<F extends { key: string }>(
+    groups: FieldGroup<F>[],
+    moreKeys: ReadonlySet<string>,
+    title: string,
+): FieldGroup<F>[] {
+    if (moreKeys.size === 0) return groups
+    return groups.flatMap((group) => {
+        if (!group.isDefault) return [group]
+        const kept = group.fields.filter((f) => !moreKeys.has(f.key))
+        const moved = group.fields.filter((f) => moreKeys.has(f.key))
+        const out: FieldGroup<F>[] = []
+        if (kept.length) out.push({ ...group, fields: kept })
+        if (moved.length) out.push({ key: MORE_FIELDS_KEY, title, collapsed: true, isDefault: false, fields: moved })
+        return out
+    })
+}
