@@ -71,7 +71,7 @@
   --glass-field-hover: oklch(1 0 0 / 0.7);
   --glass-overlay: oklch(0.3 0.03 260 / 0.16);
   --glass-row-hover: oklch(1 0 0 / 0.4);
-  --glass-thead: oklch(1 0 0 / 0.62);
+  --glass-thead: oklch(1 0 0 / 0.93);
 
   /* Semantic surfaces (see tokens.css) mapped onto the glass recipe. */
   --surface-panel: var(--card);
@@ -139,7 +139,7 @@
   --glass-field-hover: oklch(1 0 0 / 0.1);
   --glass-overlay: oklch(0.08 0.02 260 / 0.45);
   --glass-row-hover: oklch(1 0 0 / 0.05);
-  --glass-thead: oklch(0.25 0.03 255 / 0.7);
+  --glass-thead: oklch(0.245 0.03 255 / 0.95);
 
   --glass-gradient-1: radial-gradient(42rem 28rem at 8% -8%, oklch(0.45 0.16 250 / 0.7), transparent 70%);
   --glass-gradient-2: radial-gradient(32rem 24rem at 100% 0%, oklch(0.4 0.12 200 / 0.55), transparent 68%);
@@ -153,9 +153,9 @@
 
 /* ─── Blur behind every translucent surface ───
  * A backdrop-filter makes its element the containing block of every
- * position:fixed descendant, the main inset included. A fixed layer rendered
- * inline inside the page (a drag overlay, a full-screen editor, a loading
- * veil) is then placed and clipped by the panel, not the viewport. Render such
+ * position:fixed descendant. A fixed layer rendered inline inside a frosted
+ * card (a drag overlay, a full-screen editor, a loading veil) is then placed
+ * and clipped by the card, not the viewport. Render such
  * layers through a portal to <body>: Radix primitives already do, and
  * @asteby/metacore-runtime-react ships PortalDragOverlay for dnd-kit.
  */
@@ -194,6 +194,36 @@
 
 [data-ui-theme='glass'] [data-slot='sidebar-inner'] {
   overflow: hidden;
+}
+
+/*
+ * ─── Glass inside glass ───
+ * An element with backdrop-filter is a "backdrop root": what is frosted inside
+ * it only sees that element's own content, so the blur is painted over the
+ * sharp text instead of replacing it. The main inset holds the sticky header,
+ * so it leaves its own blur out (all it has behind is the smooth page
+ * gradient). The color boost it gave moves to one layer behind the shell,
+ * applied once. Table cards keep their blur, which is what clips their rounded
+ * corners: their sticky cells rely on a denser fill (--glass-thead) instead.
+ */
+[data-ui-theme='glass'] [data-slot='sidebar-inset'] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-ui-theme='glass'] [data-slot='sidebar-inset'],
+[data-ui-theme='glass'] [data-slot='sidebar-inner'] {
+  --glass-saturate: 1;
+}
+
+[data-ui-theme='glass'] [data-slot='sidebar-wrapper']::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  -webkit-backdrop-filter: saturate(1.8);
+  backdrop-filter: saturate(1.8);
 }
 
 /*

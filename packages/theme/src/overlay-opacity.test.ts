@@ -75,9 +75,11 @@ const GLASS_SLOTS = [
 ]
 
 describe('glass.css overlay rules', () => {
+  const INSET = `${GLASS} [data-slot='sidebar-inset']`
+
   it('only the opt-in layer is opaque', () => {
     const opaque = rules.filter(
-      (r) => r.at !== NO_BACKDROP_FILTER && r.at !== REDUCED_TRANSPARENCY &&
+      (r) => r.at !== NO_BACKDROP_FILTER && r.at !== REDUCED_TRANSPARENCY && r.selectors[0] !== INSET &&
         (Object.entries(r.decls).some(([k, v]) => k !== '--surface-cover' && v.includes('--surface-cover')) || r.decls['backdrop-filter'] === 'none'),
     )
     expect(opaque.map((r) => ({ at: r.at, selectors: r.selectors, decls: r.decls }))).toEqual([
@@ -97,6 +99,16 @@ describe('glass.css overlay rules', () => {
     expect(rules.filter((r) => r.at === PHONE && r.selectors.includes(slot(name)))).toEqual([])
   })
 
+  // A frosted parent leaves the sharp text visible under a frosted child.
+  it('the main panel, which holds the sticky header, has no blur of its own, and stays translucent', () => {
+    const off = rules.filter((r) => r.selectors[0] === INSET && r.decls['backdrop-filter'] === 'none')
+    expect(off.map((r) => ({ selectors: r.selectors, decls: r.decls }))).toEqual([
+      { selectors: [INSET], decls: { '-webkit-backdrop-filter': 'none', 'backdrop-filter': 'none' } },
+    ])
+    const shell = rules.find((r) => r.selectors.includes(`${GLASS} [data-slot='sidebar-wrapper']::before`))!
+    expect(shell.decls).toMatchObject({ position: 'fixed', 'z-index': '-1', 'backdrop-filter': 'saturate(1.8)' })
+  })
+
   it('the page tints keep their transparency', () => {
     const vars = themeVars()
     for (const v of [vars.glassLight, vars.glassDark]) {
@@ -104,7 +116,9 @@ describe('glass.css overlay rules', () => {
     }
   })
 
-  it('sticky table cells are frosted', () => {
+  it('sticky table cells are frosted over a dense fill (their card is frosted too)', () => {
+    const vars = themeVars()
+    for (const v of [vars.glassLight, vars.glassDark]) expect(parseColor(resolver(v)('--glass-thead'))!.a).toBeGreaterThan(0.9)
     const cell = rules.find((r) => r.selectors.includes(`${slot('table-cell')}.sticky`))!
     expect(cell.decls['backdrop-filter']).toContain('blur')
   })
