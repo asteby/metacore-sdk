@@ -1,5 +1,23 @@
 # @asteby/metacore-theme
 
+## 2.43.0
+
+### Minor Changes
+
+- 454da38: glass: layers that cover content are opaque. New `--surface-cover` token (consume it as `background`) and `data-surface="cover"` attribute; `bg-background`/`bg-card` with `fixed`, `sticky` or `absolute`, sticky table cells and neutral toasts use it automatically. Below 768px dialogs, sheets, popovers, selects, menus and the mobile sidebar are opaque too, the light overlay is darker, and `[data-mobile-fullscreen]` drops the rim and radius. On desktop dialogs and menus keep their glass, and `ResponsiveDialog` now gets the same dense glass as `Dialog`.
+
+### Patch Changes
+
+- 454da38: Phones: less covered content.
+
+  - theme: with `glass`, the card of an unstyled custom toast (`toast.custom` with `.bg-card`) is opaque too.
+  - ui: on touch (`pointer: coarse`), `PopoverContent` no longer focuses the search box of a list when it opens, so the on-screen keyboard does not cover the options. A mouse keeps the focus on the box, popovers without a search box are unchanged, and a caller's `preventDefault()` in `onOpenAutoFocus` still wins.
+  - runtime-react: `RecordPicker` and the icon picker follow the same rule, and `ProductPicker` ignores `autoFocus` on touch. Opening a `RecordPicker` with a hardware keyboard still focuses its box.
+  - runtime-react: `DashboardFilters` takes one row on phones while folded: the period dates are inside the toggle and Refresh is icon only. The full period line shows when the filters are open. Desktop is unchanged.
+  - runtime-react: infinite scroll works when the list mounts after its loading skeleton (`DynamicTable`, `DynamicRelation`, Kanban lanes). The observer was created only on the first render.
+  - runtime-react: the empty-totals hint of `DocumentEditor` no longer mentions a table when lines are cards (new text key `documentEditor.totals_empty_phone`).
+  - agent-workspace, ai-chat: the floating chat button stays above `--app-bottombar-h`, and hides below 768px while a `data-surface="cover"` layer or a `data-mobile-fullscreen` dialog is open. `fabStyle.bottom` of `useDraggableFab` is now a CSS string.
+
 ## 2.40.0
 
 ### Minor Changes
