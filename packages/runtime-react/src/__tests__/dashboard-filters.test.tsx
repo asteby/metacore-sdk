@@ -202,6 +202,28 @@ describe('<DashboardFilters>', () => {
         expect(panel.className).not.toMatch(/\bhidden\b/)
     })
 
+    it('phones, folded: one row, with the dates inside the toggle; opening shows the period line', () => {
+        renderI18n(<Harness onRefresh={() => {}} />)
+        const period = screen.getByTestId('dashboard-filters-period')
+        const toggle = screen.getByTestId('dashboard-filters-toggle')
+        const inToggle = screen.getByTestId('dashboard-filters-toggle-period')
+        expect(inToggle.textContent).toBe('01/11/2026 – 20/11/2026')
+        expect(inToggle.className).toMatch(/\btruncate\b/)
+        expect(period.className).toContain('max-md:sr-only')
+        // Icon only below md, still named; every class is scoped to phones.
+        const refresh = screen.getByRole('button', { name: 'Actualizar' })
+        expect(refresh.className).toContain('max-md:size-11')
+        expect(refresh.querySelector('span')!.className).toBe('max-md:sr-only')
+        fireEvent.click(toggle)
+        expect(period.className).not.toContain('sr-only')
+        expect(screen.queryByTestId('dashboard-filters-toggle-period')).toBeNull()
+    })
+
+    it('a custom range names its dates in the toggle', () => {
+        renderI18n(<Harness initial={{ preset: 'custom', from: '2026-11-01', to: '2026-11-09' }} />)
+        expect(screen.getByTestId('dashboard-filters-toggle').textContent).toBe('Filtros (01/11/2026 – 09/11/2026)')
+    })
+
     it('can start expanded and can be non-collapsible', () => {
         const a = renderI18n(<Harness defaultOpen />)
         expect(a.getByTestId('dashboard-filters-toggle').getAttribute('aria-expanded')).toBe('true')

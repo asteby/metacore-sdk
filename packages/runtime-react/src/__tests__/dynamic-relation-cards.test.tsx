@@ -58,3 +58,22 @@ describe('DynamicRelation on phones', () => {
         await waitFor(() => expect(get.mock.calls.some((c) => c[1]?.params?.page === 2)).toBe(true))
     })
 })
+
+describe('DynamicRelation: new row with values taken from the parent', () => {
+    it('still seeds create_default', async () => {
+        const meta = { ...META, columns: [col('invoice_id'), col('sku', { styleConfig: { default_from_parent: 'code' } }), col('track', { create_default: 'none' })] }
+        const post = vi.fn(async (_url: string, _body: any) => ({ data: { success: true, data: { id: 'n' } } }))
+        const get = vi.fn(async (url: string) => ({ data: url.startsWith('/metadata/') ? { success: true, data: meta } : { success: true, data: [], meta: { total: 0 } } }))
+        render(
+            <ApiProvider client={{ get, post, put: vi.fn(), delete: vi.fn() } as never}>
+                <DynamicRelation kind="one_to_many" model="line_item_seeded" foreignKey="invoice_id" parentId="i1" parentRecord={{ id: 'i1', code: 'P-1' }} canCreate />
+            </ApiProvider>,
+        )
+        fireEvent.click(await screen.findByRole('button', { name: /Agregar/ }))
+        await screen.findByRole('dialog')
+        fireEvent.submit(document.querySelector('form')!)
+        const created = () => post.mock.calls.find(([, body]) => body && 'sku' in body)?.[1]
+        await waitFor(() => expect(created()).toBeTruthy())
+        expect(created()).toMatchObject({ sku: 'P-1', track: 'none' })
+    })
+})

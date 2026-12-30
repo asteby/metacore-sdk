@@ -5,7 +5,7 @@
 
 Documents and dashboard on phones.
 
-- Line items: quantity, price, discount and tax accept decimals as they are typed (`12.5` and `12,5`). An emptied field keeps its last value on blur.
+- Line items: quantity, price, discount and tax accept decimals as they are typed (`12.5` and `12,5`). An emptied field goes back to the value it had when the user entered it.
 - Line items render as cards below 640px, with the product search on top and 44px targets. Tapping a card opens the rest of its columns. The table stays from 640px up.
 - `DocumentFormDialog` fills the screen below 768px and asks for confirmation before closing with unsaved lines or header changes. `DocumentEditor` gains the optional `onDirtyChange`.
 - `DocumentEditor` on phones shows the total next to the primary action and starts "Cargar desde…" folded.

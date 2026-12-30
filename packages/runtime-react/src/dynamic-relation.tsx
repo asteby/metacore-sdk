@@ -482,6 +482,16 @@ function OneToManyRelation({
         () => relationInitialValues(metadata, parentRecord),
         [metadata, parentRecord],
     )
+    // Values taken from the parent make the form treat the new row as a record,
+    // and `create_default` never fills a record: seed both together.
+    const createSeed = useMemo(() => {
+        if (Object.keys(createInitialValues).length === 0) return undefined
+        const declared = formFields.flatMap((f) => {
+            const seed = f.defaultValue ?? getCreateDefault(f)
+            return seed === undefined ? [] : [[f.key, seed] as const]
+        })
+        return { ...Object.fromEntries(declared), ...createInitialValues }
+    }, [createInitialValues, formFields])
     // Size of the image uploaded in the open form (fills derived width/height).
     const uploadedImageRef = useRef<ImageMeta | null>(null)
     // Rows deleted from the gallery but still undoable.
@@ -1013,7 +1023,7 @@ function OneToManyRelation({
                         key={editingRow ? `edit-${editingRow.id ?? ''}` : 'new'}
                         scrollableBody
                         fields={formFields}
-                        initialValues={editingRow || (Object.keys(createInitialValues).length ? createInitialValues : undefined)}
+                        initialValues={editingRow || createSeed}
                         onFieldMeta={(_key, meta) => { uploadedImageRef.current = meta }}
                         onSubmit={handleSubmit}
                         onCancel={() => { setFormOpen(false); setEditingRow(null); uploadedImageRef.current = null }}

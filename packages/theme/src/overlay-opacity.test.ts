@@ -122,6 +122,14 @@ describe('glass.css overlay rules', () => {
     for (const r of rules) expect(r.decls['background-color'] ?? '').not.toContain('--surface-cover')
   })
 
+  it('the card of an unstyled custom toast is opaque', () => {
+    const selector = `${GLASS} [data-sonner-toast] .bg-card`
+    const toast = rules.filter((r) => r.selectors.includes(selector))
+    expect(toast.map((r) => ({ at: r.at, decls: r.decls }))).toEqual([{ at: '', decls: COVER }])
+    // More specific than `.bg-card` alone, and after the blur rule anyway.
+    expect(toast[0]!.order).toBeGreaterThan(rules.find((r) => r.selectors.includes(`${GLASS} .bg-card`))!.order)
+  })
+
   it('sticky table cells are opaque', () => {
     expect(rules.find((r) => r.selectors.includes(`${slot('table-cell')}.sticky`))!.decls).toEqual(COVER)
   })

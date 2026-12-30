@@ -138,6 +138,34 @@ describe('useInfiniteScrollSentinel', () => {
         expect(calls).toEqual(['load'])
     })
 
+    it('observes a sentinel that mounts after the skeleton, once, and drops it on unmount', () => {
+        const onLoadMore = vi.fn()
+        function Page({ ready, tick = 0 }: { ready: boolean; tick?: number }) {
+            const { rootRef, sentinelRef } = useInfiniteScrollSentinel({ onLoadMore })
+            if (!ready) return <p>loading</p>
+            return (
+                <div ref={rootRef} data-tick={tick}>
+                    <div ref={sentinelRef} />
+                </div>
+            )
+        }
+        const { rerender, unmount } = render(<Page ready={false} />)
+        expect(observers).toHaveLength(0)
+        rerender(<Page ready />)
+        expect(observers).toHaveLength(1)
+        rerender(<Page ready tick={1} />)
+        expect(observers).toHaveLength(1)
+        observers[0].fire(true)
+        expect(onLoadMore).toHaveBeenCalledTimes(1)
+        // Back to the skeleton (a reload) and again to a new container.
+        rerender(<Page ready={false} />)
+        expect(observers[0].disconnected).toBe(true)
+        rerender(<Page ready />)
+        expect(observers).toHaveLength(2)
+        unmount()
+        expect(observers[1].disconnected).toBe(true)
+    })
+
     it('degrades to a no-op when IntersectionObserver is unavailable', () => {
         delete (globalThis as any).IntersectionObserver
         const onLoadMore = vi.fn()

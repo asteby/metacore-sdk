@@ -331,6 +331,14 @@
   backdrop-filter: none;
 }
 
+/* Custom toasts (toast.custom, `unstyled`) bring their own card inside a bare
+   wrapper, so the rule above never reaches them. */
+[data-ui-theme='glass'] [data-sonner-toast] .bg-card {
+  background: var(--surface-cover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* ─── Floating layers: dialogs, sheets, menus ─── */
 [data-ui-theme='glass'] [data-slot='dialog-overlay'],
 [data-ui-theme='glass'] [data-slot='alert-dialog-overlay'],

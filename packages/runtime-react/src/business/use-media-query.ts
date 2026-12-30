@@ -11,6 +11,9 @@ export const PHONE_QUERY = '(max-width: 767px)'
 const media = (query: string): MediaQueryList | undefined =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : undefined
 
+/** Táctil como puntero principal: enfocar un buscador abre el teclado sobre las opciones. */
+export const isCoarsePointer = (): boolean => media('(pointer: coarse)')?.matches ?? false
+
 export function useMediaQuery(query: string): boolean {
     const subscribe = useCallback(
         (notify: () => void) => {

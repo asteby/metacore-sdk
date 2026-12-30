@@ -1156,6 +1156,11 @@ function DynamicRecordDialogImpl({
     const markFieldErrors = (errors: Record<string, string>) => {
         setFieldErrors(errors)
         setFailedSubmits(n => n + 1)
+        // Wizard: the error may sit in another step, where nobody would see it.
+        if (isSteps && !groups[clampedStep]?.fields.some(f => errors[f.key])) {
+            const at = groups.findIndex(g => g.fields.some(f => errors[f.key]))
+            if (at >= 0) setStepIndex(at)
+        }
     }
     useEffect(() => {
         if (failedSubmits > 0) focusFirstMarkedField(formRef.current, 'data-aby-field', fieldErrors)
@@ -1483,6 +1488,13 @@ function DynamicRecordDialogImpl({
                             given === null ? '' : given ?? field.defaultValue ?? getCreateDefault(field) ?? ''
                     }
                     setBaseline(defaults ?? null)
+                    // A plain `true` never counts as data (it may be a default the
+                    // host did not declare), but here the caller asked for it.
+                    setRevealed(withKeys(
+                        NO_KEYS,
+                        (meta?.fields ?? []).filter(f => isOrgUnmet(f) && defaults?.[f.key] === true &&
+                            !equalsDeclaredDefault(f, true)).map(f => f.key),
+                    ))
                     if (meta) initializeTranslations(meta, initial)
                     else setFormValues(initial)
                     return

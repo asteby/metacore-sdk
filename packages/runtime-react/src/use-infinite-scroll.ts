@@ -68,14 +68,19 @@ export function useInfiniteScrollSentinel<
   cb.current = onLoadMore
   disabledRef.current = disabled
 
+  // The caller may render a skeleton first and mount the scroll container (or
+  // swap it) later, so the nodes are compared after every render and the
+  // observer is rebuilt only when one of them, or the margin, changed.
+  const watched = useRef<{ root: R | null; sentinel: S; margin: number; stop: () => void } | null>(null)
   useEffect(() => {
+    const root = rootRef.current
     const sentinel = sentinelRef.current
-    if (
-      !sentinel ||
-      typeof IntersectionObserver === 'undefined'
-    ) {
-      return
-    }
+    const prev = watched.current
+    if (prev && prev.sentinel === sentinel && prev.root === root && prev.margin === rootMargin) return
+    prev?.stop()
+    watched.current = null
+    intersectingRef.current = false
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -85,12 +90,18 @@ export function useInfiniteScrollSentinel<
           }
         }
       },
-      { root: rootRef.current ?? null, rootMargin: `0px 0px ${rootMargin}px 0px` },
+      { root, rootMargin: `0px 0px ${rootMargin}px 0px` },
     )
     observer.observe(sentinel)
-    return () => observer.disconnect()
-    // Re-create only when the margin changes; onLoadMore/disabled are read live.
-  }, [rootMargin])
+    watched.current = { root, sentinel, margin: rootMargin, stop: () => observer.disconnect() }
+  })
+  useEffect(
+    () => () => {
+      watched.current?.stop()
+      watched.current = null
+    },
+    [],
+  )
 
   // IntersectionObserver only fires on intersection CHANGES. If a loaded page
   // is too short to push the sentinel out of view (small screens, short

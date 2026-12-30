@@ -7,7 +7,7 @@ import { CopilotInbox } from './copilot-inbox'
 import { useCopilot } from './context'
 import { AGENT_FOCUS, AGENT_PANEL } from './surfaces'
 import { useChannels } from './use-channels'
-import { useDraggableFab, type FabPosition } from './use-draggable-fab'
+import { FAB_COVERED_CLASS, useDraggableFab, type FabPosition } from './use-draggable-fab'
 
 const cx = (...c: Array<string | false | undefined>) => c.filter(Boolean).join(' ')
 const TOUCH = 'inline-flex min-h-11 min-w-11 items-center justify-center'
@@ -265,7 +265,7 @@ export function CopilotWidget({
           aria-label={open ? labels.close : labels.open}
           aria-expanded={open}
           ref={fabRef}
-          className={cx('fixed flex size-12 items-center justify-center rounded-full border bg-background shadow-lg', AGENT_FOCUS)}
+          className={cx('fixed flex size-12 items-center justify-center rounded-full border bg-background shadow-lg', FAB_COVERED_CLASS, AGENT_FOCUS)}
           style={{ ...fab.fabStyle, zIndex }}
           onPointerDown={fab.onFabPointerDown}
           onPointerMove={fab.onFabPointerMove}

@@ -23,6 +23,7 @@ import {
 } from '@asteby/metacore-ui/primitives'
 import { DynamicIcon, resolveLucideIconName } from './dynamic-icon'
 import { UploadField } from './upload-field'
+import { isCoarsePointer } from './business/use-media-query'
 import type { ActionFieldDef } from './types'
 
 export interface IconPickerFieldProps {
@@ -160,10 +161,16 @@ export function IconPickerField({ field, value, onChange, iconOnly }: IconPicker
                         align="start"
                         side="bottom"
                         sideOffset={4}
+                        onOpenAutoFocus={(e: Event) => {
+                            // Touch: the keyboard would cover the icons.
+                            if (!isCoarsePointer()) return
+                            e.preventDefault()
+                            ;(e.currentTarget as HTMLElement | null)?.focus({ preventScroll: true })
+                        }}
                     >
                         <div className="shrink-0 p-2">
                             <Input
-                                autoFocus
+                                autoFocus={!isCoarsePointer()}
                                 value={query}
                                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                                     setQuery(e.target.value)

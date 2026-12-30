@@ -50,6 +50,7 @@ import {
 import { splitHighlight } from '@asteby/metacore-ui/lib'
 import { JOINED_TRIGGER_CLASS, RecordPickerAction, hasRecordPickerAction } from './record-picker-actions'
 import { useDebouncedValue } from './use-debounced-value'
+import { isCoarsePointer } from './business/use-media-query'
 
 /**
  * z-index of the portaled list. Dialogs/sheets sit at 50; the list must stay
@@ -401,6 +402,9 @@ export function RecordPicker<T>(props: RecordPickerProps<T>) {
     const triggerRef = useRef<HTMLElement | null>(null)
     const anchorRef = useRef<HTMLDivElement>(null)
     const tabbingRef = useRef(false)
+    const searchRef = useRef<HTMLInputElement>(null)
+    // The list was opened from a (hardware) keyboard, not with a tap.
+    const openedByKeyRef = useRef(false)
 
     // open / query: controlled when the caller passes them.
     const [openState, setOpenState] = useState(false)
@@ -857,6 +861,7 @@ export function RecordPicker<T>(props: RecordPickerProps<T>) {
     // ---- button trigger ---------------------------------------------------
     const onTriggerKeyDown = (e: KeyboardEvent<HTMLElement>) => {
         if (disabled) return
+        openedByKeyRef.current = true
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (multiple && (e.key === 'Enter' || e.key === ' '))) {
             e.preventDefault()
             setOpen(true)
@@ -961,7 +966,12 @@ export function RecordPicker<T>(props: RecordPickerProps<T>) {
     return wrap(
         <div className={rowClass} data-slot={rowSlot}>
             <div className="flex min-w-0 flex-1 items-center">
-              <div className="relative flex min-w-0 flex-1 items-center">
+              <div
+                className="relative flex min-w-0 flex-1 items-center"
+                onPointerDownCapture={() => {
+                    openedByKeyRef.current = false
+                }}
+              >
                 <Popover open={listOpen} onOpenChange={(o) => (disabled ? undefined : setOpen(o))}>
                     <PopoverTrigger asChild>{triggerEl}</PopoverTrigger>
                     <PopoverContent
@@ -971,6 +981,14 @@ export function RecordPicker<T>(props: RecordPickerProps<T>) {
                         className="p-0"
                         data-slot={contentSlot}
                         style={contentStyle}
+                        onOpenAutoFocus={(e) => {
+                            // Touch: focusing the search box raises the keyboard over
+                            // the options, so it waits for a tap on the box.
+                            if (!isCoarsePointer()) return
+                            e.preventDefault()
+                            const target = openedByKeyRef.current ? searchRef.current : (e.currentTarget as HTMLElement | null)
+                            target?.focus({ preventScroll: true })
+                        }}
                         onCloseAutoFocus={(e) => {
                             if (!tabbingRef.current) return
                             tabbingRef.current = false
@@ -981,6 +999,7 @@ export function RecordPicker<T>(props: RecordPickerProps<T>) {
                         <div className="flex h-10 items-center gap-2 border-b px-3" data-slot="record-picker-search">
                             <Search className="size-4 shrink-0 opacity-50" aria-hidden />
                             <input
+                                ref={searchRef}
                                 role="combobox"
                                 aria-expanded={listOpen}
                                 aria-controls={listId}

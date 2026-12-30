@@ -72,7 +72,7 @@ export function AbyLivePip({
   if (!show) return null
 
   return (
-    <div className='fixed bottom-6 right-6 z-40 flex max-w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2'>
+    <div className='fixed bottom-[max(1.5rem,calc(var(--app-bottombar-h,0px)+1rem))] right-6 z-40 flex max-w-[min(22rem,calc(100vw-2rem))] flex-col items-end gap-2'>
       {pendingProposal ? (
         <div className='w-full rounded-xl border border-border/80 bg-card/95 p-2.5 shadow-xl backdrop-blur-md'>
           <p className='mb-2 truncate text-xs font-semibold'>{pendingProposal.title}</p>

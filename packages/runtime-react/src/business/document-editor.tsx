@@ -70,7 +70,7 @@ import {
     type PreviewContent,
     type TotalsRow,
 } from './document-editor-panels'
-import { useIsPhone } from './use-media-query'
+import { LINE_CARDS_QUERY, useIsPhone, useMediaQuery } from './use-media-query'
 import { useUserEdits } from './use-user-edits'
 import { PaymentAllocator, type PaymentAllocatorValue } from './payment-allocator'
 import { actionErrorBannerMessage, buildFieldDefaults, prefillFromFieldRelationRequest, renderField } from '../action-modal-dispatcher'
@@ -187,6 +187,7 @@ export function DocumentEditor({
     const [sourceNote, setSourceNote] = useState<string | undefined>()
     const [sourceSeed, setSourceSeed] = useState<SeedLabel | null>(null)
     const phone = useIsPhone()
+    const lineCards = useMediaQuery(LINE_CARDS_QUERY)
     // En teléfono «Cargar desde…» arranca plegado; se abre solo al cargar algo.
     const [loadFromOpen, setLoadFromOpen] = useState<boolean | null>(null)
     const edits = useUserEdits()
@@ -862,7 +863,11 @@ export function DocumentEditor({
     const totalsEmpty = noLines && (
         <div className="flex items-start gap-3 text-sm text-muted-foreground" data-slot="totals-empty">
             <ReceiptText className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <p>{t('documentEditor.totals_empty', { defaultValue: 'Aún no hay renglones. Busca un producto en la tabla para ver el desglose.' })}</p>
+            <p>
+                {lineCards
+                    ? t('documentEditor.totals_empty_phone', { defaultValue: 'Aún no hay renglones. Busca un producto para ver el desglose.' })
+                    : t('documentEditor.totals_empty', { defaultValue: 'Aún no hay renglones. Busca un producto en la tabla para ver el desglose.' })}
+            </p>
         </div>
     )
 

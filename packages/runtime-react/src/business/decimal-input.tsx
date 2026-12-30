@@ -6,12 +6,13 @@ import { Input } from '@asteby/metacore-ui'
 
 /**
  * Texto → número, con coma o punto decimal (`12,5`, `12.5`, `1,234.50`,
- * `1.234,50`). `null` si está vacío, a medias (`-`) o no es un número.
+ * `1.234,50`, `1,234,567`). `null` si está vacío, a medias (`-`) o no es un número.
  */
 export function parseDecimal(text: string): number | null {
     let s = text.trim()
-    if (/^-?\d{1,3}(,\d{3})+\.\d*$/.test(s)) s = s.replace(/,/g, '')
-    else if (/^-?\d{1,3}(\.\d{3})+,\d*$/.test(s)) s = s.replace(/\./g, '')
+    // Un solo grupo sin decimales (`1,234`) se lee como decimal; dos o más, como miles.
+    if (/^-?\d{1,3}((,\d{3})+\.\d*|(,\d{3}){2,})$/.test(s)) s = s.replace(/,/g, '')
+    else if (/^-?\d{1,3}((\.\d{3})+,\d*|(\.\d{3}){2,})$/.test(s)) s = s.replace(/\./g, '')
     s = s.replace(',', '.')
     return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null
 }
@@ -20,7 +21,10 @@ const show = (n: number): string => (Number.isFinite(n) ? String(n) : '')
 
 export interface DecimalInputProps extends Omit<ComponentProps<typeof Input>, 'value' | 'defaultValue' | 'onChange' | 'type' | 'inputMode'> {
     value: number
-    /** Solo números completos: un campo vacío o a medias no emite nada. */
+    /**
+     * Solo números completos. Un campo vacío o a medias equivale al valor que
+     * había al entrar: borrar «150» tecla a tecla no deja «1».
+     */
     onValueChange: (value: number) => void
     /** Límite de captura (tope, no negativos). Si lo cambia, el texto muestra el resultado. */
     clamp?: (value: number) => number
@@ -29,7 +33,10 @@ export interface DecimalInputProps extends Omit<ComponentProps<typeof Input>, 'v
 export function DecimalInput({ value, onValueChange, clamp, onFocus, onBlur, onKeyDown, ...props }: DecimalInputProps) {
     /** Texto a medio escribir; `null` = se muestra `value`. */
     const [draft, setDraft] = useState<string | null>(null)
-    const input = useRef<HTMLInputElement | null>(null)
+    // Con un ref booleano y no con el nodo: en React 18 `Input` no recibe `ref`.
+    const focused = useRef(false)
+    /** Valor al entrar al campo (o el último que llegó de fuera). */
+    const start = useRef(value)
     const seen = useRef(value)
     const emitted = useRef(false)
 
@@ -40,7 +47,9 @@ export function DecimalInput({ value, onValueChange, clamp, onFocus, onBlur, onK
         emitted.current = false
         if (Object.is(seen.current, value)) return
         seen.current = value
-        if (!echo || document.activeElement !== input.current) setDraft(null)
+        if (echo && focused.current) return
+        start.current = value
+        setDraft(null)
     })
 
     const read = (text: string) => {
@@ -52,27 +61,30 @@ export function DecimalInput({ value, onValueChange, clamp, onFocus, onBlur, onK
     const type = (text: string) => {
         const { next, clamped } = read(text)
         setDraft(clamped && next != null ? show(next) : text)
-        if (next == null || Object.is(next, value)) return
+        const out = next ?? start.current
+        if (Object.is(out, value)) return
         emitted.current = true
-        onValueChange(next)
+        onValueChange(out)
     }
 
     return (
         <Input
             {...props}
-            ref={input}
             type="text"
             inputMode="decimal"
             autoComplete="off"
             value={draft ?? show(value)}
             onChange={(e) => type(e.target.value)}
             onFocus={(e) => {
+                focused.current = true
+                start.current = value
                 e.target.select()
                 onFocus?.(e)
             }}
             onBlur={(e) => {
                 // Lo válido ya se emitió: aquí solo se normaliza («12,» → 12) o,
-                // si quedó vacío o a medias, vuelve el último valor.
+                // si quedó vacío o a medias, se ve el valor que había al entrar.
+                focused.current = false
                 setDraft(null)
                 onBlur?.(e)
             }}
@@ -84,6 +96,7 @@ export function DecimalInput({ value, onValueChange, clamp, onFocus, onBlur, onK
                         emitted.current = true
                         onValueChange(next)
                     }
+                    start.current = next ?? start.current
                     setDraft(null)
                 }
                 onKeyDown?.(e)

@@ -150,6 +150,19 @@ function seedMoreKeys(
     )
 }
 
+/** Options a STATIC select offers under the current values; undefined for any other field. */
+function staticSelectOptions(field: ActionFieldDef, values: Record<string, any> | undefined) {
+    return resolveWidget(field) === 'select' && !field.ref && Array.isArray(field.options)
+        ? applyOptionWhen(field.options, values, getDependsOn(field))
+        : undefined
+}
+
+const offers = (options: { value: unknown }[], value: unknown) => options.some((o) => String(o.value) === String(value))
+
+/** A select with no option left is not painted (see FieldRow), so it cannot be required. */
+const gateFields = (fields: ActionFieldDef[], values: Record<string, any>): ActionFieldDef[] =>
+    fields.map((f) => (f.required && staticSelectOptions(f, values)?.length === 0 ? { ...f, required: false } : f))
+
 const isReadonlyField = (f: ActionFieldDef) =>
     !!(f as { readonly?: boolean; readOnly?: boolean }).readonly ||
     !!(f as { readonly?: boolean; readOnly?: boolean }).readOnly
@@ -175,6 +188,11 @@ export function DynamicForm({
     const markErrors = (next: Record<string, string>) => {
         setErrors(next)
         setFailedSubmits((n) => n + 1)
+        // Wizard: the error may sit in another step, where nobody would see it.
+        if (isSteps && !groups[stepIndex]?.fields.some((f) => next[f.key])) {
+            const at = groups.findIndex((g) => g.fields.some((f) => next[f.key]))
+            if (at >= 0) setStepIndex(at)
+        }
     }
     useEffect(() => {
         if (failedSubmits > 0) focusFirstMarkedField(formRef.current, 'data-form-field', errors)
@@ -217,7 +235,7 @@ export function DynamicForm({
         return { visibleFields: visible, orgHiddenCount: all.length - visible.length }
     }, [editableFields, values, formLayout, initialValues, revealed, showOrgUnmet])
 
-    const schema = useMemo(() => buildZodSchema(visibleFields), [visibleFields])
+    const schema = useMemo(() => buildZodSchema(gateFields(visibleFields, values)), [visibleFields, values])
 
     // Line-items fields carrying a balance rule gate submit: an unbalanced entry
     // (Σdebit ≠ Σcredit, or all-zero when require_nonzero) can't be saved. This
@@ -270,6 +288,22 @@ export function DynamicForm({
         setValues((prev: Record<string, any>) => ({ ...prev, [k]: v }))
     }
 
+    // FieldRow clears an option its sibling no longer allows, but a field in a
+    // closed section (or another step) is not mounted: do it here too. Only when
+    // an edit made it invalid; a stored value is never cleared out of sight.
+    const prevValues = useRef(values)
+    useEffect(() => {
+        const before = prevValues.current
+        prevValues.current = values
+        if (before === values || touched.current.size === 0) return
+        for (const f of visibleFields) {
+            const value = values[f.key]
+            if (!value || before[f.key] !== value) continue
+            const now = staticSelectOptions(f, values)
+            if (now && !offers(now, value) && offers(staticSelectOptions(f, before)!, value)) update(f.key, '')
+        }
+    }, [values, visibleFields])
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         if (balanceBlocked) return
@@ -314,6 +348,7 @@ export function DynamicForm({
 
     // Writes that do not come from typing: the fields show, so their value is seen and submitted.
     const patchValues = (patch: Record<string, any>) => {
+        for (const k of Object.keys(patch)) touched.current.add(k)
         setValues((prev: Record<string, any>) => ({ ...prev, ...patch }))
         setRevealed((prev) => withKeys(prev, Object.keys(patch)))
     }
@@ -353,7 +388,7 @@ export function DynamicForm({
         const isLast = stepIndex === groups.length - 1
 
         const goNext = () => {
-            const stepSchema = buildZodSchema(step.fields)
+            const stepSchema = buildZodSchema(gateFields(step.fields, values))
             const result = stepSchema.safeParse(values)
             if (!result.success) {
                 const next: Record<string, string> = {}
@@ -478,17 +513,14 @@ interface FieldRowProps extends FieldRendererProps {
 function FieldRow({ field, value, onChange, values, error, initialValues, onFieldMeta, setValues }: FieldRowProps) {
     // Único por instancia: dos formularios montados con el mismo campo no chocan.
     const labelId = `${useId()}-label`
-    const isStaticSelect =
-        resolveWidget(field) === 'select' && !field.ref && Array.isArray(field.options)
-    const effectiveOptions = isStaticSelect
-        ? applyOptionWhen(field.options, values, getDependsOn(field))
-        : undefined
+    const effectiveOptions = staticSelectOptions(field, values)
+    const isStaticSelect = effectiveOptions !== undefined
 
     // Reset a selection that the current sibling value no longer permits (e.g.
     // the parent switched away from the value that made this option valid).
     useEffect(() => {
         if (!isStaticSelect || !effectiveOptions) return
-        if (value && !effectiveOptions.some((o) => String(o.value) === String(value))) {
+        if (value && !offers(effectiveOptions, value)) {
             onChange('')
         }
     }, [isStaticSelect, effectiveOptions, value, onChange])

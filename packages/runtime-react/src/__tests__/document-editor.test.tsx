@@ -420,3 +420,20 @@ describe('DocumentEditor — nota de crédito desde la factura (retest Pitsline 
         expect(screen.queryByDisplayValue('0')).toBeNull()
     })
 })
+
+describe('DocumentEditor — sin renglones', () => {
+    const hint = () => document.querySelector('[data-slot="totals-empty"]')!.textContent
+    it('en escritorio la pista señala la tabla; en teléfono (tarjetas) no la menciona', () => {
+        renderEditor(invoice, makeApi(), { fullscreen: true })
+        expect(hint()).toContain('en la tabla')
+        cleanup()
+        const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+            (query: string) =>
+                ({ matches: 390 <= Number(/max-width:\s*(\d+)px/.exec(query)?.[1] ?? 0), media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+        )
+        renderEditor(invoice, makeApi(), { fullscreen: true })
+        expect(hint()).toContain('Busca un producto')
+        expect(hint()).not.toMatch(/tabla/i)
+        media.mockRestore()
+    })
+})

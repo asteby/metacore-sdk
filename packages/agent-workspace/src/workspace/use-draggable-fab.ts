@@ -10,6 +10,14 @@ const MARGIN = 16
 /** App header (sticky h-16) — keep chat panel below it. */
 const HEADER_RESERVE = 64
 
+/**
+ * Phones: hide the button while a layer covers the page (full-screen dialog,
+ * `data-surface="cover"`). Sticky covers are page chrome, not layers. One
+ * literal string: Tailwind reads it from the built file.
+ */
+export const FAB_COVERED_CLASS =
+  'max-md:[body:has([data-mobile-fullscreen],[data-surface=cover]:not(.sticky))_&]:hidden'
+
 export type FabPosition = { bottom: number; right: number }
 
 export type PanelLayout = {
@@ -209,7 +217,8 @@ export function useDraggableFab(defaultPos: FabPosition = { bottom: 24, right: 2
 
   const fabStyle = useMemo(
     () => ({
-      bottom: pos.bottom,
+      // Never on top of the host's bottom dock (0 when there is none).
+      bottom: `max(${pos.bottom}px, calc(var(--app-bottombar-h, 0px) + ${MARGIN}px))`,
       right: pos.right,
       touchAction: 'none' as const,
     }),
