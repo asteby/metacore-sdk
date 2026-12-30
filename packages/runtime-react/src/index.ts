@@ -63,9 +63,10 @@ export {
     lineItemErrorsFor,
 } from './field-validation-ui'
 export * from './dynamic-table'
+// The board loads on first use; only its pure helpers travel in the index.
+export { DynamicKanban } from './lazy-heavy'
+export type { DynamicKanbanProps } from './dynamic-kanban'
 export {
-    DynamicKanban,
-    type DynamicKanbanProps,
     deriveStages,
     groupByStage,
     isTransitionAllowed,
@@ -82,7 +83,7 @@ export {
     isEmptyCardValue,
     nextLaneCoordinates,
     UNASSIGNED_LANE,
-} from './dynamic-kanban'
+} from './kanban-helpers'
 export { PortalDragOverlay, type PortalDragOverlayProps } from './portal-drag-overlay'
 export {
     useStageAutomations,
