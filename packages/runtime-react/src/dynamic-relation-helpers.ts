@@ -1,7 +1,7 @@
 // Pure helpers for DynamicRelation. Live in their own module so unit tests
 // run in node (no DOM, no metacore-ui primitives) and consumers can reuse the
 // URL/payload conventions outside the component.
-import type { ActionFieldDef, ColumnDefinition, TableMetadata } from './types'
+import type { ActionFieldDef, ColumnDefinition, RelationMeta, TableMetadata } from './types'
 import { isNilUuid } from './nil-uuid'
 import { humanizeToken } from './dynamic-columns-helpers'
 
@@ -578,4 +578,37 @@ export function galleryLeadImage(
     const raw = parent[field]
     const url = typeof raw === 'string' ? raw.trim() : ''
     return url || undefined
+}
+
+/**
+ * Merges a relation's static `scope` with its foreign-key entry into the flat
+ * `filters` map `<DynamicRelation>` expects. The FK is included so a panel that
+ * only consumes `filters` (rather than the dedicated `foreignKey` prop) stays
+ * correctly scoped; `<DynamicRelation>` already de-dups the FK so passing it in
+ * both places is safe.
+ */
+export function buildRelationFilters(
+    relation: Pick<RelationMeta, 'foreign_key' | 'scope'>,
+    parentId: string | number,
+): Record<string, string> {
+    const out: Record<string, string> = {}
+    if (relation.scope) {
+        for (const [k, v] of Object.entries(relation.scope)) {
+            if (!k || v === undefined || v === null) continue
+            out[k] = String(v)
+        }
+    }
+    if (relation.foreign_key) out[relation.foreign_key] = String(parentId)
+    return out
+}
+
+/**
+ * ¿La relación es de COMPOSICIÓN (embebible en un modal)? Solo `embed: true`
+ * califica: la ausencia del flag — un kernel viejo que todavía no lo sirve —
+ * significa NO embeber, que es el lado seguro (el costo de un falso negativo
+ * es un panel de menos en el modal; el de un falso positivo, miles de filas
+ * dentro de un formulario).
+ */
+export function isEmbedded(rel: Pick<RelationMeta, 'embed'>): boolean {
+    return rel.embed === true
 }

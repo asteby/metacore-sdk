@@ -11,7 +11,7 @@ import { withRelatedRecordActions } from './related-record-action'
 //   * `@/components/dynamic/dynamic-columns` → host-injected via the
 //     `getDynamicColumns` prop (hosts retain ownership because the rendered
 //     column cells are tightly coupled to their design system).
-import { MobileRecordCardBody, useMobileCardLayout } from './mobile-record-card'
+import { MobileRecordCardBody, cardCells, useMobileCardLayout } from './mobile-record-card'
 import { isOrgUnmet, withKeys } from './form-field-visibility'
 import { columnCardRole, orderColumnsByCardRole } from './card-roles'
 import { useEffect, useState, useMemo, useCallback, useRef, type MouseEvent, type ReactNode } from 'react'
@@ -23,6 +23,7 @@ import type { DateRange } from 'react-day-picker'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
     type SortingState,
+    type OnChangeFn,
     type VisibilityState,
     type ColumnFiltersState,
     type PaginationState,
@@ -92,7 +93,10 @@ import {
 import { OptionsContext } from './options-context'
 import { RowActionsModelContext } from './row-actions-menu'
 import type { TableMetadata, ApiResponse, ColumnDefinition, ActionDefinition } from './types'
-import { getSearchableColumnKeys, isColumnVisibleInTable } from './column-visibility'
+import { getSearchableColumnKeys, isColumnVisibleInTable, viewOffColumnKeys } from './column-visibility'
+import { hasViewProfile, sortByViewOrder, viewLevel } from './view-levels'
+import { changedColumns, useColumnChoice } from './table-column-choice'
+import { useBundledTranslation, type TranslationBundles } from './bundled-translation'
 import { visibleRelationInclude } from './list-include'
 import { useDebouncedValue } from './use-debounced-value'
 import { useCan, usePermissionsActive, useRoleGate, gateTableMetadata, modelCapability } from './permissions-context'
@@ -185,6 +189,11 @@ function writeTableDataCache(key: string, rows: any[], rowCount: number): void {
 // reloads. localStorage ON PURPOSE (unlike the row-data cache above): a page
 // size is a UI preference, not org/user-scoped data, so outliving the tab is
 // desired. Keyed by model.
+const RESET_COLUMNS_TEXTS: TranslationBundles = {
+    es: { 'viewProfile.resetColumns': 'Restablecer columnas' },
+    en: { 'viewProfile.resetColumns': 'Reset columns' },
+}
+
 const TBL_PAGE_SIZE_PREFIX = 'mc:tbl:pageSize:v1'
 
 function readStoredPageSize(model: string): number | null {
@@ -530,11 +539,9 @@ export function DynamicTable({
         if (enableUrlSync && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('sortBy')) return []
         return [{ id: defaultSort.id, desc: defaultSort.desc ?? false }]
     })
-    const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(() => {
-        const initial: VisibilityState = {}
-        hiddenColumns.forEach(col => { initial[col] = false })
-        return initial
-    })
+    // What this person shows or hides here; kept between visits.
+    const { choice: columnChoice, save: saveColumnChoice, reset: resetColumnChoice } = useColumnChoice(model)
+    const hasColumnChoice = Object.keys(columnChoice).length > 0
     const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
     // The user's persisted page-size preference for this table (pages mode).
     // Read once at mount; a URL `per_page` still wins over it (deep-links stay
@@ -1001,11 +1008,12 @@ export function DynamicTable({
     }, [metadata, viewMetadata, listScopeValues])
 
     const effectiveHiddenColumns = useMemo(() => {
-        if (scopeHiddenColumns.length === 0) return hiddenColumns
-        const set = new Set(hiddenColumns)
-        for (const k of scopeHiddenColumns) set.add(k)
-        return Array.from(set)
-    }, [hiddenColumns, scopeHiddenColumns])
+        // Off for this organization, in the list and in its cards: no column, no
+        // entry in the column chooser, no filter.
+        const off = viewOffColumnKeys(viewMetadata ?? metadata)
+        if (scopeHiddenColumns.length === 0 && off.length === 0) return hiddenColumns
+        return Array.from(new Set([...hiddenColumns, ...scopeHiddenColumns, ...off]))
+    }, [hiddenColumns, scopeHiddenColumns, viewMetadata, metadata])
 
     const relationInclude = useMemo(
         () => visibleRelationInclude(metadata?.columns, effectiveHiddenColumns),
@@ -1473,6 +1481,7 @@ export function DynamicTable({
             if (!c.filterable || map.has(c.key)) continue
             if (defaultFilters && c.key in defaultFilters) continue
             if (effectiveHiddenColumns.includes(c.key)) continue
+            if (hasViewProfile(metadata) && viewLevel(c, 'table', metadata) === 'off') continue
             const hasStaticOptions = (c.options?.length ?? 0) > 0
             const hasEndpoint = !!c.searchEndpoint
             const isRelation = !!c.ref || c.filterType === 'dynamic_select'
@@ -1554,6 +1563,18 @@ export function DynamicTable({
         prefetchFacets(facetFieldsSig.split('|'))
     }, [facetFieldsSig, prefetchFacets])
 
+    // Off in the table but on the card: the column exists only for the card.
+    const tableOffKeys = useMemo<ReadonlySet<string>>(
+        () =>
+            new Set(
+                hasViewProfile(viewMetadata)
+                    ? (viewMetadata?.columns ?? []).filter((c) => viewLevel(c, 'table', viewMetadata) === 'off').map((c) => c.key)
+                    : [],
+            ),
+        [viewMetadata],
+    )
+    const resetColumnsLabel = useBundledTranslation(RESET_COLUMNS_TEXTS).t('viewProfile.resetColumns')
+
     const columns = useMemo(() => {
         if (!viewMetadata) return []
         // Row-action column only renders per-row actions. Table-level placements
@@ -1589,28 +1610,50 @@ export function DynamicTable({
         const withRole = otherCols.map((c: ColumnDef<any>) => {
             const role = roleByKey.get(c.id as string)
             const meta = c.meta as { cardRole?: string } | undefined
-            return role && !meta?.cardRole ? ({ ...c, meta: { ...meta, cardRole: role } } as ColumnDef<any>) : c
+            // On the card but off in the table: never offered as a column.
+            const cardOnly = tableOffKeys.has(c.id as string) ? { enableHiding: false } : undefined
+            const extra = {
+                ...(role && !meta?.cardRole ? { cardRole: role } : {}),
+                ...(hasColumnChoice ? { onResetColumns: resetColumnChoice, resetColumnsLabel } : {}),
+            }
+            return cardOnly || Object.keys(extra).length > 0
+                ? ({ ...c, ...cardOnly, meta: { ...meta, ...extra } } as ColumnDef<any>)
+                : c
         })
-        const ordered = orderColumnsByCardRole(withRole, (c: ColumnDef<any>) => roleByKey.get(c.id as string))
+        // The profile's own order wins over the one the card roles suggest.
+        const ordered = sortByViewOrder(
+            orderColumnsByCardRole(withRole, (c: ColumnDef<any>) => roleByKey.get(c.id as string)).map((col) => ({ key: col.id, col })),
+            'table',
+            viewMetadata,
+        ).map((entry) => entry.col)
         return [...(selectCol ? [selectCol] : []), ...ordered, ...extraColumns, ...(actionsCol ? [actionsCol] : [])]
-    }, [viewMetadata, handleInternalAction, effectiveHiddenColumns, allowedActionKeys, extraColumns, t, numberLocale, columnFilterConfigs, getDynamicColumns, timeZone, currency, rowActionPredicate])
+    }, [viewMetadata, handleInternalAction, effectiveHiddenColumns, allowedActionKeys, extraColumns, t, numberLocale, columnFilterConfigs, getDynamicColumns, timeZone, currency, rowActionPredicate, tableOffKeys, hasColumnChoice, resetColumnChoice, resetColumnsLabel])
 
     const filters = useMemo(() => [], [])
 
-    // Columns the organization does not use start hidden and stay in the column
-    // picker; what the user toggles wins.
+    // Columns one tap away (`org_unmet` without a profile) start hidden and stay
+    // in the column picker; what the person toggled wins, except over an `off`.
     const tableVisibility = useMemo<VisibilityState>(() => {
-        const unmet = ((viewMetadata?.columns ?? []) as ColumnDefinition[]).filter(isOrgUnmet)
-        if (unmet.length === 0) return columnVisibility
-        return { ...Object.fromEntries(unmet.map((c) => [c.key, false])), ...columnVisibility }
-    }, [viewMetadata, columnVisibility])
+        const secondary = ((viewMetadata?.columns ?? []) as ColumnDefinition[]).filter((c) => viewLevel(c, 'table', viewMetadata) === 'secondary')
+        const hide = (keys: Iterable<string>) => Object.fromEntries([...keys].map((key) => [key, false]))
+        return { ...hide(secondary.map((c) => c.key)), ...columnChoice, ...hide(tableOffKeys) }
+    }, [viewMetadata, columnChoice, tableOffKeys])
+    const handleColumnVisibility = useCallback<OnChangeFn<VisibilityState>>(
+        (updater) => saveColumnChoice(changedColumns(tableVisibility, typeof updater === 'function' ? updater(tableVisibility) : updater)),
+        [saveColumnChoice, tableVisibility],
+    )
 
     // Phone cards: roles guessed from the columns on screen, and which cards the
     // user unfolded (by row id: a virtualized card unmounts off screen).
     const cardColumns = useMemo(
         () =>
             ((viewMetadata?.columns ?? []) as ColumnDefinition[]).filter(
-                (c) => isColumnVisibleInTable(c) && !effectiveHiddenColumns.includes(c.key) && tableVisibility[c.key] !== false,
+                (c) =>
+                    isColumnVisibleInTable(c) &&
+                    !effectiveHiddenColumns.includes(c.key) &&
+                    // With a view profile the card has its own level; only what the
+                    // person hid by hand leaves it too.
+                    (hasViewProfile(viewMetadata) || tableVisibility[c.key] !== false),
             ),
         [viewMetadata, effectiveHiddenColumns, tableVisibility],
     )
@@ -1635,7 +1678,8 @@ export function DynamicTable({
         getRowId: (row: any, index: number) => (row?.id != null ? String(row.id) : String(index)),
         onRowSelectionChange: setRowSelection,
         onSortingChange: setSorting,
-        onColumnVisibilityChange: setColumnVisibility,
+        onColumnVisibilityChange: handleColumnVisibility,
+        meta: hasColumnChoice ? { onResetColumns: resetColumnChoice, resetColumnsLabel } : undefined,
         onColumnFiltersChange: setColumnFilters,
         onGlobalFilterChange: setGlobalFilter,
         onPaginationChange: setPagination,
@@ -2018,7 +2062,7 @@ export function DynamicTable({
                                 {mobileVirtualizer.getVirtualItems().map((virtualRow) => {
                                     const row = tableRows[virtualRow.index]
                                     if (!row) return null
-                                    const cells = row.getVisibleCells()
+                                    const cells = cardCells(row, cardLayout, columnChoice)
                                     return (
                                         <div
                                             key={row.id}
@@ -2046,7 +2090,7 @@ export function DynamicTable({
                             </div>
                         ) : (
                         tableRows.map((row: Row<any>) => {
-                            const cells = row.getVisibleCells()
+                            const cells = cardCells(row, cardLayout, columnChoice)
                             return (
                                 <div
                                     key={row.id}

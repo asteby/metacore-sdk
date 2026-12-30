@@ -9,6 +9,9 @@
 //   3. its section's `visible_when` passes (when a layout is given);
 //   4. it is not `org_unmet`, or it held data when the form loaded (baseline),
 //      or code wrote a value into it (revealed), or the user asked for the rest.
+//      When the host serves a view profile (view-levels.ts) that decides instead:
+//      a `secondary` or `off` field counts only once it was shown, typed in or
+//      written by code.
 //
 // Pure: no React, no UI imports.
 import { evaluateVisibleWhen, getVisibleWhen } from './dynamic-form-schema'
@@ -16,14 +19,18 @@ import { getFieldSection, type FormLayout } from './form-layout'
 import { isBooleanField } from './nullable-boolean'
 import { normalizeNilUuid } from './nil-uuid'
 import type { VisibleWhen } from './types'
+import { hasViewProfile, isOrgUnmet, viewLevel, type ViewLevel, type ViewMarks } from './view-levels'
+
+export { isOrgUnmet }
 
 /** The part of a field definition the predicate reads. */
-export interface VisibilityField {
+export interface VisibilityField extends ViewMarks {
     key: string
     type?: string
     hidden?: boolean
     readonly?: boolean
     section?: string
+    required?: boolean
     defaultValue?: any
     visible_when?: VisibleWhen
     visibleWhen?: VisibleWhen
@@ -31,6 +38,23 @@ export interface VisibilityField {
     orgUnmet?: boolean
     create_default?: string | boolean
     createDefault?: string | boolean
+}
+
+/** The view profile of a form or a detail, and what the user did with it. */
+export interface FieldViewScope {
+    /** The metadata carrying `view_profile`. */
+    meta: unknown
+    surface: 'form' | 'detail'
+    /** A new record: a required field is always shown. */
+    create?: boolean
+    /** «Más campos» is open. */
+    open?: boolean
+    /** Fields the user edited. Folding them back does not drop what was typed. */
+    touched?: ReadonlySet<string>
+    /** `off` fields brought back on this record: «Hay N datos más», or an error on them. */
+    shown?: ReadonlySet<string>
+    /** Fields the caller asks for by name (locked fields of a create). */
+    pinned?: ReadonlySet<string>
 }
 
 /** What rules 3 and 4 need. Omitted by a caller = those rules do not apply. */
@@ -45,11 +69,8 @@ export interface FieldVisibilityScope {
     revealed?: ReadonlySet<string>
     /** The user pressed "Mostrar N campos más". */
     showOrgUnmet?: boolean
-}
-
-/** The host marked the field / column as irrelevant for this organization. */
-export function isOrgUnmet(field: { org_unmet?: boolean; orgUnmet?: boolean } | null | undefined): boolean {
-    return (field?.org_unmet ?? field?.orgUnmet) === true
+    /** View profile. Ignored when its metadata carries none. */
+    view?: FieldViewScope
 }
 
 /** The manifest default the host serves only to seed a NEW record. */
@@ -112,8 +133,39 @@ export function passesSectionGate(
     return evaluateVisibleWhen(getVisibleWhen(section), values)
 }
 
+/** Level of a form field, with the client's own safety net: a required field of a new record always shows. */
+export function fieldViewLevel(field: VisibilityField, view: FieldViewScope): ViewLevel {
+    if (view.create && field.required && !field.readonly) return 'main'
+    if (view.pinned?.has(field.key)) return 'main'
+    return viewLevel(field, view.surface, view.meta)
+}
+
+/**
+ * The value is worth telling the user about: not empty, not the column's default
+ * and not a zero. Read with {@link fieldHoldsData} against `view_default`.
+ */
+export function holdsViewData(field: VisibilityField, value: unknown): boolean {
+    if (field.type === 'password') return false
+    const fallback = field.view_default ?? undefined
+    if (!fieldHoldsData(fallback === undefined ? field : { ...field, defaultValue: undefined, createDefault: undefined, create_default: fallback as string | boolean }, value)) return false
+    if (typeof value !== 'number' && typeof value !== 'string') return true
+    const n = Number(value)
+    if (!Number.isFinite(n)) return true
+    return n !== 0 && !(fallback !== undefined && fallback !== '' && typeof fallback !== 'boolean' && n === Number(fallback))
+}
+
+/** Rule 4 with a view profile: the field takes part in the form (validated and sent). */
+function passesViewGate(field: VisibilityField, view: FieldViewScope, revealed: ReadonlySet<string> | undefined): boolean {
+    // Plain hidden inputs are never on screen: the profile says nothing about them.
+    if (field.hidden || field.type === 'hidden') return true
+    const level = fieldViewLevel(field, view)
+    if (level === 'main' || revealed?.has(field.key)) return true
+    return level === 'secondary' ? !!view.open || !!view.touched?.has(field.key) : !!view.shown?.has(field.key)
+}
+
 /** Rule 4. */
 export function passesOrgGate(field: VisibilityField, scope: FieldVisibilityScope): boolean {
+    if (scope.view && hasViewProfile(scope.view.meta)) return passesViewGate(field, scope.view, scope.revealed)
     if (!isOrgUnmet(field) || scope.showOrgUnmet || scope.revealed?.has(field.key)) return true
     return fieldHoldsData(field, readFieldValue(scope.baseline, field.key))
 }

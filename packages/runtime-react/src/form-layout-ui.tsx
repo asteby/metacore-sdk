@@ -13,6 +13,7 @@ import {
 import { ChevronDown } from 'lucide-react'
 import { ProcessStepper } from '@asteby/metacore-ui/wizard'
 import type { FieldGroup } from './form-layout'
+import { useBundledTranslation, type TranslationBundles } from './bundled-translation'
 
 /**
  * Section chrome for `mode: "sections"`. Wraps a group's (already gridded)
@@ -71,7 +72,7 @@ export function FieldSection({
                 <h3 className="text-sm font-semibold leading-none">{group.title}</h3>
             )}
             {group.description && (
-                <p className="pt-1 text-sm text-muted-foreground">{group.description}</p>
+                <p className="pt-1 whitespace-normal text-sm font-normal text-muted-foreground">{group.description}</p>
             )}
             {foldable && !open && filledCount > 0 && <FilledHint count={filledCount} />}
         </div>
@@ -87,7 +88,7 @@ export function FieldSection({
     }
 
     return (
-        <Collapsible open={open} onOpenChange={setOpen} className="grid gap-3">
+        <Collapsible open={open} onOpenChange={setOpen} className="grid grid-cols-1 gap-3">
             <CollapsibleTrigger asChild>
                 <Button
                     type="button"
@@ -105,7 +106,7 @@ export function FieldSection({
                     />
                 </Button>
             </CollapsibleTrigger>
-            <CollapsibleContent className="grid gap-3">{children}</CollapsibleContent>
+            <CollapsibleContent className="grid grid-cols-1 gap-3">{children}</CollapsibleContent>
         </Collapsible>
     )
 }
@@ -185,3 +186,109 @@ export function WizardProgress({
         </div>
     )
 }
+
+/** Texts of the view profile controls. They travel with the SDK: a host without the keys still reads in its language. */
+const VIEW_TEXTS: TranslationBundles = {
+    es: {
+        'viewProfile.moreFields': 'Más campos ({{count}})',
+        'viewProfile.lessFields': 'Menos campos',
+        'viewProfile.moreData_one': 'Hay 1 dato más',
+        'viewProfile.moreData_other': 'Hay {{count}} datos más',
+        'dynamic.card_show_more': 'Ver más',
+        'dynamic.card_show_less': 'Ver menos',
+    },
+    en: {
+        'viewProfile.moreFields': 'More fields ({{count}})',
+        'viewProfile.lessFields': 'Fewer fields',
+        'viewProfile.moreData_one': '1 more value',
+        'viewProfile.moreData_other': '{{count}} more values',
+        'dynamic.card_show_more': 'Show more',
+        'dynamic.card_show_less': 'Show less',
+    },
+}
+
+const FOLD_BUTTON = 'h-auto min-h-11 w-full justify-between whitespace-normal px-3 text-start font-medium'
+
+/** «Más campos (N)»: opens in place the fields that are one tap away. `detail` reads «Ver más». */
+export function MoreFieldsToggle({
+    count,
+    open,
+    onToggle,
+    filledCount = 0,
+    detail = false,
+}: {
+    count: number
+    open: boolean
+    onToggle: () => void
+    /** Folded fields that something other than the user filled. */
+    filledCount?: number
+    detail?: boolean
+}) {
+    const { t } = useBundledTranslation(VIEW_TEXTS)
+    if (count <= 0) return null
+    const label = detail
+        ? t(open ? 'dynamic.card_show_less' : 'dynamic.card_show_more')
+        : open
+          ? t('viewProfile.lessFields')
+          : t('viewProfile.moreFields', { count })
+    return (
+        <Button type="button" variant="outline" className={FOLD_BUTTON} aria-expanded={open} onClick={onToggle} data-view-more="">
+            <span className="min-w-0">
+                {label}
+                {!open && filledCount > 0 && <FilledHint count={filledCount} />}
+            </span>
+            <FoldChevron open={open} />
+        </Button>
+    )
+}
+
+/** «Hay N datos más»: brings back, for this record, what the organization turned off but the record holds. */
+export function MoreDataLine({ count, onClick }: { count: number; onClick: () => void }) {
+    const { t } = useBundledTranslation(VIEW_TEXTS)
+    if (count <= 0) return null
+    return (
+        <Button
+            type="button"
+            variant="ghost"
+            className="h-auto min-h-11 justify-self-start px-3 text-sm font-normal text-muted-foreground"
+            onClick={onClick}
+            data-view-more-data=""
+        >
+            {t(count === 1 ? 'viewProfile.moreData_one' : 'viewProfile.moreData_other', { count })}
+        </Button>
+    )
+}
+
+/** A related list that is one tap away: one line, «Variantes (4)». */
+export function RelationFold({
+    label,
+    count,
+    forceOpen = false,
+    children,
+}: {
+    label: string
+    /** Undefined when it could not be read. */
+    count?: number
+    /** Something inside is marked with an error. */
+    forceOpen?: boolean
+    children: React.ReactNode
+}) {
+    const [chosen, setChosen] = useState(false)
+    const open = chosen || forceOpen
+    return (
+        <section data-view-relation="" className="grid grid-cols-1 gap-3">
+            <Button type="button" variant="outline" className={FOLD_BUTTON} aria-expanded={open} onClick={() => setChosen(!open)}>
+                <span className="min-w-0">
+                    {label}
+                    {count !== undefined && ` (${count})`}
+                </span>
+                <FoldChevron open={open} />
+            </Button>
+            {open && children}
+        </section>
+    )
+}
+
+const FoldChevron = ({ open }: { open: boolean }) => (
+    <ChevronDown className={'h-4 w-4 shrink-0 text-muted-foreground transition-transform ' + (open ? 'rotate-180' : '')} aria-hidden />
+)

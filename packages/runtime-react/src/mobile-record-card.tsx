@@ -2,15 +2,19 @@
 // `card_role` become a readable card (title + status on top, subtitle,
 // figures in a grid). A model that declares none gets the roles guessed
 // (`inferCardRoles`). What is left are «label: value» rows: empty ones are
-// skipped and at most 4 show until the user asks for the rest.
+// skipped and at most 4 show until the user asks for the rest. A view profile
+// (view-levels.ts) says which columns show, which wait behind «Ver más» and in
+// which order.
 
 import { useMemo, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { flexRender, type Cell } from '@tanstack/react-table'
-import { inferCardRoles, isCardImageColumn, type CardRole } from './card-roles'
+import { flexRender, type Cell, type Row, type VisibilityState } from '@tanstack/react-table'
+import { columnCardRole, inferCardRoles, isCardImageColumn, type CardRole } from './card-roles'
 import { getNestedValue, styleCfg } from './dynamic-columns-helpers'
 import { isSystemActorColumn, lifecycleStageField, resolveRelationLabel } from './dynamic-columns'
-import { isEmptyViewValue } from './form-field-visibility'
+import { holdsViewData, isEmptyViewValue } from './form-field-visibility'
+import { columnCardLevel } from './column-visibility'
+import { hasViewProfile, sortByViewOrder } from './view-levels'
 import type { ColumnDefinition, TableMetadata } from './types'
 
 /** Label/value rows a card shows before «Ver más». */
@@ -36,22 +40,65 @@ const render = (cell: Cell<any, unknown>) => flexRender(cell.column.columnDef.ce
 export interface MobileCardLayout {
     columns: ReadonlyMap<string, ColumnDefinition>
     inferred: ReadonlyMap<string, CardRole>
+    /** Set by a view profile: the card picks its own cells instead of the list's visible ones. */
+    profile?: {
+        /** Every column of the model that the list knows. */
+        declared: ReadonlySet<string>
+        /** Columns behind «Ver más». */
+        secondary: ReadonlySet<string>
+        /** Column keys in the order of the card. */
+        order: ReadonlyMap<string, number>
+        /** Label/value rows shown at first. */
+        maxRows: number
+    }
 }
 
-/** `visibleColumns`: the model columns the list is showing right now (memoize it). */
+/** Marked by the host in every model: they do not say somebody shaped this card. */
+const TECHNICAL = new Set(['external_id', 'guard_version', 'translations', 'metadata', 'updated_at'])
+
+/**
+ * `visibleColumns`: the model columns the list is showing right now (memoize it).
+ * With a view profile pass every column of the list: the card has its own level.
+ */
 export function useMobileCardLayout(
     visibleColumns: readonly ColumnDefinition[],
-    metadata: Pick<TableMetadata, 'title_field'> | null | undefined,
+    metadata: Pick<TableMetadata, 'title_field' | 'view_profile'> | null | undefined,
 ): MobileCardLayout {
     const titleField = metadata?.title_field
     const stageField = lifecycleStageField(metadata)
-    return useMemo(
-        () => ({
-            columns: new Map(visibleColumns.map((c) => [c.key, c])),
-            inferred: inferCardRoles(visibleColumns, { titleField, stageField }),
-        }),
-        [visibleColumns, titleField, stageField],
+    const view = metadata?.view_profile
+    return useMemo(() => {
+        const hints = { titleField, stageField }
+        if (!hasViewProfile({ view_profile: view })) {
+            return { columns: new Map(visibleColumns.map((c) => [c.key, c])), inferred: inferCardRoles(visibleColumns, hints) }
+        }
+        const meta = { view_profile: view }
+        const onCard = sortByViewOrder(visibleColumns.filter((c) => columnCardLevel(c, meta) !== 'off'), 'card', meta)
+        const secondary = new Set(onCard.filter((c) => columnCardLevel(c, meta) === 'secondary').map((c) => c.key))
+        const shaped = visibleColumns.some((c) => !TECHNICAL.has(c.key) && columnCardLevel(c, meta) !== 'main' && columnCardRole(c) !== 'hidden')
+        return {
+            columns: new Map(onCard.map((c) => [c.key, c])),
+            inferred: inferCardRoles(onCard.filter((c) => !secondary.has(c.key)), hints),
+            profile: {
+                declared: new Set(visibleColumns.map((c) => c.key)),
+                secondary,
+                order: new Map(onCard.map((c, i) => [c.key, i])),
+                maxRows: shaped ? Infinity : MAX_ROWS,
+            },
+        }
+    }, [visibleColumns, titleField, stageField, view])
+}
+
+/** The cells a card draws. `hidden`: columns the user hid by hand, which leave the card too. */
+export function cardCells(row: Row<any>, layout: MobileCardLayout, hidden?: VisibilityState): Cell<any, unknown>[] {
+    const { profile } = layout
+    if (!profile) return row.getVisibleCells()
+    const cells = row.getAllCells().filter(({ column }) =>
+        // What the model does not declare (host extras, actions) follows the list.
+        profile.declared.has(column.id) ? profile.order.has(column.id) && hidden?.[column.id] !== false : column.getIsVisible(),
     )
+    const at = (c: Cell<any, unknown>) => profile.order.get(c.column.id) ?? profile.order.size
+    return cells.map((c, i) => [c, i] as const).sort(([a, i], [b, j]) => at(a) - at(b) || i - j).map(([c]) => c)
 }
 
 const isYesNo = (col: ColumnDefinition | undefined): boolean => (col?.cellStyle || col?.type) === 'boolean'
@@ -93,12 +140,25 @@ export function MobileRecordCardBody({
     const { t } = useTranslation()
     const actionsCell = cells.find((c) => c.column.id === 'actions')
     const dataCells = cells.filter((c) => c.column.id !== 'actions' && c.column.id !== 'select')
+    const secondary = layout.profile?.secondary
     // A role declared anywhere (a host column too) turns the guess off.
     const guess = !dataCells.some(declaredRole)
-    const roleOf = (c: Cell<any, unknown>) => declaredRole(c) ?? (guess ? layout.inferred.get(c.column.id) : undefined)
+    const roleOf = (c: Cell<any, unknown>) => {
+        // Behind «Ver más», or kept out of the card by its role until the profile
+        // asked for it: a plain row.
+        if (secondary?.has(c.column.id)) return undefined
+        const role = declaredRole(c)
+        if (role === 'hidden' && layout.profile?.order.has(c.column.id)) return undefined
+        return role ?? (guess ? layout.inferred.get(c.column.id) : undefined)
+    }
     const withRole = (role: CardRole) => dataCells.filter((c) => roleOf(c) === role)
     const columnOf = (c: Cell<any, unknown>) => layout.columns.get(c.column.id)
     const isEmpty = (c: Cell<any, unknown>) => isEmptyCell(columnOf(c), c.row.original)
+    // A yes/no still at its default says nothing.
+    const isQuiet = (c: Cell<any, unknown>) => {
+        const col = columnOf(c)
+        return !!col && isYesNo(col) && !holdsViewData({ ...col, type: 'boolean' }, getNestedValue(c.row.original, col.key))
+    }
 
     const title = withRole('title')
     const subtitle = withRole('subtitle')
@@ -108,13 +168,15 @@ export function MobileRecordCardBody({
     const flags = subtitle.length > 0 ? statuses.filter((c) => isYesNo(columnOf(c))) : []
     const status = statuses.filter((c) => !flags.includes(c))
     const metrics = withRole('metric').filter((c) => !guess || !isEmpty(c))
-    const plain = dataCells.filter((c) => roleOf(c) === undefined && !isEmpty(c))
+    const plain = dataCells.filter((c) => !secondary?.has(c.column.id) && roleOf(c) === undefined && !isEmpty(c))
     const image = plain.find((c) => {
         const col = columnOf(c)
         return !!col && isCardImageColumn(col)
     })
     const rows = plain.filter((c) => c !== image)
-    const shownRows = expanded ? rows : rows.slice(0, MAX_ROWS)
+    const maxRows = layout.profile?.maxRows ?? MAX_ROWS
+    const more = secondary?.size ? dataCells.filter((c) => secondary.has(c.column.id) && !isEmpty(c) && !isQuiet(c)) : []
+    const shownRows = expanded ? [...rows, ...more] : rows.slice(0, maxRows)
 
     const renderStatus = (c: Cell<any, unknown>) => (
         <div key={c.id} className='flex shrink-0 items-center gap-1.5'>
@@ -184,7 +246,7 @@ export function MobileRecordCardBody({
                     </span>
                 </div>
             ))}
-            {rows.length > MAX_ROWS && onToggleExpanded && (
+            {rows.length + more.length > Math.min(rows.length, maxRows) && onToggleExpanded && (
                 <button
                     type='button'
                     className='min-h-11 self-start text-sm font-medium text-primary'

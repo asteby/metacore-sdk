@@ -1,4 +1,5 @@
 import type { OptionFilter } from './option-filter'
+import type { ViewMarks, ViewProfileInfo } from './view-levels'
 import type { ModelDetail, NavView } from '@asteby/metacore-sdk'
 // Shared metadata shape consumed by every host. Some hosts add a `link`
 // action type with a `linkUrl` template — represented here as part of the
@@ -198,6 +199,8 @@ export interface AuditMeta {
 }
 
 export interface TableMetadata {
+    /** What the host resolved for this organization: see view-levels.ts. */
+    view_profile?: ViewProfileInfo
     /**
      * Column holding each row's ISO-4217 currency (served by the kernel; the
      * rule lives only there). Money columns carry it stamped as
@@ -399,7 +402,7 @@ export interface StageTransition {
  * `<DynamicRelations>` panel list. All keys are snake_case as served by the
  * kernel; the SDK reads them as-is.
  */
-export interface RelationMeta {
+export interface RelationMeta extends ViewMarks {
     /** Stable identifier for the relation (used as a React key / data attr). */
     name: string
     /** Cardinality. The SDK maps this onto `DynamicRelation.kind`. */
@@ -487,7 +490,7 @@ export interface FilterDefinition {
  */
 export type ColumnVisibility = 'all' | 'table' | 'modal' | 'list' | (string & {})
 
-export interface ColumnDefinition {
+export interface ColumnDefinition extends ViewMarks {
     key: string
     label: string
     type:
@@ -795,7 +798,7 @@ export interface OptionDef {
     when?: OptionWhen
 }
 
-export interface ActionFieldDef {
+export interface ActionFieldDef extends ViewMarks {
     key: string
     label: string
     type: string

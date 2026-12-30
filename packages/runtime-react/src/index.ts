@@ -754,7 +754,17 @@ export {
     isColumnVisibleInLineSubtable,
     AUDIT_SUBTABLE_COLUMN_KEYS,
     getSearchableColumnKeys,
+    columnCardLevel,
 } from './column-visibility'
+export {
+    hasViewProfile,
+    viewLevel,
+    sortByViewOrder,
+    type ViewSurface,
+    type ViewLevel,
+    type ViewProfileInfo,
+    type ViewMarks,
+} from './view-levels'
 export {
     batchGet,
     loadQueryPart,

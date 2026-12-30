@@ -4,16 +4,23 @@
 import { isUnreadableColumn } from './unreadable-fields'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { groupFieldsBySection, pickMoreFieldKeys, splitMoreFields, type FormLayout } from './form-layout'
-import { FieldSection, ShowMoreFieldsButton, WizardProgress, focusFirstMarkedField } from './form-layout-ui'
+import { groupFieldsBySection, pickMoreFieldKeys, splitMoreFields, type FieldGroup, type FormLayout } from './form-layout'
+import { FieldSection, MoreDataLine, MoreFieldsToggle, ShowMoreFieldsButton, WizardProgress, focusFirstMarkedField } from './form-layout-ui'
 import {
     fieldHoldsData,
+    fieldViewLevel,
     getCreateDefault,
+    holdsViewData,
+    isEmptyViewValue,
     passesFieldGates,
     readFieldValue,
     withKeys,
+    type FieldViewScope,
     type FieldVisibilityScope,
 } from './form-field-visibility'
+import { hasViewProfile, sortByViewOrder } from './view-levels'
+import { fitsFlatForm, groupMainFields, groupViewSteps, splitByViewLevel, type ViewStep } from './view-form'
+import { extractFieldErrors, localizeFieldIssue } from './server-error'
 import { AssistInterview } from './assist-interview'
 import {
     Input,
@@ -96,6 +103,12 @@ export interface DynamicFormProps {
      * form inputs. Optional; forms without it behave as before.
      */
     onFieldMeta?: (key: string, meta: { width?: number; height?: number }) => void
+    /**
+     * Metadata the fields come from, when the host resolved a view profile for
+     * it (`{ view_profile }`; see view-levels.ts): the main fields show first,
+     * the rest behind «Más campos». Absent, or without a profile: no change.
+     */
+    viewMeta?: unknown
 }
 
 // Valores iniciales del formulario: el registro (edición) gana sobre el default
@@ -130,6 +143,7 @@ function seedValues(fields: ActionFieldDef[], initialValues?: Record<string, any
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set()
+const NO_VIEW: FieldViewScope = { meta: null, surface: 'form' }
 
 // Formulario largo sin secciones: qué campos van a «Más datos». Se decide al
 // sembrar y se conserva, para que nada se mueva mientras el usuario escribe.
@@ -178,6 +192,7 @@ export function DynamicForm({
     formLayout,
     scrollableBody = false,
     onFieldMeta,
+    viewMeta,
 }: DynamicFormProps) {
     const { t } = useTranslation()
     const [errors, setErrors] = useState<Record<string, string>>({})
@@ -188,9 +203,16 @@ export function DynamicForm({
     const markErrors = (next: Record<string, string>) => {
         setErrors(next)
         setFailedSubmits((n) => n + 1)
+        // A field that is not on screen comes back with its error.
+        if (view) {
+            if (levels.secondary.some((f) => next[f.key])) setMoreOpen(true)
+            setShownOff((prev) => withKeys(prev, gatedFields.filter((f) => next[f.key] && fieldViewLevel(f, view) === 'off').map((f) => f.key)))
+        }
         // Wizard: the error may sit in another step, where nobody would see it.
-        if (isSteps && !groups[stepIndex]?.fields.some((f) => next[f.key])) {
-            const at = groups.findIndex((g) => g.fields.some((f) => next[f.key]))
+        const marked = (g: FieldGroup<ActionFieldDef>) =>
+            [...g.fields, ...((g as ViewStep<ActionFieldDef>).extra ?? [])].some((f) => next[f.key])
+        if (isSteps && groups[stepIndex] && !marked(groups[stepIndex])) {
+            const at = groups.findIndex(marked)
             if (at >= 0) setStepIndex(at)
         }
     }
@@ -205,9 +227,13 @@ export function DynamicForm({
     // instead of rendered disabled, matching the metadata contract
     // (ColumnDef.Readonly). They are also excluded from defaults/submit so a
     // create never posts e.g. `status: ""` over the column default.
+    const profiled = hasViewProfile(viewMeta)
     const editableFields = useMemo(
-        () => fields.filter((f) => !isReadonlyField(f)),
-        [fields],
+        () => {
+            const editable = fields.filter((f) => !isReadonlyField(f))
+            return profiled ? sortByViewOrder(editable, 'form', viewMeta) : editable
+        },
+        [fields, profiled, viewMeta],
     )
 
     const [values, setValues] = useState<Record<string, any>>(() => seedValues(editableFields, initialValues))
@@ -219,7 +245,25 @@ export function DynamicForm({
     // record already held data, code wrote into them, or the user asks for them.
     const [revealed, setRevealed] = useState<ReadonlySet<string>>(NO_KEYS)
     const [showOrgUnmet, setShowOrgUnmet] = useState(false)
-    const [moreKeys, setMoreKeys] = useState<ReadonlySet<string>>(() => seedMoreKeys(editableFields, initialValues, formLayout))
+    const [moreKeys, setMoreKeys] = useState<ReadonlySet<string>>(() =>
+        profiled ? NO_KEYS : seedMoreKeys(editableFields, initialValues, formLayout))
+
+    // View profile (view-levels.ts): «Más campos» open and the `off` fields
+    // brought back on this record.
+    const isNew = initialValues?.id == null
+    const [moreOpen, setMoreOpen] = useState(false)
+    const [shownOff, setShownOff] = useState<ReadonlySet<string>>(NO_KEYS)
+    const view = useMemo<FieldViewScope | undefined>(
+        () => (profiled ? { meta: viewMeta, surface: 'form', create: isNew, open: moreOpen, touched: touched.current, shown: shownOff } : undefined),
+        // `values`: typing adds to `touched` right before it changes them.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [profiled, viewMeta, isNew, moreOpen, shownOff, values],
+    )
+    // What a new record was given (by its parent) travels, whatever its level.
+    const written = useMemo<ReadonlySet<string>>(
+        () => (profiled && isNew ? withKeys(revealed, Object.keys(initialValues ?? {}).filter((k) => !isEmptyViewValue(initialValues?.[k]))) : revealed),
+        [profiled, isNew, initialValues, revealed],
+    )
 
     // Conditional visibility: a field is rendered — and validated, and submitted —
     // only while the shared predicate (form-field-visibility.ts) says so. Driving
@@ -227,13 +271,13 @@ export function DynamicForm({
     // field never blocks submit (its required-gate is dropped with it) and never
     // reaches the payload (zod strips what the schema does not declare).
     const { visibleFields, orgHiddenCount } = useMemo(() => {
-        const scope: FieldVisibilityScope = { layout: formLayout, baseline: initialValues, revealed, showOrgUnmet }
+        const scope: FieldVisibilityScope = { layout: formLayout, baseline: initialValues, revealed: written, showOrgUnmet, view }
         const visible = editableFields.filter((f) => passesFieldGates(f, values, scope))
-        const all = showOrgUnmet
+        const all = showOrgUnmet || view
             ? visible
             : editableFields.filter((f) => passesFieldGates(f, values, { ...scope, showOrgUnmet: true }))
         return { visibleFields: visible, orgHiddenCount: all.length - visible.length }
-    }, [editableFields, values, formLayout, initialValues, revealed, showOrgUnmet])
+    }, [editableFields, values, formLayout, initialValues, written, showOrgUnmet, view])
 
     const schema = useMemo(() => buildZodSchema(gateFields(visibleFields, values)), [visibleFields, values])
 
@@ -254,10 +298,26 @@ export function DynamicForm({
     // this is a single default group → the render below collapses to the legacy
     // flat grid, byte-for-byte.
     const moreTitle = t('dynamic.more_fields', { defaultValue: 'Más datos' })
-    const groups = useMemo(
-        () => splitMoreFields(groupFieldsBySection(visibleFields, formLayout, values), moreKeys, moreTitle),
-        [visibleFields, formLayout, values, moreKeys, moreTitle],
+    const gatedFields = useMemo(
+        () => (view ? editableFields.filter((f) => passesFieldGates(f, values, { layout: formLayout, showOrgUnmet: true })) : []),
+        [view, editableFields, values, formLayout],
     )
+    const levels = useMemo(() => {
+        const split = splitByViewLevel(gatedFields, view ?? NO_VIEW, { record: initialValues, live: values, revealed: written })
+        // Nothing main: the rest is the form.
+        if (split.main.length === 0 && formLayout?.mode !== 'steps') split.main = split.secondary.splice(0)
+        return split
+    }, [gatedFields, view, initialValues, values, written, formLayout])
+    // The profile leaves something out of the first sight. One plain list or
+    // sections is decided when the form is seeded: nothing jumps while typing.
+    const shaped = !!view && gatedFields.some((f) => fieldViewLevel(f, view) !== 'main')
+    const [flat, setFlat] = useState<boolean | null>(null)
+    if (flat === null) setFlat(fitsFlatForm(levels.main, formLayout))
+    const groups = useMemo<FieldGroup<ActionFieldDef>[]>(() => {
+        if (view && formLayout?.mode === 'steps') return groupViewSteps(levels, gatedFields, formLayout, values)
+        if (shaped) return groupMainFields(levels.main, formLayout, values, flat ?? true)
+        return splitMoreFields(groupFieldsBySection(visibleFields, formLayout, values), moreKeys, moreTitle)
+    }, [view, shaped, levels, gatedFields, flat, visibleFields, formLayout, values, moreKeys, moreTitle])
     const isSteps = formLayout?.mode === 'steps' && groups.length > 1
 
     // Wizard step cursor (steps mode only). Clamped whenever the group count
@@ -279,7 +339,10 @@ export function DynamicForm({
         setErrors({})
         setRevealed(NO_KEYS)
         setShowOrgUnmet(false)
-        setMoreKeys(seedMoreKeys(editableFields, initialValues, formLayout))
+        setMoreOpen(false)
+        setShownOff(NO_KEYS)
+        setFlat(null)
+        setMoreKeys(profiled ? NO_KEYS : seedMoreKeys(editableFields, initialValues, formLayout))
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [editableFields, initialValues])
 
@@ -343,7 +406,20 @@ export function DynamicForm({
             }
         }
         setSubmitting(true)
-        try { await onSubmit(data) } finally { setSubmitting(false) }
+        try {
+            await onSubmit(data)
+        } catch (err) {
+            // The server refused some fields: mark them here instead of losing the reason.
+            const refused = extractFieldErrors(err)
+            const known = Object.entries(refused ?? {}).filter(([key]) => editableFields.some((f) => f.key === key))
+            if (known.length === 0) throw err
+            markErrors(Object.fromEntries(known.map(([key, issues]) => {
+                const label = editableFields.find((f) => f.key === key)?.label ?? key
+                return [key, localizeFieldIssue(issues[0], label, t)]
+            })))
+        } finally {
+            setSubmitting(false)
+        }
     }
 
     // Writes that do not come from typing: the fields show, so their value is seen and submitted.
@@ -357,7 +433,7 @@ export function DynamicForm({
     // header fields flow through it; line-items grids (and textareas) span full
     // width so the row table / memo gets room. Shared by every layout mode.
     const renderGrid = (groupFields: ActionFieldDef[]) => (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {groupFields.map((field) => (
                 <FieldRow
                     key={field.key}
@@ -374,9 +450,31 @@ export function DynamicForm({
         </div>
     )
 
+    // «Más campos» with what it opens, and the quiet line for data in `off` fields.
+    const renderViewTail = (tail: ActionFieldDef[], last: boolean) => view && (
+        <>
+            <MoreFieldsToggle
+                count={tail.length}
+                open={moreOpen}
+                onToggle={() => setMoreOpen((o) => !o)}
+                filledCount={tail.filter((f) => written.has(f.key) && holdsViewData(f, values[f.key])).length}
+            />
+            {moreOpen && groupMainFields(tail, isSteps ? undefined : formLayout, values, false).map((group) => (
+                <FieldSection key={`more-${group.key}`} group={group}>{renderGrid(group.fields)}</FieldSection>
+            ))}
+            {!(formLayout?.mode === 'steps') && levels.shownOff.length > 0 && renderGrid(levels.shownOff)}
+            {last && (
+                <MoreDataLine
+                    count={levels.heldOff.length}
+                    onClick={() => setShownOff((prev) => withKeys(prev, levels.heldOff.map((f) => f.key)))}
+                />
+            )}
+        </>
+    )
+
     // scrollableBody: el cuerpo hace scroll y el footer de botones queda fijo.
-    const formClass = scrollableBody ? 'flex min-h-0 flex-1 flex-col gap-4' : 'grid gap-4'
-    const bodyClass = scrollableBody ? '-mx-1 grid min-h-0 flex-1 gap-4 overflow-y-auto px-1' : 'grid gap-4'
+    const formClass = scrollableBody ? 'flex min-h-0 flex-1 flex-col gap-4' : 'grid grid-cols-1 gap-4'
+    const bodyClass = scrollableBody ? '-mx-1 grid min-h-0 grid-cols-1 flex-1 gap-4 overflow-y-auto px-1' : 'grid grid-cols-1 gap-4'
     const footerExtra = (scrollableBody ? ' shrink-0 border-t' : '') + ' max-md:[&>button]:min-h-11'
 
     // ── Steps (wizard) mode ────────────────────────────────────────────────
@@ -419,6 +517,7 @@ export function DynamicForm({
                     ) : (
                         renderGrid(step.fields)
                     )}
+                    {renderViewTail((step as ViewStep<ActionFieldDef>).extra ?? [], isLast)}
                     {isLast && <ShowMoreFieldsButton count={orgHiddenCount} onClick={() => setShowOrgUnmet(true)} />}
                 </div>
                 <div className={'flex justify-between gap-2 pt-2' + footerExtra}>
@@ -468,6 +567,7 @@ export function DynamicForm({
                         {renderGrid(group.fields)}
                     </FieldSection>
                 ))}
+                {renderViewTail(levels.secondary, true)}
                 <ShowMoreFieldsButton count={orgHiddenCount} onClick={() => setShowOrgUnmet(true)} />
             </div>
             <div className={'flex justify-end gap-2 pt-2' + footerExtra}>

@@ -7,9 +7,16 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from '@/primitives/dropdown-menu'
+
+/** `table.options.meta` / `columnDef.meta`: offers to undo the person's own column choice. */
+export type ColumnResetMeta = {
+  onResetColumns?: () => void
+  resetColumnsLabel?: string
+}
 
 type DataTableViewOptionsProps<TData> = {
   table: Table<TData>
@@ -19,6 +26,8 @@ export function DataTableViewOptions<TData>({
   table,
 }: DataTableViewOptionsProps<TData>) {
   const { t } = useTranslation()
+  // Set by a table that remembers what each person shows or hides.
+  const reset = table.options.meta as ColumnResetMeta | undefined
 
   return (
     <DropdownMenu modal={false}>
@@ -32,9 +41,17 @@ export function DataTableViewOptions<TData>({
           {t('datatable.view')}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align='end' className='w-[150px]'>
+      <DropdownMenuContent align='end' className='min-w-44 max-w-72'>
         <DropdownMenuLabel>{t('datatable.columns')}</DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {reset?.onResetColumns && (
+          <>
+            <DropdownMenuItem onSelect={reset.onResetColumns}>
+              {reset.resetColumnsLabel}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {table
           .getAllColumns()
           .filter(
@@ -45,7 +62,9 @@ export function DataTableViewOptions<TData>({
             return (
               <DropdownMenuCheckboxItem
                 key={column.id}
-                className='capitalize'
+                className='first-letter:uppercase'
+                // Several columns in one visit: the list stays open.
+                onSelect={(event) => event.preventDefault()}
                 checked={column.getIsVisible()}
                 onCheckedChange={(value) => column.toggleVisibility(!!value)}
               >
