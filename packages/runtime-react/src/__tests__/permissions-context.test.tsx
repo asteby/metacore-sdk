@@ -11,6 +11,7 @@ import {
     makeCan,
     capabilityForActionKey,
     modelCapability,
+    resolveRowActions,
 } from '../permissions-context'
 
 function Probe({ capability }: { capability: string }) {
@@ -98,5 +99,28 @@ describe('capability mapping', () => {
     it('modelCapability lowercasea el modelo', () => {
         expect(modelCapability('PosOrders', 'create')).toBe('posorders.create')
         expect(modelCapability('pos_orders', 'edit')).toBe('pos_orders.update')
+    })
+})
+
+// GET /permissions/me sends the manifest names of a role (pos.session.read) AND the
+// canonical names the server allows for them (possession.index). The row menu asks the latter.
+describe('row menu of an addon role', () => {
+    const metadata = {
+        title: 'Sesiones',
+        columns: [],
+        endpoint: '/data/POSSession',
+        actions: ['view', 'edit', 'delete', 'close_session'].map((key) => ({ key, name: key, label: key, icon: '' })),
+        hasActions: true,
+        enableCRUDActions: true,
+    } as unknown as Parameters<typeof resolveRowActions>[0]
+    const keys = (permissions: string[]) =>
+        resolveRowActions(metadata, 'POSSession', makeCan(permissions, false), true).map((a) => a.key)
+
+    it('a cashier that may only read gets "view" and nothing else', () => {
+        expect(keys(['pos.session.read', 'possession.index'])).toEqual(['view'])
+    })
+
+    it('the raw manifest name alone never opens an action on the client', () => {
+        expect(keys(['pos.session.read'])).toEqual([])
     })
 })
