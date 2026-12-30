@@ -161,8 +161,9 @@ describe('DataTableBulkActions', () => {
     expect(bar.className).toContain('max-md:inset-x-2')
     expect(bar.className).toContain('safe-area-inset-bottom')
     const surface = bar.querySelector('[data-surface=cover]')!
-    expect(surface.classList.contains('bg-background')).toBe(true)
-    expect(surface.className).not.toMatch(/bg-background\/|backdrop-blur/)
+    // Frosted: translucent with blur, and out of the theme's opaque rule.
+    expect(surface.className).toMatch(/bg-background\/60 backdrop-blur-lg/)
+    expect(surface.hasAttribute('data-glass')).toBe(true)
     expect(surface.classList.contains('max-md:flex-wrap')).toBe(true)
   })
 })

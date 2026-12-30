@@ -138,11 +138,13 @@ export function DataTableBulkActions<TData>({
         )}
       >
         <div
+          // A layer for the chat button (it steps aside on phones), painted as glass.
           data-surface='cover'
+          data-glass=''
           className={cn(
             'p-2 shadow-xl',
             'rounded-xl border',
-            'bg-background',
+            'bg-background/95 supports-[backdrop-filter]:bg-background/60 backdrop-blur-lg',
             'flex items-center gap-x-2',
             'max-md:flex-wrap max-md:justify-center max-md:gap-y-1',
             'max-md:[&_[data-slot=button]]:min-h-11 max-md:[&_[data-slot=button]]:min-w-11'
