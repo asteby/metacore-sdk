@@ -1,9 +1,9 @@
 /**
- * Layers that cover content must be opaque (`--surface-cover`,
- * `data-surface="cover"`), so the text underneath never mixes with their own.
+ * Glass stays glass: header, toasts, cards, menus and dialogs are translucent
+ * with blur on every screen size. Only `data-surface="cover"` is opaque.
  *
  *  (a) --surface-cover paints the same over the page and over solid ink;
- *  (b) glass.css keeps the net rule and the phone block, in the right order;
+ *  (b) nothing but the opt-in uses it, and every floating slot keeps its blur;
  *  (c) every overlay slot of @asteby/metacore-ui is known to glass.css.
  */
 import { readFileSync, readdirSync } from 'node:fs'
@@ -61,12 +61,11 @@ it('the fallback at-rules exist (otherwise the cases above measure nothing)', ()
 
 const rules = parseRules(readStyle('glass.css'))
 const COVER = { background: 'var(--surface-cover)', '-webkit-backdrop-filter': 'none', 'backdrop-filter': 'none' }
-const net = rules.find((r) => r.at === '' && r.selectors.includes(`${GLASS} [data-surface='cover']`))
-const phone = rules.find((r) => r.at === PHONE && r.decls['background'] === 'var(--surface-cover)')
 
-const DENSE_SLOTS = ['dialog-content', 'alert-dialog-content', 'sheet-content']
-const PHONE_SLOTS = [
-  ...DENSE_SLOTS,
+const GLASS_SLOTS = [
+  'dialog-content',
+  'alert-dialog-content',
+  'sheet-content',
   'responsive-dialog',
   'popover-content',
   'select-content',
@@ -76,39 +75,38 @@ const PHONE_SLOTS = [
 ]
 
 describe('glass.css overlay rules', () => {
-  it('the net rule is opaque and leaves the three dialog slots out', () => {
-    expect(net).toBeDefined()
-    expect(net!.decls).toEqual(COVER)
-    const background = net!.selectors.find((s) => s.startsWith(`${GLASS} .bg-background`))!
-    expect(background).toContain(':where(.fixed, .sticky, .absolute)')
-    const excluded = /:where\(:not\((.*)\)\)$/.exec(background)?.[1] ?? ''
-    for (const name of DENSE_SLOTS) expect(excluded).toContain(`[data-slot='${name}']`)
-    expect(net!.selectors).toContain(`${GLASS} .bg-card:where(.fixed, .sticky, .absolute)`)
-    expect(net!.selectors).toContain(`${GLASS} .bg-popover:where(.absolute)`)
-  })
-
-  it('goes after the blur rule and before the dialog group, which keeps the desktop glass', () => {
-    const blur = rules.find((r) => r.selectors.includes(`${GLASS} .bg-background`))!
-    const dense = rules.find((r) => r.at === '' && r.selectors.includes(slot('dialog-content')) && r.decls['background'])!
-    expect(dense.selectors).toEqual([...DENSE_SLOTS.map(slot), `${slot('responsive-dialog')}[data-variant='dialog']`])
-    // Shorthand: a background-color would stay hidden under the net rule's gradient.
-    expect(dense.decls['background']).toBe('var(--popover)')
-    expect(dense.decls['backdrop-filter']).toContain('blur')
-    expect(blur.order).toBeLessThan(net!.order)
-    expect(net!.order).toBeLessThan(dense.order)
-  })
-
-  it('on phones every floating layer is opaque, after every rule that paints it', () => {
-    expect(phone).toBeDefined()
-    expect(phone!.decls).toEqual(COVER)
-    for (const name of PHONE_SLOTS) expect(phone!.selectors).toContain(slot(name))
-    // Same specificity as the rules they replace.
-    expect(phone!.selectors).toContain(`${GLASS} [data-mobile='true'][data-slot='sidebar']`)
-    expect(phone!.selectors).toContain(`${slot('responsive-dialog')}[data-variant='dialog']`)
-    const later = rules.filter(
-      (r) => r.order > phone!.order && r.selectors.some((s) => phone!.selectors.includes(s)) && (r.decls['background'] || r.decls['background-color']),
+  it('only the opt-in layer is opaque', () => {
+    const opaque = rules.filter(
+      (r) => r.at !== NO_BACKDROP_FILTER && r.at !== REDUCED_TRANSPARENCY &&
+        (Object.entries(r.decls).some(([k, v]) => k !== '--surface-cover' && v.includes('--surface-cover')) || r.decls['backdrop-filter'] === 'none'),
     )
-    expect(later).toEqual([])
+    expect(opaque.map((r) => ({ at: r.at, selectors: r.selectors, decls: r.decls }))).toEqual([
+      { at: '', selectors: [`${GLASS} [data-surface='cover']:not([data-glass])`], decls: COVER },
+    ])
+  })
+
+  it.each(['.bg-background', '.bg-card'])('%s (header, toasts, panels) is blurred', (cls) => {
+    const rule = rules.find((r) => r.at === '' && r.selectors.includes(`${GLASS} ${cls}`) && r.decls['backdrop-filter'])
+    expect(rule?.decls['backdrop-filter']).toContain('blur')
+  })
+
+  it.each(GLASS_SLOTS)('%s is translucent and blurred on every screen size', (name) => {
+    const painted = rules.filter((r) => r.at === '' && r.selectors.includes(slot(name)))
+    expect(painted.some((r) => r.decls['background-color'] === 'var(--popover)')).toBe(true)
+    expect(painted.some((r) => r.decls['backdrop-filter']?.includes('blur'))).toBe(true)
+    expect(rules.filter((r) => r.at === PHONE && r.selectors.includes(slot(name)))).toEqual([])
+  })
+
+  it('the page tints keep their transparency', () => {
+    const vars = themeVars()
+    for (const v of [vars.glassLight, vars.glassDark]) {
+      for (const name of ['--background', '--card', '--popover']) expect(parseColor(resolver(v)(name))!.a).toBeLessThan(0.8)
+    }
+  })
+
+  it('sticky table cells are frosted', () => {
+    const cell = rules.find((r) => r.selectors.includes(`${slot('table-cell')}.sticky`))!
+    expect(cell.decls['backdrop-filter']).toContain('blur')
   })
 
   it('full-screen phone dialogs lose the rim and the radius, by attribute', () => {
@@ -116,22 +114,6 @@ describe('glass.css overlay rules', () => {
     expect(full.decls).toEqual({ 'border-radius': '0', border: '0' })
     const rounded = rules.filter((r) => r.selectors.includes(slot('dialog-content')) && r.decls['border-radius'])
     for (const r of rounded) expect(r.order).toBeLessThan(full.order)
-  })
-
-  it('--surface-cover is never used as background-color', () => {
-    for (const r of rules) expect(r.decls['background-color'] ?? '').not.toContain('--surface-cover')
-  })
-
-  it('the card of an unstyled custom toast is opaque', () => {
-    const selector = `${GLASS} [data-sonner-toast] .bg-card`
-    const toast = rules.filter((r) => r.selectors.includes(selector))
-    expect(toast.map((r) => ({ at: r.at, decls: r.decls }))).toEqual([{ at: '', decls: COVER }])
-    // More specific than `.bg-card` alone, and after the blur rule anyway.
-    expect(toast[0]!.order).toBeGreaterThan(rules.find((r) => r.selectors.includes(`${GLASS} .bg-card`))!.order)
-  })
-
-  it('sticky table cells are opaque', () => {
-    expect(rules.find((r) => r.selectors.includes(`${slot('table-cell')}.sticky`))!.decls).toEqual(COVER)
   })
 
   it('never sets the brand accent', () => {
@@ -181,7 +163,7 @@ const elements: UiElement[] = sources(uiSrc).flatMap((path) => {
 const isOverlay = (e: UiElement) =>
   /(Primitive\.(Sub)?Content|(Dialog|Sheet|Popover|Menu|Drawer)Content|Overlay)$/.test(e.tag) || /(?<![\w:-])fixed(?![\w:-])/.test(e.text)
 
-/** Opaque through the net rule: `.bg-background` + position (SheetContent and DialogContent carry both). */
+/** Frosted through the `.bg-background` rule (SheetContent and DialogContent carry both). */
 const inNet = (e: UiElement) =>
   /^(Sheet|Dialog)Content$/.test(e.tag) || (/(?<![\w:-])bg-background(?![\w/-])/.test(e.text) && /(?<![\w:-])fixed(?![\w:-])/.test(e.text))
 
@@ -190,22 +172,12 @@ describe('overlay slots of packages/ui', () => {
 
   it('the scan sees the known primitives', () => {
     const found = overlays.map((e) => e.slot)
-    for (const name of [...PHONE_SLOTS, 'tooltip-content']) expect(found).toContain(name)
+    for (const name of [...GLASS_SLOTS, 'tooltip-content']) expect(found).toContain(name)
   })
 
-  it('each one is covered on phones, by the net rule or allowlisted', () => {
-    const phoneSlots = new Set(phone!.selectors.map((s) => /\[data-slot='([\w-]+)'\]/.exec(s)![1]))
-    const missing = overlays.filter((e) => !phoneSlots.has(e.slot!) && !(e.slot! in ALLOWED) && !inNet(e))
+  it('each one has its glass rule, is a `.bg-background` layer or is allowlisted', () => {
+    const known = new Set(GLASS_SLOTS)
+    const missing = overlays.filter((e) => !known.has(e.slot!) && !(e.slot! in ALLOWED) && !inNet(e))
     expect(missing.map((e) => `${e.file}: ${e.slot}`)).toEqual([])
-  })
-
-  it('translucent page colors on fixed or sticky layers declare data-surface', () => {
-    const bad = elements.filter(
-      (e) =>
-        /(?<![\w:-])(fixed|sticky)(?![\w:-])/.test(e.text) &&
-        /(?<![\w:-])bg-(background|card|popover)\/\d/.test(e.text) &&
-        !/data-surface=["']cover["']/.test(e.text),
-    )
-    expect(bad.map((e) => `${e.file}: <${e.tag}>`)).toEqual([])
   })
 })

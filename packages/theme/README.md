@@ -75,22 +75,21 @@ the brand painted by `applyBranding`. Import it after your tokens:
 It includes a near-opaque fallback for browsers without `backdrop-filter`
 and for `prefers-reduced-transparency`.
 
-#### Panels vs. layers that cover content
+#### Translucent by default, opaque on request
 
-- A panel that sits in the page uses `bg-background` or `bg-card` (translucent in glass).
-- Anything that floats over content (sheet, detail layer, sticky bar, toolbar) uses `data-surface="cover"`:
-  always opaque in glass, unchanged in the other themes, so keep a `bg-background` next to it.
-
-`bg-background`/`bg-card` combined with `fixed`, `sticky` or `absolute` is made opaque automatically. For
-inline styles use the token as `background` (it is a gradient in glass, invalid as `background-color`):
+In glass every surface is translucent with blur, on every screen size: header, toasts, cards, menus, dialogs.
+A layer that must hide what is under it asks for it with `data-surface="cover"`: opaque in glass, unchanged in
+the other themes, so keep a `bg-background` next to it. For inline styles use the token as `background` (it is
+a gradient in glass, invalid as `background-color`):
 
 ```tsx
 <div data-surface="cover" className="bg-background fixed inset-0 z-50">…</div>
 <div style={{ background: 'var(--surface-cover, var(--background))' }}>…</div>
 ```
 
-Dialogs and menus keep their glass on desktop and turn opaque below 768px. A full-screen phone dialog
-adds `data-mobile-fullscreen=""` to drop the rim and the radius.
+Add `data-glass=""` to a cover that floats but keeps its own frosted fill.
+
+A full-screen phone dialog adds `data-mobile-fullscreen=""` to drop the rim and the radius.
 
 #### Host chrome and mobile floating panel (optional variables)
 
