@@ -1,5 +1,23 @@
 # @asteby/metacore-fullstack-example
 
+## 0.1.424
+
+### Patch Changes
+
+- Updated dependencies [454da38]
+- Updated dependencies [454da38]
+- Updated dependencies [454da38]
+- Updated dependencies [454da38]
+- Updated dependencies [454da38]
+  - @asteby/metacore-runtime-react@53.54.0
+  - @asteby/metacore-theme@2.43.0
+  - @asteby/metacore-ui@2.43.0
+  - @asteby/metacore-app-providers@153.1.3
+  - @asteby/metacore-auth@33.0.6
+  - @asteby/metacore-i18n@32.10.1
+  - @asteby/metacore-notifications@42.4.0
+  - @asteby/metacore-webhooks@32.0.1
+
 ## 0.1.423
 
 ### Patch Changes

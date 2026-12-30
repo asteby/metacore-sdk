@@ -1,5 +1,47 @@
 # @asteby/metacore-runtime-react
 
+## 53.54.0
+
+### Minor Changes
+
+- 454da38: Conditional and compact record forms, readable phone cards.
+
+  - One visibility rule drives what a form shows, validates and submits. A field hidden by its section's `visible_when` no longer blocks the save nor travels in the payload.
+  - `org_unmet` fields (served by the host) hide unless the record holds data, code wrote a value into them, or the user presses "Mostrar N campos más" (`dynamic.show_more_fields`). `org_unmet` table columns start hidden and stay in the column picker.
+  - `create_default` seeds new records only; editing a stored empty value never turns it into the default.
+  - Record dialog and `DynamicForm`: every titled section folds, says how many fields hold data when closed (`dynamic.section_filled`) and opens itself on an error; a failed save moves the focus to the first marked field. A form with more than 12 fields and no sections folds the tail under "Más datos" (`dynamic.more_fields`).
+  - Wizards (`mode: "steps"`): a failed save goes back to the step that holds the first error.
+  - `DynamicForm`: a select option its sibling no longer allows is cleared even while its section is closed, and a required select with no option left (not shown) no longer blocks the save.
+  - A child row that takes values from its parent (`default_from_parent`) also gets `create_default`.
+  - Phones: the record dialog and the child-row form use the full screen, and child rows are cards instead of a wide table.
+  - Phone list cards: a model with no `card_role` gets a title, status and up to 2 figures guessed from its columns; empty rows are skipped and at most 4 show before "Ver más" (`dynamic.card_show_more`, `dynamic.card_show_less`). Desktop tables do not change.
+  - Phone list cards are shorter: the row menu sits in the head of the card (44px, no empty row at the bottom), a single figure takes one line (label, value), and a yes/no status always shows its label, on the subtitle line when there is one.
+
+- 454da38: Documents and dashboard on phones.
+
+  - Line items: quantity, price, discount and tax accept decimals as they are typed (`12.5` and `12,5`). An emptied field goes back to the value it had when the user entered it.
+  - Line items render as cards below 640px, with the product search on top and 44px targets. Tapping a card opens the rest of its columns. The table stays from 640px up.
+  - `DocumentFormDialog` fills the screen below 768px and asks for confirmation before closing with unsaved lines or header changes. `DocumentEditor` gains the optional `onDirtyChange`.
+  - `DocumentEditor` on phones shows the total next to the primary action and starts "Cargar desde…" folded.
+  - Reopening `DocumentFormDialog` always starts from the type's defaults, never from what was left in the previous opening.
+  - Dashboard on phones: list widgets show 5 rows and a "Ver todo" control, KPI cards are shorter, and `spanClass` gives charts the full row even with `size: "sm"`.
+  - Charts: in a narrow container on a phone, pie and donut stack their legend with the 4 largest slices plus the rest added up (`othersLabel`, default "Otros"), and the default height is 140px. Desktop output is unchanged.
+
+- 454da38: Phones: less covered content.
+
+  - theme: with `glass`, the card of an unstyled custom toast (`toast.custom` with `.bg-card`) is opaque too.
+  - ui: on touch (`pointer: coarse`), `PopoverContent` no longer focuses the search box of a list when it opens, so the on-screen keyboard does not cover the options. A mouse keeps the focus on the box, popovers without a search box are unchanged, and a caller's `preventDefault()` in `onOpenAutoFocus` still wins.
+  - runtime-react: `RecordPicker` and the icon picker follow the same rule, and `ProductPicker` ignores `autoFocus` on touch. Opening a `RecordPicker` with a hardware keyboard still focuses its box.
+  - runtime-react: `DashboardFilters` takes one row on phones while folded: the period dates are inside the toggle and Refresh is icon only. The full period line shows when the filters are open. Desktop is unchanged.
+  - runtime-react: infinite scroll works when the list mounts after its loading skeleton (`DynamicTable`, `DynamicRelation`, Kanban lanes). The observer was created only on the first render.
+  - runtime-react: the empty-totals hint of `DocumentEditor` no longer mentions a table when lines are cards (new text key `documentEditor.totals_empty_phone`).
+  - agent-workspace, ai-chat: the floating chat button stays above `--app-bottombar-h`, and hides below 768px while a `data-surface="cover"` layer or a `data-mobile-fullscreen` dialog is open. `fabStyle.bottom` of `useDraggableFab` is now a CSS string.
+
+### Patch Changes
+
+- Updated dependencies [454da38]
+  - @asteby/metacore-charts@0.4.0
+
 ## 53.53.4
 
 ### Patch Changes
