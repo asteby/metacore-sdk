@@ -54,6 +54,8 @@ export function useMobileCardLayout(
     )
 }
 
+const isYesNo = (col: ColumnDefinition | undefined): boolean => (col?.cellStyle || col?.type) === 'boolean'
+
 const AVATAR_CELLS = ['avatar', 'user', 'search', 'initial', 'initials']
 
 /**
@@ -99,8 +101,12 @@ export function MobileRecordCardBody({
     const isEmpty = (c: Cell<any, unknown>) => isEmptyCell(columnOf(c), c.row.original)
 
     const title = withRole('title')
-    const status = withRole('status')
     const subtitle = withRole('subtitle')
+    // «Activo ✓ Sí» reads as a field: it shares the subtitle's line and leaves
+    // the width of the head to the title.
+    const statuses = withRole('status')
+    const flags = subtitle.length > 0 ? statuses.filter((c) => isYesNo(columnOf(c))) : []
+    const status = statuses.filter((c) => !flags.includes(c))
     const metrics = withRole('metric').filter((c) => !guess || !isEmpty(c))
     const plain = dataCells.filter((c) => roleOf(c) === undefined && !isEmpty(c))
     const image = plain.find((c) => {
@@ -110,9 +116,17 @@ export function MobileRecordCardBody({
     const rows = plain.filter((c) => c !== image)
     const shownRows = expanded ? rows : rows.slice(0, MAX_ROWS)
 
+    const renderStatus = (c: Cell<any, unknown>) => (
+        <div key={c.id} className='flex shrink-0 items-center gap-1.5'>
+            {/* A bare «Sí» says nothing: a yes/no keeps its label. */}
+            {isYesNo(columnOf(c)) && <span className='text-xs text-muted-foreground'>{cellLabel(c)}</span>}
+            {render(c)}
+        </div>
+    )
+
     return (
         <>
-            {(title.length > 0 || status.length > 0 || image) && (
+            {(title.length > 0 || status.length > 0 || image || actionsCell) && (
                 <div className='flex items-start justify-between gap-3' data-card-zone='head'>
                     {image && (
                         <div
@@ -135,22 +149,28 @@ export function MobileRecordCardBody({
                     ) : (
                         <span className='flex-1' />
                     )}
-                    <div className='flex shrink-0 flex-col items-end gap-1 [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:whitespace-normal'>
-                        {status.map((c) => (
-                            <div key={c.id} className='flex items-center gap-1.5'>
-                                {/* A bare «Sí» says nothing: a yes/no keeps its label. */}
-                                {guess && columnOf(c)?.type === 'boolean' && (
-                                    <span className='text-xs text-muted-foreground'>{cellLabel(c)}</span>
-                                )}
-                                {render(c)}
-                            </div>
-                        ))}
+                    <div className='flex shrink-0 flex-col items-end gap-1 empty:hidden [&_[data-slot=badge]]:max-w-full [&_[data-slot=badge]]:whitespace-normal'>
+                        {status.map(renderStatus)}
                     </div>
+                    {actionsCell && (
+                        // The negative margins keep 44px targets without making the
+                        // head taller than its title line.
+                        <div
+                            className='-my-2.5 -mr-2 shrink-0 empty:hidden [&_button]:size-11'
+                            data-card-zone='actions'
+                            onClick={clickable ? (e: MouseEvent) => e.stopPropagation() : undefined}
+                        >
+                            {render(actionsCell)}
+                        </div>
+                    )}
                 </div>
             )}
-            {subtitle.map((c) => (
-                <div key={c.id} className='min-w-0 break-words text-sm text-muted-foreground' data-card-zone='subtitle'>
-                    {render(c)}
+            {subtitle.map((c, i) => (
+                <div key={c.id} className='flex items-center justify-between gap-3'>
+                    <div className='min-w-0 flex-1 break-words text-sm text-muted-foreground' data-card-zone='subtitle'>
+                        {render(c)}
+                    </div>
+                    {i === 0 && flags.map(renderStatus)}
                 </div>
             ))}
             {shownRows.map((cell) => (
@@ -180,7 +200,14 @@ export function MobileRecordCardBody({
                         : t('dynamic.card_show_more', { defaultValue: 'Ver más' })}
                 </button>
             )}
-            {metrics.length > 0 && (
+            {metrics.length === 1 && (
+                // A lone figure reads as one more line, not as a grid with a hole.
+                <dl className='m-0 flex items-baseline justify-between gap-3 text-sm' data-card-zone='metrics'>
+                    <dt className='min-w-0 break-words text-muted-foreground'>{cellLabel(metrics[0])}</dt>
+                    <dd className='m-0 shrink-0 max-w-[60%] break-words text-right font-semibold tabular-nums'>{render(metrics[0])}</dd>
+                </dl>
+            )}
+            {metrics.length > 1 && (
                 <dl
                     className='m-0 grid grid-cols-2 gap-x-3 gap-y-1 border-t pt-2 text-sm sm:grid-cols-3'
                     data-card-zone='metrics'
@@ -192,14 +219,6 @@ export function MobileRecordCardBody({
                         </div>
                     ))}
                 </dl>
-            )}
-            {actionsCell && (
-                <div
-                    className='flex justify-end border-t pt-2'
-                    onClick={clickable ? (e: MouseEvent) => e.stopPropagation() : undefined}
-                >
-                    {render(actionsCell)}
-                </div>
             )}
         </>
     )

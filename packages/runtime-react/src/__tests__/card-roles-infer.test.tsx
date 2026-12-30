@@ -40,14 +40,14 @@ describe('inferCardRoles', () => {
 
 const row = {
     id: 'p1', name: 'Taladro', photo: 'https://x.test/a.png', price: 10, stock: 3, status: 'ok',
-    brand: 'Acme', code: 'T-1', note: null, blank: '', c1: 'uno', c2: 'dos', c3: 'tres', secret: 'oculto',
+    brand: 'Acme', code: 'T-1', active: true, note: null, blank: '', c1: 'uno', c2: 'dos', c3: 'tres', secret: 'oculto',
 }
 const metaOf = (columns: any[]) => ({
     title: 'P', endpoint: '/data/product', columns, actions: [], perPageOptions: [10], defaultPerPage: 10,
     searchPlaceholder: '', enableCRUDActions: false, hasActions: false,
 }) as any
-async function list(columns: any[], props = {}) {
-    const meta = metaOf(columns)
+async function list(columns: any[], props = {}, extraMeta = {}) {
+    const meta = { ...metaOf(columns), ...extraMeta }
     const ok = (data: unknown) => ({ data: { success: true, data, meta: { total: 1 } } })
     const api = {
         get: vi.fn(async (u: string) => ok(u.startsWith('/metadata/') ? meta : u.endsWith('/facets') ? [] : [row])),
@@ -88,5 +88,39 @@ describe('phone card', () => {
         await list([col('name'), col('brand', { org_unmet: true }), col('code')])
         expect(screen.queryAllByText('Acme')).toHaveLength(0)
         expect(labels()).toEqual(['code'])
+    })
+    it('the row menu sits in the head, with 44px targets, and does not open the record', async () => {
+        const onRowClick = vi.fn()
+        await list([col('name'), col('status'), col('code')], { onRowClick }, { enableCRUDActions: true, hasActions: true })
+        const actions = document.querySelector('[data-card-zone="actions"]')!
+        expect(actions.parentElement!.getAttribute('data-card-zone')).toBe('head')
+        expect(actions.previousElementSibling!.textContent).toBe('ok')
+        expect(actions.className).toContain('[&_button]:size-11')
+        const head = actions.parentElement!
+        const card = head.parentElement!
+        expect(card.querySelectorAll('button[aria-haspopup="menu"]')).toHaveLength(1)
+        fireEvent.click(actions)
+        expect(onRowClick).not.toHaveBeenCalled()
+        fireEvent.click(head)
+        expect(onRowClick).toHaveBeenCalledTimes(1)
+    })
+    it('a single figure takes one line: label, then value', async () => {
+        await list([col('name', { card_role: 'title' }), num('price', { card_role: 'metric' }), col('code')])
+        const metrics = document.querySelector('dl[data-card-zone="metrics"]')!
+        expect(metrics.className).toContain('justify-between')
+        expect(metrics.className).not.toContain('grid')
+        expect([...metrics.children].map((e) => e.tagName + e.textContent)).toEqual(['DTPrice', 'DD10'])
+    })
+    it('a yes/no status keeps its label, also with declared roles; a worded one does not repeat it', async () => {
+        await list([col('name', { card_role: 'title' }), col('active', { type: 'boolean', card_role: 'status' }), col('status', { card_role: 'status' }), col('code')])
+        const head = document.querySelector('[data-card-zone="head"]')!
+        expect(head.textContent).toBe('TaladroActiveSíok')
+    })
+    it('with a subtitle, the yes/no shares its line so the title keeps the width of the head', async () => {
+        await list([col('name', { card_role: 'title' }), col('active', { type: 'boolean', card_role: 'status' }), col('status', { card_role: 'status' }), col('code', { card_role: 'subtitle' }), col('brand')])
+        expect(document.querySelector('[data-card-zone="head"]')!.textContent).toBe('Taladrook')
+        const subtitle = document.querySelector('[data-card-zone="subtitle"]')!
+        expect(subtitle.textContent).toBe('T-1')
+        expect(subtitle.parentElement!.textContent).toBe('T-1ActiveSí')
     })
 })

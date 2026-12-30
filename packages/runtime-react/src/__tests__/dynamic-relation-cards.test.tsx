@@ -70,7 +70,9 @@ describe('DynamicRelation: new row with values taken from the parent', () => {
             </ApiProvider>,
         )
         fireEvent.click(await screen.findByRole('button', { name: /Agregar/ }))
-        await screen.findByRole('dialog')
+        const dialog = await screen.findByRole('dialog')
+        // «Agregar» is there before the metadata: submit once the form has its fields.
+        await waitFor(() => expect(dialog.querySelector('input')).toBeTruthy())
         fireEvent.submit(document.querySelector('form')!)
         const created = () => post.mock.calls.find(([, body]) => body && 'sku' in body)?.[1]
         await waitFor(() => expect(created()).toBeTruthy())

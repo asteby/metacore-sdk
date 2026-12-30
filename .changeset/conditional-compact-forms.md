@@ -13,3 +13,4 @@ Conditional and compact record forms, readable phone cards.
 - A child row that takes values from its parent (`default_from_parent`) also gets `create_default`.
 - Phones: the record dialog and the child-row form use the full screen, and child rows are cards instead of a wide table.
 - Phone list cards: a model with no `card_role` gets a title, status and up to 2 figures guessed from its columns; empty rows are skipped and at most 4 show before "Ver más" (`dynamic.card_show_more`, `dynamic.card_show_less`). Desktop tables do not change.
+- Phone list cards are shorter: the row menu sits in the head of the card (44px, no empty row at the bottom), a single figure takes one line (label, value), and a yes/no status always shows its label, on the subtitle line when there is one.
