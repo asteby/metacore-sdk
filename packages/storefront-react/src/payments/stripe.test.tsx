@@ -528,13 +528,16 @@ describe('useEmbeddedPayment with Stripe', () => {
   })
 
   it('3DS completed in the browser but the server still pending -> verifying, no new payment, never "approved" on the SDK word', async () => {
-    let n = 0
-    const refresh = vi.fn(async () => (++n < 3 ? needs3ds : paid))
+    // The server settles only when the test says so: counting polls raced the assertions on a slow machine.
+    let settled = false
+    const refresh = vi.fn(async () => (settled ? paid : needs3ds))
     const { fake, calls } = setupBrick({ submit: async () => needs3ds, refresh })
     await ready()
     await pay()
     expect(await screen.findByText(/Verificación terminada/)).toBeTruthy()
+    await waitFor(() => expect(refresh.mock.calls.length).toBeGreaterThanOrEqual(2))
     expect(screen.queryByText('¡Pago aprobado!')).toBeNull()
+    settled = true
     await waitFor(() => expect(screen.getByText('¡Pago aprobado!')).toBeTruthy())
     expect(fake.stripe.handleNextAction).toHaveBeenCalledTimes(1) // a still-pending challenge does not reopen the modal
     expect(calls).toHaveLength(1)
