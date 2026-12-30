@@ -1,5 +1,11 @@
 # @asteby/metacore-runtime-react
 
+## 53.54.1
+
+### Patch Changes
+
+- 858f30d: `DynamicKanban` loads on first use, with a skeleton of lanes meanwhile, so hosts that ship the package index in their shell download less at startup. Same name and props; its pure helpers (`deriveStages`, `groupByStage`…) are still exported from the index.
+
 ## 53.54.0
 
 ### Minor Changes
