@@ -22,7 +22,7 @@ import type { LucideIcon } from 'lucide-react'
 import { RecordPicker, useLatestSearch } from './record-picker'
 import { recordLabel } from './record-picker-actions'
 import { useRecordPickerDialog } from './record-picker-dialog'
-import { useCan } from './permissions-context'
+import { modelCapability, useCan } from './permissions-context'
 
 /** One searchable option: `value` is the id, `label` the display text. */
 export interface EntitySelectOption {
@@ -111,9 +111,11 @@ export function EntitySelect({
     lockedCreateFields,
 }: EntitySelectProps) {
     const can = useCan()
+    // The canonical name (`cashregister.create`) is what the host's gate and
+    // `/permissions/me` use; the snake_case one stays for hosts that granted it.
     const ns = capabilityNamespace(model)
-    const mayCreate = canCreate ?? can(`${ns}.create`)
-    const mayEdit = canEdit ?? can(`${ns}.update`)
+    const mayCreate = canCreate ?? (can(modelCapability(model, 'create')) || can(`${ns}.create`))
+    const mayEdit = canEdit ?? (can(modelCapability(model, 'update')) || can(`${ns}.update`))
 
     // Read the {id,label} off a saved record and select it (create) or
     // refresh its label (edit).

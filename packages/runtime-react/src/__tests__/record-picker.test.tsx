@@ -28,6 +28,7 @@ import { ProductPicker } from '../business/product-picker'
 import { EditField } from '../dialogs/dynamic-record'
 import { ApiProvider, type ApiClient } from '../api-context'
 import type { ActionFieldDef } from '../types'
+import { PermissionsProvider } from '../permissions-context'
 import * as runtime from '../index'
 
 afterEach(cleanup)
@@ -362,6 +363,21 @@ describe('migración: EntitySelect', () => {
         expect(screen.getByRole('combobox').textContent).toContain('Llantera Norte')
         fireEvent.click(screen.getByRole('button', { name: 'Quitar selección' }))
         expect(onSelect).toHaveBeenLastCalledWith(null, null)
+    })
+
+    it('offers edit with the canonical capability of a two-word model, and hides it without one', () => {
+        const picker = (permissions: string[]) => (
+            <ApiProvider client={{ get: vi.fn(), post: vi.fn() } as unknown as ApiClient}>
+                <PermissionsProvider permissions={permissions} isAdmin={false}>
+                    <EntitySelect model="CashRegister" value="c1" label="Caja 1" onSelect={vi.fn()} fetcher={vi.fn(async () => [])} />
+                </PermissionsProvider>
+            </ApiProvider>
+        )
+        render(picker(['cashregister.index']))
+        const readOnly = screen.getAllByRole('button').length
+        cleanup()
+        render(picker(['cashregister.index', 'cashregister.update']))
+        expect(screen.getAllByRole('button').length).toBe(readOnly + 1)
     })
 })
 
