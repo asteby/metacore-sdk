@@ -1,5 +1,11 @@
 # @asteby/metacore-runtime-react
 
+## 53.55.1
+
+### Patch Changes
+
+- 9797894: `PermissionsManager` and `SidebarLayoutManager` load on first use instead of travelling in the package index, so a federated host downloads less before sign-in. Same names, props and helpers.
+
 ## 53.55.0
 
 ### Minor Changes
