@@ -64,7 +64,7 @@ export {
 } from './field-validation-ui'
 export * from './dynamic-table'
 // The board loads on first use; only its pure helpers travel in the index.
-export { DynamicKanban } from './lazy-heavy'
+export { DynamicKanban, PermissionsManager, SidebarLayoutManager } from './lazy-heavy'
 export type { DynamicKanbanProps } from './dynamic-kanban'
 export {
     deriveStages,
@@ -435,7 +435,6 @@ export {
 } from './requires-addon'
 export { ColorPickerField, DEFAULT_ROLE_COLOR, normalizeHex } from './color-picker-field'
 export {
-    PermissionsManager,
     moduleActionCapability,
     moduleCapabilities,
     grantedCountForModule,
@@ -456,7 +455,7 @@ export {
     type GeneralPermissionDef,
     type RoleDef,
     type RoleInput,
-} from './permissions-manager'
+} from './permissions-catalog'
 export {
     applySidebarLayout,
     collectFolderKeys,
@@ -476,10 +475,7 @@ export {
     type AppliedNavGroup,
     type AppliedNavItem,
 } from './apply-sidebar-layout'
-export {
-    SidebarLayoutManager,
-    type SidebarLayoutManagerProps,
-} from './sidebar-layout-manager'
+export type { SidebarLayoutManagerProps } from './sidebar-layout-manager'
 export * from './org-runtime-context'
 export * from './provenance'
 export * from './business'

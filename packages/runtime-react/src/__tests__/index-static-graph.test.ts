@@ -66,6 +66,8 @@ describe('runtime-react index static graph', () => {
         'views/map-view.tsx',
         'views/panels.tsx',
         'testing.tsx',
+        'permissions-manager.tsx',
+        'sidebar-layout-manager.tsx',
     ])('loads %s lazily (declarative renderers by type, test helpers never)', (file) => {
         expect(seen.has(join(SRC, file))).toBe(false)
     })
