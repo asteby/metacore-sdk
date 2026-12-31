@@ -13,6 +13,7 @@
 import { useMemo, type ReactNode } from 'react'
 import { cn } from '@asteby/metacore-ui/lib'
 import { DynamicRelation, type DynamicRelationStrings } from './dynamic-relation'
+import { buildRelationFilters, isEmbedded } from './dynamic-relation-helpers'
 import type { RelationMeta } from './types'
 import { RowCurrencyContext, useRowCurrency } from './org-runtime-context'
 import { currencyCode } from './money'
@@ -96,43 +97,12 @@ export function resolveParentId(
     return undefined
 }
 
-/**
- * Merges a relation's static `scope` with its foreign-key entry into the flat
- * `filters` map `<DynamicRelation>` expects. The FK is included so a panel that
- * only consumes `filters` (rather than the dedicated `foreignKey` prop) stays
- * correctly scoped; `<DynamicRelation>` already de-dups the FK so passing it in
- * both places is safe.
- */
-export function buildRelationFilters(
-    relation: Pick<RelationMeta, 'foreign_key' | 'scope'>,
-    parentId: string | number,
-): Record<string, string> {
-    const out: Record<string, string> = {}
-    if (relation.scope) {
-        for (const [k, v] of Object.entries(relation.scope)) {
-            if (!k || v === undefined || v === null) continue
-            out[k] = String(v)
-        }
-    }
-    if (relation.foreign_key) out[relation.foreign_key] = String(parentId)
-    return out
-}
-
-/**
- * ¿La relación es de COMPOSICIÓN (embebible en un modal)? Solo `embed: true`
- * califica: la ausencia del flag — un kernel viejo que todavía no lo sirve —
- * significa NO embeber, que es el lado seguro (el costo de un falso negativo
- * es un panel de menos en el modal; el de un falso positivo, miles de filas
- * dentro de un formulario).
- */
-export function isEmbedded(rel: Pick<RelationMeta, 'embed'>): boolean {
-    return rel.embed === true
-}
-
 /** Stable React key for a relation panel. */
 function relationKey(rel: RelationMeta, idx: number): string {
     return rel.name || `${rel.through}-${rel.foreign_key}-${idx}`
 }
+
+export { buildRelationFilters, isEmbedded }
 
 export function DynamicRelations({
     record,

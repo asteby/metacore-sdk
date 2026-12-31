@@ -3,11 +3,13 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CaretSortIcon,
+  CounterClockwiseClockIcon,
   EyeNoneIcon,
 } from '@radix-ui/react-icons'
 import { type Column } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
+import type { ColumnResetMeta } from './view-options'
 import { Button } from '@/primitives/button'
 import {
   DropdownMenu,
@@ -29,6 +31,7 @@ export function DataTableColumnHeader<TData, TValue>({
   className,
 }: DataTableColumnHeaderProps<TData, TValue>) {
   const { t } = useTranslation()
+  const reset = (column.columnDef.meta ?? {}) as ColumnResetMeta
 
   if (!column.getCanSort()) {
     return <div className={cn(className)}>{title}</div>
@@ -70,6 +73,12 @@ export function DataTableColumnHeader<TData, TValue>({
                 {t('datatable.hide')}
               </DropdownMenuItem>
             </>
+          )}
+          {reset.onResetColumns && (
+            <DropdownMenuItem onSelect={reset.onResetColumns}>
+              <CounterClockwiseClockIcon className='text-muted-foreground/70 size-3.5' />
+              {reset.resetColumnsLabel}
+            </DropdownMenuItem>
           )}
         </DropdownMenuContent>
       </DropdownMenu>

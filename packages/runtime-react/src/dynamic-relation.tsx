@@ -45,14 +45,18 @@ import { useApi } from './api-context'
 import { useMetadataCache } from './metadata-cache'
 import { cacheScope } from './cache-scope'
 import { OptionsContext } from './options-context'
-import { MobileRecordCardBody, useMobileCardLayout } from './mobile-record-card'
+import { MobileRecordCardBody, cardCells, useMobileCardLayout } from './mobile-record-card'
 import { LINE_CARDS_QUERY, useMediaQuery } from './business/use-media-query'
-import { getCreateDefault, isOrgUnmet } from './form-field-visibility'
+import { getCreateDefault, holdsViewData, isOrgUnmet } from './form-field-visibility'
+import { hasViewProfile, sortByViewOrder, viewLevel } from './view-levels'
+import { MoreFieldsToggle } from './form-layout-ui'
+import { extractFieldErrors, toastServerError } from './server-error'
 import { DynamicForm } from './dynamic-form'
 import { useImageUrl } from './image-url-context'
 import { useTimeZone, useCurrency, useRowCurrency } from './org-runtime-context'
 import { makeDefaultGetDynamicColumns } from './dynamic-columns'
 import { isColumnVisibleInLineSubtable } from './column-visibility'
+import { getNestedValue } from './dynamic-columns-helpers'
 import { useOptionsResolver } from './use-options-resolver'
 import { dedupeById, useInfiniteScrollSentinel } from './use-infinite-scroll'
 import { toast } from 'sonner'
@@ -152,6 +156,9 @@ const DEFAULT_STRINGS: DynamicRelationStrings = {
 // traspasos. Se pagina de a 25 y el resto entra por scroll infinito.
 const GALLERY_PAGE_SIZE = 200
 const REL_PAGE_SIZE = 25
+
+/** `success: false`: an error that keeps the server's answer, field errors included. */
+const refused = (message: string, res: unknown) => Object.assign(new Error(message), { response: { data: (res as { data?: unknown })?.data } })
 
 interface CommonProps {
     /** id del registro padre. */
@@ -454,16 +461,18 @@ function OneToManyRelation({
     const isGallery = !!relationGalleryColumn(metadata)
     const showSearch = !isGallery && (debouncedSearch !== '' || search !== '' || total > REL_PAGE_SIZE)
 
+    const profiled = hasViewProfile(metadata)
     const formFields = useMemo(() => {
         const columns = new Map((metadata?.columns ?? []).map((c) => [c.key, c]))
         // What the host resolved for the organization travels to the child form too.
         return deriveRelationFormFields(metadata, foreignKey).map((f) => {
             const col = columns.get(f.key)
             const seed = col && getCreateDefault(col)
-            if (!isOrgUnmet(col) && seed === undefined) return f
-            return { ...f, ...(isOrgUnmet(col) ? { org_unmet: true } : {}), ...(seed !== undefined ? { create_default: seed } : {}) }
+            const marks = profiled ? { view_levels: col?.view_levels, view_default: col?.view_default } : undefined
+            if (!marks && !isOrgUnmet(col) && seed === undefined) return f
+            return { ...f, ...marks, ...(isOrgUnmet(col) ? { org_unmet: true } : {}), ...(seed !== undefined ? { create_default: seed } : {}) }
         })
-    }, [metadata, foreignKey])
+    }, [metadata, foreignKey, profiled])
 
     // Ordered view of the loaded rows (also covers the first page, fetched
     // before the metadata told us there is a position column).
@@ -497,7 +506,7 @@ function OneToManyRelation({
     // Rows deleted from the gallery but still undoable.
     const [pendingDelete, setPendingDelete] = useState<Set<string>>(new Set())
 
-    const visibleColumns = useMemo(() => {
+    const listColumns = useMemo(() => {
         if (!metadata?.columns) return []
         // Hide the FK and every scope column — they're fixed for this parent and
         // would just render the same value on every row.
@@ -513,6 +522,22 @@ function OneToManyRelation({
             : (c: ColumnDefinition) => !hidden.has(c.key) && !c.hidden
         return metadata.columns.filter(keep)
     }, [metadata, foreignKey, filtersKey, hiddenColumns, lineSubtable])
+    // View profile of the child model. This table has no column chooser: the
+    // secondary columns that hold something are offered under it.
+    const [moreColumns, setMoreColumns] = useState(false)
+    const secondaryColumns = useMemo(
+        () =>
+            profiled
+                ? listColumns.filter((c) => viewLevel(c, 'table', metadata) === 'secondary' &&
+                      rows.some((r) => holdsViewData(c, getNestedValue(r, c.key))))
+                : [],
+        [profiled, listColumns, metadata, rows],
+    )
+    const tableColumns = useMemo(() => {
+        if (!profiled) return listColumns
+        const kept = listColumns.filter((c) => viewLevel(c, 'table', metadata) === 'main' || (moreColumns && secondaryColumns.includes(c)))
+        return sortByViewOrder(kept.length > 0 ? kept : listColumns, 'table', metadata)
+    }, [profiled, listColumns, metadata, moreColumns, secondaryColumns])
 
     // Reuse the EXACT column factory the main `<DynamicTable>` uses so each cell
     // renders identically — money in the org currency right-aligned, FK chips
@@ -525,6 +550,11 @@ function OneToManyRelation({
     )
 
     const showActions = canEdit || canDelete
+
+    // Phones: one card per row instead of a wide table with its own scroll.
+    const asCards = useMediaQuery(LINE_CARDS_QUERY)
+    // The card picks its own columns with a view profile, so it gets all of them.
+    const visibleColumns = asCards ? listColumns : tableColumns
 
     const columns = useMemo<ColumnDef<any>[]>(() => {
         if (!metadata) return []
@@ -591,8 +621,6 @@ function OneToManyRelation({
         getCoreRowModel: getCoreRowModel(),
     })
 
-    // Phones: one card per row instead of a wide table with its own scroll.
-    const asCards = useMediaQuery(LINE_CARDS_QUERY)
     const cardLayout = useMobileCardLayout(visibleColumns, metadata)
     const [expandedCards, setExpandedCards] = useState<ReadonlySet<string>>(new Set())
     const toggleCard = (id: string) =>
@@ -615,14 +643,14 @@ function OneToManyRelation({
         try {
             if (editingRow) {
                 const res = await api.put(`${dataEndpoint}/${editingRow.id}`, values)
-                if (!(res as any).data?.success) throw new Error('update failed')
+                if (!(res as any).data?.success) throw refused('update failed', res)
             } else {
                 // Scope columns (polymorphic discriminators like owner_model)
                 // are fixed for this relation, so a newly created child must
                 // carry them too — otherwise it would not match the list filter.
                 const payload = { ...(filters || {}), ...buildCreatePayload(foreignKey, parentId, values) }
                 const res = await api.post(dataEndpoint, payload)
-                if (!(res as any).data?.success) throw new Error('create failed')
+                if (!(res as any).data?.success) throw refused('create failed', res)
             }
             setFormOpen(false)
             setEditingRow(null)
@@ -631,11 +659,15 @@ function OneToManyRelation({
             onChange?.()
         } catch (err) {
             console.error('DynamicRelation submit error', err)
+            // The form marks the fields the server refused; anything else is said here.
+            const marked = extractFieldErrors(err)
+            if (marked && formFields.some((f) => marked[f.key])) throw err
+            toastServerError(err, { t, fallback: t('dynamic.save_error', { defaultValue: 'No se pudo guardar' }) })
         } finally {
             setSubmitting(false)
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [api, dataEndpoint, editingRow, fetchAll, foreignKey, filtersKey, onChange, parentId, metadata, rows])
+    }, [api, dataEndpoint, editingRow, fetchAll, foreignKey, filtersKey, onChange, parentId, metadata, rows, formFields, t])
 
     // Highest position this panel created itself. `rows` can lag behind the
     // rows just created (the list refreshes after the batch), so two uploads in
@@ -924,7 +956,7 @@ function OneToManyRelation({
                             return (
                                 <div key={id} className="flex flex-col gap-1.5 rounded-lg border bg-card p-3">
                                     <MobileRecordCardBody
-                                        cells={row.getVisibleCells()}
+                                        cells={cardCells(row, cardLayout)}
                                         layout={cardLayout}
                                         expanded={expandedCards.has(id)}
                                         onToggleExpanded={() => toggleCard(id)}
@@ -951,7 +983,7 @@ function OneToManyRelation({
                 // del padre a lo alto de cientos de filas. El sentinel del fondo
                 // pide la página siguiente al entrar en vista.
                 <OptionsContext.Provider value={optionsCtx}>
-                <div ref={rootRef} className="overflow-auto max-h-[60vh] border rounded-md bg-card">
+                <div ref={rootRef} className="relative overflow-auto max-h-[60vh] border rounded-md bg-card">
                     <Table noWrapper className="w-full">
                         <TableHeader>
                             {table.getHeaderGroups().map((headerGroup: HeaderGroup<any>) => (
@@ -998,6 +1030,12 @@ function OneToManyRelation({
                 </OptionsContext.Provider>
             )}
 
+            {!loading && !asCards && !galleryColumn && secondaryColumns.length > 0 && (
+                <div className="pt-2">
+                    <MoreFieldsToggle count={secondaryColumns.length} open={moreColumns} onToggle={() => setMoreColumns((o) => !o)} />
+                </div>
+            )}
+
             {/* Cuánto de la relación se ve. Sin esto una sub-tabla paginada
                 miente: parece completa cuando solo trae la primera página. */}
             {!loading && rows.length > 0 && total > rows.length && (
@@ -1023,6 +1061,7 @@ function OneToManyRelation({
                         key={editingRow ? `edit-${editingRow.id ?? ''}` : 'new'}
                         scrollableBody
                         fields={formFields}
+                        viewMeta={metadata}
                         initialValues={editingRow || createSeed}
                         onFieldMeta={(_key, meta) => { uploadedImageRef.current = meta }}
                         onSubmit={handleSubmit}

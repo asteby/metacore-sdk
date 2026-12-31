@@ -15,12 +15,17 @@ import {
     updateDraftCell,
     type DraftRow,
 } from '../draft-rows'
+import { fieldViewLevel, holdsViewData, type VisibilityField } from '../form-field-visibility'
+import { hasViewProfile } from '../view-levels'
+import { MoreFieldsToggle } from '../form-layout-ui'
 import { relationMin, type InlineFieldMeta } from './inline-relations'
 import type { RelationMeta } from '../types'
 
 export interface InlineRelationRowsProps {
     relation: Pick<RelationMeta, 'name' | 'label' | 'min'>
     fields: InlineFieldMeta[]
+    /** Metadata of the child form with its view profile: which columns show first. */
+    view?: unknown
     rows: DraftRow[]
     onChange: (rows: DraftRow[]) => void
     /** Errores por celda `"<i>.<campo>"` y por fila `"<i>"`. */
@@ -52,7 +57,8 @@ function blankValues(fields: InlineFieldMeta[]): Record<string, any> {
 
 export function InlineRelationRows({
     relation,
-    fields,
+    fields: allFields,
+    view,
     rows,
     onChange,
     errors = {},
@@ -70,6 +76,16 @@ export function InlineRelationRows({
     const addRef = useRef<HTMLButtonElement>(null)
     const [focusKey, setFocusKey] = useState<string | null>(null)
     const [announce, setAnnounce] = useState('')
+    // Columns by level. A column with an error or something typed in is on screen.
+    const [moreOpen, setMoreOpen] = useState(false)
+    const levelOf = (f: InlineFieldMeta) => fieldViewLevel(f as VisibilityField, { meta: view, surface: 'form', create: true })
+    const needed = (f: InlineFieldMeta) =>
+        rows.some((row, i) => !!errors[cellErrorKey(i, f.key)] || holdsViewData({ ...f, view_default: f.view_default ?? f.defaultValue } as VisibilityField, row.values[f.key]))
+    const profiled = hasViewProfile(view)
+    const secondary = profiled ? allFields.filter((f) => levelOf(f) === 'secondary') : []
+    const fields = profiled
+        ? allFields.filter((f) => levelOf(f) === 'main' || (moreOpen && levelOf(f) === 'secondary') || needed(f))
+        : allFields
 
     // Tras agregar: foco al primer control de la fila nueva.
     useEffect(() => {
@@ -151,6 +167,9 @@ export function InlineRelationRows({
                 </Button>
             </div>
 
+            {rows.length > 0 && (
+                <MoreFieldsToggle count={secondary.length} open={moreOpen} onToggle={() => setMoreOpen((o) => !o)} />
+            )}
             {rows.length === 0 ? (
                 <div className="rounded-lg border border-dashed bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground">
                     {min > 0
@@ -161,7 +180,7 @@ export function InlineRelationRows({
                         : t('inlineRelation.empty', { defaultValue: 'Aún no hay filas. Puedes agregarlas ahora o después.' })}
                 </div>
             ) : (
-                <div className="overflow-x-auto rounded-lg border bg-card/40">
+                <div className="relative overflow-x-auto rounded-lg border bg-card/40">
                     <table
                         ref={tableRef}
                         onKeyDown={onKeyDown}

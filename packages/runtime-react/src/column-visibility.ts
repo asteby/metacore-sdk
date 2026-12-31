@@ -7,6 +7,8 @@
 // be tested with plain unit tests against mock metadata.
 
 import type { ColumnDefinition, TableMetadata } from './types'
+import { columnCardRole } from './card-roles'
+import { declaredViewLevel, hasViewProfile, viewLevel, type ViewLevel } from './view-levels'
 
 /**
  * Whether a column should render in a list/index table view.
@@ -103,4 +105,27 @@ export function getSearchableColumnKeys(
     const declared = cols.some(c => typeof c.searchable === 'boolean')
     if (!declared) return null
     return cols.filter(c => c.searchable === true).map(c => c.key)
+}
+
+/**
+ * Level of a column on the record card. A column whose `card_role` is `hidden`
+ * only gets in when the profile names it for the card; one kept out of lists
+ * (`visibility`, `hidden`) never does.
+ */
+export function columnCardLevel(col: ColumnDefinition, metadata: unknown): ViewLevel {
+    if (!isColumnVisibleInTable(col)) return 'off'
+    if (hasViewProfile(metadata) && columnCardRole(col) === 'hidden') return declaredViewLevel(col, 'card') ?? 'off'
+    return viewLevel(col, 'card', metadata)
+}
+
+/**
+ * Columns a list with a view profile never offers: off in the table and off in
+ * the card. No column, no entry in the column chooser, no filter. Empty without
+ * a profile.
+ */
+export function viewOffColumnKeys(metadata: Pick<TableMetadata, 'columns'> | null | undefined): string[] {
+    if (!hasViewProfile(metadata)) return []
+    return (metadata?.columns ?? [])
+        .filter((c) => viewLevel(c, 'table', metadata) === 'off' && columnCardLevel(c, metadata) === 'off')
+        .map((c) => c.key)
 }

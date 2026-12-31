@@ -5,6 +5,7 @@ import { BOOLEAN_UNSET_FILTER_VALUE } from './nullable-boolean'
 import { objectLabel } from './dynamic-relation-helpers'
 import { addToCurrencyGroup, currencyCode } from './money'
 import { getNestedValue } from './dynamic-columns-helpers'
+import { hasViewProfile, sortByViewOrder, viewLevel } from './view-levels'
 import { isColumnVisibleInTable } from './column-visibility'
 import { relationKeyFor } from './dynamic-columns'
 import type { TableMetadata, ColumnDefinition, StageMeta, StageTransition } from './types'
@@ -197,12 +198,19 @@ export function selectCardColumns(
     maxFields = 3,
 ): { title: ColumnDefinition | null; fields: ColumnDefinition[]; explicit: boolean } {
     const groupBy = metadata.group_by
-    const visible = metadata.columns.filter(
-        (c) =>
-            c.key !== groupBy &&
-            !c.hidden &&
-            isColumnVisibleInTable(c) &&
-            c.key !== 'id',
+    // With a view profile the board shows what is main on the card.
+    const profiled = hasViewProfile(metadata)
+    const visible = sortByViewOrder(
+        metadata.columns.filter(
+            (c) =>
+                c.key !== groupBy &&
+                !c.hidden &&
+                isColumnVisibleInTable(c) &&
+                (!profiled || viewLevel(c, 'card', metadata) === 'main') &&
+                c.key !== 'id',
+        ),
+        'card',
+        metadata,
     )
     const flagged = visible.filter((c) => cardFlag(c, 'card'))
     const flaggedTitle = visible.find((c) => cardFlag(c, 'card_title'))

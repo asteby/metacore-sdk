@@ -19,6 +19,7 @@ import { getSearchableColumnKeys } from './column-visibility'
 import { useDebouncedValue } from './use-debounced-value'
 import { useFacetLoaders, isLongTextColumn } from './use-facet-loaders'
 import type { ColumnFilterConfig, FilterOption } from './dynamic-columns-shim'
+import { hasViewProfile, viewLevel } from './view-levels'
 import type { TableMetadata } from './types'
 
 export interface UseDynamicFiltersOptions {
@@ -201,7 +202,14 @@ export function useDynamicFilters(
       color: s.color,
     }))
 
+    // Off for this organization: no filter to offer (an active one keeps working).
+    const off = new Set(
+      hasViewProfile(metadata)
+        ? (metadata.columns ?? []).filter((c) => viewLevel(c, 'table', metadata) === 'off').map((c) => c.key)
+        : [],
+    )
     for (const f of metadata.filters ?? []) {
+      if (off.has(f.column || f.key)) continue
       let fType = f.type as ColumnFilterConfig['filterType']
       let options: FilterOption[] = []
       if (f.options && f.options.length > 0) {
@@ -254,7 +262,7 @@ export function useDynamicFilters(
       })
     }
     for (const c of metadata.columns ?? []) {
-      if (!c.filterable || map.has(c.key)) continue
+      if (!c.filterable || map.has(c.key) || off.has(c.key)) continue
       const hasStaticOptions = (c.options?.length ?? 0) > 0
       const hasEndpoint = !!c.searchEndpoint
       const isRelation = !!c.ref || c.filterType === 'dynamic_select'

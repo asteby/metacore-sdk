@@ -61,6 +61,7 @@ import { isSearchableSelect } from '../searchable-select'
 import { DynamicMultiSelectField } from '../dynamic-multi-select-field'
 import { UploadField, validateUploadFile } from '../upload-field'
 import { DynamicRelations } from '../dynamic-relations'
+import { buildRelationFilterParams, buildRelationFilters, isEmbedded } from '../dynamic-relation-helpers'
 import { getNestedValue, styleCfg } from '../dynamic-columns-helpers'
 import { formatMoney, rowCurrency } from '../money'
 import { AuditInfo, readAuditMeta } from '../audit-info'
@@ -69,12 +70,24 @@ import { useOptionsResolver, type ResolvedOption } from '../use-options-resolver
 import { getFieldRef, getVisibleWhen, getUploadConfig, ATTRIBUTE_CLASSES_KEY } from '../dynamic-form-schema'
 import { useAttributeClasses, type AttributeClass } from '../attribute-classes'
 import type { VisibleWhen } from '../types'
-import { getFieldSection, groupFieldsBySection, pickMoreFieldKeys, splitMoreFields, type FormLayout } from '../form-layout'
-import { FieldSection, ShowMoreFieldsButton, WizardProgress, focusFirstMarkedField } from '../form-layout-ui'
+import { getFieldSection, groupFieldsBySection, pickMoreFieldKeys, splitMoreFields, type FieldGroup, type FormLayout } from '../form-layout'
+import {
+    FieldSection,
+    MoreDataLine,
+    MoreFieldsToggle,
+    RelationFold,
+    ShowMoreFieldsButton,
+    WizardProgress,
+    focusFirstMarkedField,
+} from '../form-layout-ui'
+import { hasViewProfile, sortByViewOrder, viewLevel, type ViewLevel, type ViewMarks } from '../view-levels'
+import { fitsFlatForm, groupMainFields, groupViewSteps, splitByViewLevel, type ViewStep } from '../view-form'
 import {
     equalsDeclaredDefault,
+    fieldViewLevel,
     fieldHoldsData,
     getCreateDefault,
+    holdsViewData,
     isEmptyViewValue,
     isFormFieldVisible,
     isOrgUnmet,
@@ -82,6 +95,7 @@ import {
     passesSectionGate,
     readFieldValue,
     withKeys,
+    type FieldViewScope,
     type FieldVisibilityScope,
 } from '../form-field-visibility'
 import { AssistInterview } from '../assist-interview'
@@ -152,7 +166,7 @@ export interface FieldOption {
     description?: string
 }
 
-export interface FieldDef {
+export interface FieldDef extends ViewMarks {
     key: string
     label: string
     type: 'text' | 'textarea' | 'select' | 'search' | 'number' | 'date' | 'email' | 'url' | 'boolean' | 'image'
@@ -328,6 +342,8 @@ export function pickDeclaredFieldValues(
 // optional on legacy backends). Keep field types loose so a host-supplied
 // `ModelSchema` (see ./types.ts) is structurally assignable here.
 interface ModalMetadata {
+    /** Resolved by the host for this organization; see view-levels.ts. */
+    view_profile?: unknown
     translation_fields?: string[]
     locales?: string[]
     primary_locale?: string
@@ -831,6 +847,7 @@ const MODE_CONFIG = {
 const ModelContext = createContext('')
 
 const NO_KEYS: ReadonlySet<string> = new Set()
+const NO_VIEW: FieldViewScope = { meta: null, surface: 'form' }
 
 /** A widget an addon provides (federated `addon.Widget`, or registered by name). */
 const isAddonWidget = (widget: string | undefined): boolean =>
@@ -1093,6 +1110,10 @@ function DynamicRecordDialogImpl({
         schema ? (schema as ModalMetadata) : null,
     )
     const [relations, setRelations] = useState<RelationMeta[]>([])
+    // Metadata the relations were served with (its view profile marks them).
+    const [relationsMeta, setRelationsMeta] = useState<unknown>(null)
+    // Rows of each relation that is not main; null = could not be read.
+    const [relationCounts, setRelationCounts] = useState<Record<string, number | null>>({})
     const [audit, setAudit] = useState<AuditMeta | undefined>(undefined)
     const [record, setRecord] = useState<any | null>(null)
     const [formValues, setFormValues] = useState<Record<string, any>>({})
@@ -1140,7 +1161,29 @@ function DynamicRecordDialogImpl({
     const [revealed, setRevealed] = useState<ReadonlySet<string>>(NO_KEYS)
     const [showOrgUnmet, setShowOrgUnmet] = useState(false)
     const formLayout = modalMeta?.form_layout ?? modalMeta?.formLayout
-    const visibility: FieldVisibilityScope = { layout: formLayout, baseline, revealed, showOrgUnmet }
+    // View profile (view-levels.ts): «Más campos» open, `off` fields and
+    // relations brought back on this record, and what the user typed in.
+    const profiled = hasViewProfile(modalMeta)
+    const [moreOpen, setMoreOpen] = useState(false)
+    const [shownOff, setShownOff] = useState<ReadonlySet<string>>(NO_KEYS)
+    const typedIn = useRef<Set<string>>(new Set())
+    const view: FieldViewScope | undefined = profiled
+        ? {
+              meta: modalMeta,
+              surface: mode === 'view' ? 'detail' : 'form',
+              create: mode === 'create',
+              open: moreOpen,
+              touched: typedIn.current,
+              shown: shownOff,
+              pinned: mode === 'create' && lockedFields ? new Set(lockedFields) : undefined,
+          }
+        : undefined
+    const visibility: FieldVisibilityScope = { layout: formLayout, baseline, revealed, showOrgUnmet, view }
+    const resetView = () => {
+        setMoreOpen(false)
+        setShownOff(NO_KEYS)
+        typedIn.current = new Set()
+    }
     // Every write that does not come from the user's typing goes through here:
     // the field shows, so its value is seen and submitted.
     const patchFormValues = useCallback((patch: Record<string, any>) => {
@@ -1149,16 +1192,25 @@ function DynamicRecordDialogImpl({
     }, [])
     // Bumped once per seeded form: the long-form split is decided then and kept.
     const [seedCount, setSeedCount] = useState(0)
-    const [moreFields, setMoreFields] = useState<{ seed: string; keys: ReadonlySet<string> }>({ seed: '', keys: NO_KEYS })
+    const [moreFields, setMoreFields] = useState<{ seed: string; keys: ReadonlySet<string>; flat: boolean }>({ seed: '', keys: NO_KEYS, flat: false })
     // Bumped on every failed submit: opens the section and moves the focus.
     const [failedSubmits, setFailedSubmits] = useState(0)
     const formRef = useRef<HTMLFormElement | null>(null)
     const markFieldErrors = (errors: Record<string, string>) => {
         setFieldErrors(errors)
         setFailedSubmits(n => n + 1)
+        // A field that is not on screen comes back with its error: a save is
+        // never blocked by something the user cannot see.
+        if (view) {
+            const { secondary, heldOff } = levels
+            const off = heldOff.concat(gatedFields.filter(f => errors[f.key] && !levels.main.includes(f) && !secondary.includes(f)))
+            if (secondary.some(f => errors[f.key])) setMoreOpen(true)
+            setShownOff(prev => withKeys(prev, off.filter(f => errors[f.key]).map(f => f.key)))
+        }
         // Wizard: the error may sit in another step, where nobody would see it.
-        if (isSteps && !groups[clampedStep]?.fields.some(f => errors[f.key])) {
-            const at = groups.findIndex(g => g.fields.some(f => errors[f.key]))
+        const marked = (g: FieldGroup<FieldDef>) => [...g.fields, ...((g as ViewStep<FieldDef>).extra ?? [])].some(f => errors[f.key])
+        if (isSteps && groups[clampedStep] && !marked(groups[clampedStep])) {
+            const at = groups.findIndex(marked)
             if (at >= 0) setStepIndex(at)
         }
     }
@@ -1387,6 +1439,7 @@ function DynamicRecordDialogImpl({
         setBaseline(null)
         setRevealed(NO_KEYS)
         setShowOrgUnmet(false)
+        resetView()
         manualDerived.current.clear()
 
         let cancelled = false
@@ -1492,7 +1545,10 @@ function DynamicRecordDialogImpl({
                     // host did not declare), but here the caller asked for it.
                     setRevealed(withKeys(
                         NO_KEYS,
-                        (meta?.fields ?? []).filter(f => isOrgUnmet(f) && defaults?.[f.key] === true &&
+                        hasViewProfile(meta)
+                            ? // What the caller gave travels, whatever the profile says of the field.
+                              (meta?.fields ?? []).filter(f => !isEmptyViewValue(defaults?.[f.key])).map(f => f.key)
+                            : (meta?.fields ?? []).filter(f => isOrgUnmet(f) && defaults?.[f.key] === true &&
                             !equalsDeclaredDefault(f, true)).map(f => f.key),
                     ))
                     if (meta) initializeTranslations(meta, initial)
@@ -1556,6 +1612,7 @@ function DynamicRecordDialogImpl({
             setBaseline(null)
             setRevealed(NO_KEYS)
             setShowOrgUnmet(false)
+            resetView()
         }
     }, [open])
 
@@ -1577,6 +1634,7 @@ function DynamicRecordDialogImpl({
                 const meta = res.data?.data ?? res.data
                 const rels: RelationMeta[] = Array.isArray(meta?.relations) ? meta.relations : []
                 setAudit(readAuditMeta(meta?.audit))
+                setRelationsMeta(hasViewProfile(meta) ? { view_profile: meta.view_profile } : null)
                 // Localize each panel header: the backend serves `label` as an
                 // i18n key (addon bundle, loaded live) and the SDK renders it verbatim.
                 setRelations(
@@ -1594,6 +1652,46 @@ function DynamicRecordDialogImpl({
             })
         return () => { cancelled = true }
     }, [open, mode, model, recordId, api, t])
+
+    // Level of a related list. One the server needs rows of is always shown.
+    const relationLevel = (rel: RelationMeta): ViewLevel =>
+        (isCreate && relationMin(rel) > 0) || !hasViewProfile(relationsMeta ?? inline.meta)
+            ? 'main'
+            : viewLevel(rel, mode === 'view' ? 'detail' : 'form', relationsMeta ?? inline.meta)
+    // A list that is one tap away says how many rows it has, and one that is off
+    // must not hide them in silence: ask for the totals only, not the rows.
+    const countRelations = useCallback(async () => {
+        if (!hasViewProfile(relationsMeta) || recordId == null) return
+        const pending = relations.filter(r => (isEmbedded(r) || r.create_inline === true) &&
+            viewLevel(r, mode === 'view' ? 'detail' : 'form', relationsMeta) !== 'main')
+        const found = await Promise.all(pending.map(async (rel): Promise<[string, number | null]> => {
+            try {
+                const res = await api.get(`/data/${rel.through}`, {
+                    params: { ...buildRelationFilterParams(rel.foreign_key, recordId, buildRelationFilters(rel, recordId)), page: 1, per_page: 1 },
+                })
+                const body = res.data as { data?: unknown[]; meta?: { total?: number } } | undefined
+                return [rel.name, body?.meta?.total ?? (Array.isArray(body?.data) ? body.data.length : null)]
+            } catch (err) {
+                // Not allowed or not installed: nothing to announce.
+                const status = (err as { response?: { status?: number } })?.response?.status
+                return [rel.name, status === 403 || status === 404 ? 0 : null]
+            }
+        }))
+        return Object.fromEntries(found)
+    }, [api, relations, relationsMeta, recordId, mode])
+    // Where each list goes is decided by the first answer, so nothing jumps while editing.
+    const [relationHadRows, setRelationHadRows] = useState<Record<string, boolean>>({})
+    useEffect(() => {
+        let cancelled = false
+        setRelationCounts({})
+        setRelationHadRows({})
+        void countRelations().then(counts => {
+            if (cancelled || !counts) return
+            setRelationCounts(counts)
+            setRelationHadRows(Object.fromEntries(Object.entries(counts).map(([name, n]) => [name, n !== 0])))
+        })
+        return () => { cancelled = true }
+    }, [countRelations])
 
     // After a child relation mutation (add/edit/delete line item) the server
     // recomputes the parent's declarative rollups (sub_total, tax_amount, total).
@@ -1634,8 +1732,9 @@ function DynamicRecordDialogImpl({
                 console.error('[DynamicRecordDialog] parent refetch error:', err)
             }
         }
+        void countRelations().then(counts => counts && setRelationCounts(counts))
         onChange?.()
-    }, [api, endpoint, model, recordId, isCreate, modalMeta, onChange])
+    }, [api, endpoint, model, recordId, isCreate, modalMeta, onChange, countRelations])
 
     // The human label for a field key, for localizing validation errors. Falls
     // back to a humanized key when the field is unknown (e.g. a server-side key
@@ -1665,8 +1764,9 @@ function DynamicRecordDialogImpl({
                 next[key] = localizeFieldIssue(issues[0], labelForKey(key), t)
             }
             markFieldErrors(next)
+            // With a view profile markFieldErrors brings back whatever is folded or off.
             const visibleKeys = new Set(
-                filterVisibleFields(modalMeta?.fields ?? [], mode, formValues, attributeClasses, visibility).map(f => f.key),
+                (view ? gatedFields : filterVisibleFields(modalMeta?.fields ?? [], mode, formValues, attributeClasses, visibility)).map(f => f.key),
             )
             const orphans = Object.entries(next).filter(([k]) => !visibleKeys.has(k))
             const description = orphans.length
@@ -1816,7 +1916,8 @@ function DynamicRecordDialogImpl({
         if (isCreate) {
             payload = withInlineChildren(
                 payload,
-                inlineRels.map(rel => ({
+                // Off for this organization and empty: nothing to send.
+                inlineRels.filter(rel => relationLevel(rel) !== 'off' || (inlineRows[rel.name] ?? []).length > 0).map(rel => ({
                     relation: rel.name,
                     rows: inlineRows[rel.name] ?? [],
                     columns: inline.fields[rel.name] ?? [],
@@ -1931,12 +2032,32 @@ function DynamicRecordDialogImpl({
     const submittingLabel = t(`dynamic.${mode}_submitting`, { defaultValue: config.submittingLabel })
     const cancelLabel = t(`dynamic.${mode}_cancel`, { defaultValue: config.cancelLabel })
 
-    const allVisibleFields = filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses, visibility)
+    // With a view profile: every field the other rules allow, split by its level.
+    const gatedFields = view
+        ? sortByViewOrder(
+              filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses, { layout: formLayout, showOrgUnmet: true }),
+              view.surface,
+              modalMeta,
+          )
+        : []
+    const levels = splitByViewLevel(gatedFields, view ?? NO_VIEW, { record: isCreate ? baseline : record, live: formValues, revealed })
+    if (isView && view) {
+        levels.main = hideEmptyViewFields(levels.main, formValues, formLayout ?? null)
+        levels.secondary = levels.secondary.filter(f =>
+            f.type === 'boolean' || f.type === 'checkbox' ? holdsViewData(f, formValues[f.key]) : !isEmptyViewValue(formValues[f.key]))
+        // Nothing main holds a value: show the rest instead of an empty window.
+        if (levels.main.length === 0) levels.main = levels.secondary.splice(0)
+    } else if (view && levels.main.length === 0 && formLayout?.mode !== 'steps') {
+        levels.main = levels.secondary.splice(0)
+    }
+    const allVisibleFields = view
+        ? [...levels.main, ...levels.shownOff]
+        : filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses, visibility)
     // Read-only detail: show only what the record actually has.
-    const visibleFields = isView ? hideEmptyViewFields(allVisibleFields, formValues, formLayout ?? null) : allVisibleFields
+    const visibleFields = isView && !view ? hideEmptyViewFields(allVisibleFields, formValues, formLayout ?? null) : allVisibleFields
     // Fields this organization does not use, behind one button. Never in view mode.
     const orgHiddenCount =
-        isEditable && !showOrgUnmet
+        isEditable && !showOrgUnmet && !view
             ? filterVisibleFields(modalMeta?.fields, mode, formValues, attributeClasses, { ...visibility, showOrgUnmet: true }).length -
               allVisibleFields.length
             : 0
@@ -1944,18 +2065,29 @@ function DynamicRecordDialogImpl({
     // Declarative form layout: group the (already visibility-filtered) fields by
     // their section. Empty sections drop out for free. Steps mode only drives a
     // wizard in editable modes — view mode always stacks the sections.
-    const sectionGroups = groupFieldsBySection(visibleFields, formLayout, withAttributeClasses(formValues, attributeClasses))
+    const layoutValues = withAttributeClasses(formValues, attributeClasses)
+    // The profile leaves something out of the first sight: the main fields read
+    // as one short list. Without that, the form keeps today's sections.
+    const shaped = !!view && gatedFields.some(f => fieldViewLevel(f, view) !== 'main')
+    const seed = `${seedCount}:${mode}`
+    const flat = shaped && (isView || moreFields.seed !== seed ? fitsFlatForm(levels.main, formLayout) : moreFields.flat)
+    const stepped = !!view && isEditable && formLayout?.mode === 'steps'
+    const sectionGroups: FieldGroup<FieldDef>[] = stepped
+        ? groupViewSteps(levels, gatedFields, formLayout, layoutValues)
+        : shaped
+          ? groupMainFields(levels.main, formLayout, layoutValues, flat)
+          : groupFieldsBySection(visibleFields, formLayout, layoutValues)
     // Long form with no sections: the tail goes to a collapsed "Más datos" group.
     // Decided once per seeded form (state adjusted while rendering) and kept, so
     // nothing moves while the user types.
-    const seed = `${seedCount}:${mode}`
     if (isEditable && formReady && modalMeta && moreFields.seed !== seed) {
-        const keys = pickMoreFieldKeys(
+        // One button is enough: with secondary fields there is no second fold.
+        const keys = levels.secondary.length > 0 || flat ? NO_KEYS : pickMoreFieldKeys(
             sectionGroups,
             formLayout,
             f => revealed.has(f.key) || isAddonWidget(f.widget) || fieldHoldsData(f, readFieldValue(baseline, f.key)),
         )
-        setMoreFields({ seed, keys })
+        setMoreFields({ seed, keys, flat })
     }
     const groups = isEditable
         ? splitMoreFields(sectionGroups, moreFields.keys, t('dynamic.more_fields', { defaultValue: 'Más datos' }))
@@ -1964,6 +2096,39 @@ function DynamicRecordDialogImpl({
     const isSteps = isEditable && formLayout?.mode === 'steps' && groups.length > 1
     const clampedStep = Math.min(stepIndex, Math.max(groups.length - 1, 0))
     const isLastStep = clampedStep === groups.length - 1
+    // What «Más campos» opens here: every secondary field, or those of the step.
+    const tailFields = !view ? [] : isSteps ? ((groups[clampedStep] as ViewStep<FieldDef>).extra ?? []) : levels.secondary
+
+    // Related lists by level. `more` goes behind «Más campos»; `fold` is one line
+    // with its count; an `off` one with rows only counts in «Hay N datos más».
+    const hasInlineError = (rel: RelationMeta) => Object.keys(inlineErrors).some(k => k === rel.name || k.startsWith(`${rel.name}.`))
+    const relationKeyOf = (rel: RelationMeta) => `relation:${rel.name}`
+    const placeOf = (rel: RelationMeta): 'main' | 'fold' | 'more' | 'held' | 'none' => {
+        const level = relationLevel(rel)
+        if (level === 'main' || (level === 'off' && hasInlineError(rel))) return 'main'
+        if (isCreate) return level === 'secondary' ? 'more' : 'none'
+        const hadRows = relationHadRows[rel.name]
+        if (level === 'off') return shownOff.has(relationKeyOf(rel)) ? 'main' : hadRows && relationCounts[rel.name] !== null ? 'held' : 'none'
+        return hadRows === undefined ? 'none' : hadRows ? 'fold' : isView ? 'none' : 'more'
+    }
+    const inlineNames = new Set(inlineRels.map(r => r.name))
+    const orderedRelations = sortByViewOrder(
+        [
+            ...(isCreate ? [] : panelRelations.filter(isEmbedded)),
+            ...(isView ? [] : inlineRels),
+        ].map(rel => ({ key: relationKeyOf(rel), rel })),
+        isView ? 'detail' : 'form',
+        relationsMeta ?? inline.meta,
+    ).map(entry => entry.rel)
+    const relationsAt = (place: ReturnType<typeof placeOf>) => orderedRelations.filter(rel => placeOf(rel) === place)
+    const moreRelations = isSteps && !isLastStep ? [] : relationsAt('more')
+    const heldRelations = relationsAt('held')
+    const moreCount = tailFields.length + moreRelations.length
+    const moreIsOpen = moreOpen && moreCount > 0
+    const showHeld = !isSteps || isLastStep
+    const heldCount = showHeld ? levels.heldOff.length + heldRelations.length : 0
+    const revealHeld = () =>
+        setShownOff(prev => withKeys(prev, [...levels.heldOff.map(f => f.key), ...heldRelations.map(relationKeyOf)]))
 
     // Siblings that follow `key` (`deriveFrom`) and nobody typed by hand.
     const derivedPatch = (prev: Record<string, any>, key: string, val: any): Record<string, any> => {
@@ -1975,6 +2140,8 @@ function DynamicRecordDialogImpl({
             if (translationConfig && translationLocale !== translationConfig.primary &&
                 translationConfig.fields.includes(key) && !translationConfig.fields.includes(target.key)) continue
             if (manualDerived.current.has(target.key)) continue
+            // Off for this organization: the server decides its value.
+            if (view && fieldViewLevel(target, view) === 'off' && !shownOff.has(target.key)) continue
             const current = prev[target.key] ?? ''
             if (current === '' || current === slugify(prev[key])) patch[target.key] = slugify(val)
         }
@@ -2000,6 +2167,7 @@ function DynamicRecordDialogImpl({
                         error={fieldErrors[field.key]}
                         setValues={patchFormValues}
                         onChange={val => {
+                            typedIn.current.add(field.key)
                             if (getDeriveFrom(field)) {
                                 if (val === '' || val == null) manualDerived.current.delete(field.key)
                                 else manualDerived.current.add(field.key)
@@ -2046,6 +2214,85 @@ function DynamicRecordDialogImpl({
         setStepIndex(Math.min(clampedStep + 1, groups.length - 1))
     }
     const goBackStep = () => setStepIndex(Math.max(clampedStep - 1, 0))
+
+    // One inline (draft rows) relation: a registered widget, or the rows table.
+    const renderInlineRelation = (rel: RelationMeta) => {
+        const onRowRemoved = () => setInlineErrors(prev => clearFieldErrorTree(prev, rel.name))
+        const onCellEdited = (i: number, f: string) =>
+            setInlineErrors(prev => clearFieldErrorTree(clearFieldErrorTree(prev, `${rel.name}.${i}.${f}`), rel.name))
+        const onRowsChange = (rows: DraftRow[]) => setInlineRows(prev => ({ ...prev, [rel.name]: rows }))
+        const errors = lineItemErrorsFor(rel.name, inlineErrors)
+        const Widget = getRelationWidget(rel.widget)
+        if (Widget) {
+            return (
+                <div key={rel.name} data-slot="relation-widget" data-relation={rel.name} data-widget={rel.widget}>
+                    <HostWidgetBoundary name={String(rel.widget)} resetKeys={[Widget]}>
+                    <Widget
+                        relation={rel}
+                        fields={inline.fields[rel.name] ?? []}
+                        rows={inlineRows[rel.name] ?? []}
+                        onChange={onRowsChange}
+                        values={formValues}
+                        setValues={patchFromRelationWidget}
+                        readOnly={saving || (!isCreate && !inlineLoaded[rel.name])}
+                        mode={isCreate ? 'create' : 'edit'}
+                        errors={errors}
+                        formError={inlineErrors[rel.name]}
+                        onRowRemoved={onRowRemoved}
+                        onCellEdited={onCellEdited}
+                        context={{ branchId: activeMarket.branchId, market: activeMarket.market, catalogMarket }}
+                    />
+                    </HostWidgetBoundary>
+                </div>
+            )
+        }
+        return (
+            <InlineRelationRows
+                key={rel.name}
+                relation={rel}
+                fields={inline.fields[rel.name] ?? []}
+                view={inline.views[rel.name]}
+                rows={inlineRows[rel.name] ?? []}
+                onChange={onRowsChange}
+                errors={errors}
+                formError={inlineErrors[rel.name]}
+                onRowRemoved={onRowRemoved}
+                onCellEdited={onCellEdited}
+                disabled={saving}
+                renderField={(field, value, onChange, state) => (
+                    <EditField
+                        field={field as FieldDef}
+                        value={value}
+                        onChange={onChange}
+                        record={null}
+                        invalid={state.invalid}
+                        error={state.error}
+                    />
+                )}
+            />
+        )
+    }
+    const renderPanels = (rels: RelationMeta[]) => (
+        <DynamicRelations
+            record={record}
+            currencyField={modalMeta?.currency_field}
+            relations={rels}
+            lineSubtable
+            embedOnly
+            renderRelation={mode === 'view' ? renderViewRelation : undefined}
+            canCreate={mode === 'edit'}
+            canEdit={mode === 'edit'}
+            canDelete={mode === 'edit'}
+            onChange={handleChildChange}
+        />
+    )
+    // A list outside its usual place; under a fold the line already carries the name.
+    const renderRelation = (rel: RelationMeta, named: boolean) =>
+        inlineNames.has(rel.name) ? renderInlineRelation(rel) : renderPanels([named ? { ...rel, label: '' } : rel])
+    const mainRelations = relationsAt('main')
+    const mainPanels = mainRelations.filter(r => !inlineNames.has(r.name))
+    const mainInline = mainRelations.filter(r => inlineNames.has(r.name))
+    const extraRelations = [...(moreIsOpen || moreRelations.some(hasInlineError) ? moreRelations : []), ...relationsAt('fold')]
 
     return (
         <RecordDialogModelContext.Provider value={model}>
@@ -2111,7 +2358,7 @@ function DynamicRecordDialogImpl({
                                 data-aby-model={model}
                                 data-aby-mode={mode}
                                 onSubmit={handleSubmit}
-                                className="grid gap-y-4"
+                                className="grid grid-cols-1 gap-y-4"
                             >
                                 {translationConfig && (
                                     <div className="grid gap-2">
@@ -2164,6 +2411,31 @@ function DynamicRecordDialogImpl({
                                     ),
                                 )}
 
+                                {view && (
+                                    <MoreFieldsToggle
+                                        count={moreCount}
+                                        open={moreOpen}
+                                        onToggle={() => setMoreOpen(o => !o)}
+                                        filledCount={isView ? 0 : tailFields.filter(f => revealed.has(f.key) && holdsViewData(f, formValues[f.key])).length}
+                                        detail={isView}
+                                    />
+                                )}
+                                {view && moreIsOpen && (isSteps
+                                    ? [{ key: '__default__', isDefault: true, fields: tailFields } as FieldGroup<FieldDef>]
+                                    : groupMainFields(tailFields, formLayout, layoutValues, false)
+                                ).map(group => (
+                                    <FieldSection key={`more-${group.key}`} group={group}>
+                                        <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+                                            {renderFields(group.fields)}
+                                        </div>
+                                    </FieldSection>
+                                ))}
+                                {view && !stepped && levels.shownOff.length > 0 && (
+                                    <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2" data-view-shown="">
+                                        {renderFields(levels.shownOff)}
+                                    </div>
+                                )}
+                                {view && <MoreDataLine count={heldCount} onClick={revealHeld} />}
                                 {(!isSteps || isLastStep) && (
                                     <ShowMoreFieldsButton count={orgHiddenCount} onClick={() => setShowOrgUnmet(true)} />
                                 )}
@@ -2203,80 +2475,31 @@ function DynamicRecordDialogImpl({
                                 de gestión independiente — vive en su propia
                                 página, no adentro de este formulario.
                                 View = strictly read-only; edit = add/edit/delete. */}
-                            {!isCreate && record && panelRelations.length > 0 && (
-                                <div className="mt-6">
-                                    <DynamicRelations
-                                        record={record}
-                                        currencyField={modalMeta.currency_field}
-                                        relations={panelRelations}
-                                        lineSubtable
-                                        embedOnly
-                                        renderRelation={mode === 'view' ? renderViewRelation : undefined}
-                                        canCreate={mode === 'edit'}
-                                        canEdit={mode === 'edit'}
-                                        canDelete={mode === 'edit'}
-                                        onChange={handleChildChange}
-                                    />
+                            {!isCreate && record && mainPanels.length > 0 && (
+                                <div className="mt-6">{renderPanels(mainPanels)}</div>
+                            )}
+                            {(isCreate || isEditMode) && mainInline.length > 0 && (
+                                <div className="mt-6 space-y-6" data-slot="inline-relations">
+                                    <Suspense fallback={inlineFallback}>{mainInline.map(renderInlineRelation)}</Suspense>
                                 </div>
                             )}
-                            {(isCreate || isEditMode) && inlineRels.length > 0 && (
-                                <div className="mt-6 space-y-6" data-slot="inline-relations">
-                                    <Suspense fallback={<div role="status" aria-busy="true" className="h-24 animate-pulse rounded-md bg-muted" data-slot="inline-relations-loading" />}>
-                                    {inlineRels.map(rel => {
-                                        const onRowRemoved = () => setInlineErrors(prev => clearFieldErrorTree(prev, rel.name))
-                                        const onCellEdited = (i: number, f: string) =>
-                                            setInlineErrors(prev => clearFieldErrorTree(clearFieldErrorTree(prev, `${rel.name}.${i}.${f}`), rel.name))
-                                        const onRowsChange = (rows: DraftRow[]) => setInlineRows(prev => ({ ...prev, [rel.name]: rows }))
-                                        const errors = lineItemErrorsFor(rel.name, inlineErrors)
-                                        const Widget = getRelationWidget(rel.widget)
-                                        if (Widget) {
-                                            return (
-                                                <div key={rel.name} data-slot="relation-widget" data-relation={rel.name} data-widget={rel.widget}>
-                                                    <HostWidgetBoundary name={String(rel.widget)} resetKeys={[Widget]}>
-                                                    <Widget
-                                                        relation={rel}
-                                                        fields={inline.fields[rel.name] ?? []}
-                                                        rows={inlineRows[rel.name] ?? []}
-                                                        onChange={onRowsChange}
-                                                        values={formValues}
-                                                        setValues={patchFromRelationWidget}
-                                                        readOnly={saving || (!isCreate && !inlineLoaded[rel.name])}
-                                                        mode={isCreate ? 'create' : 'edit'}
-                                                        errors={errors}
-                                                        formError={inlineErrors[rel.name]}
-                                                        onRowRemoved={onRowRemoved}
-                                                        onCellEdited={onCellEdited}
-                                                        context={{ branchId: activeMarket.branchId, market: activeMarket.market, catalogMarket }}
-                                                    />
-                                                    </HostWidgetBoundary>
-                                                </div>
-                                            )
-                                        }
-                                        return (
-                                            <InlineRelationRows
-                                                key={rel.name}
-                                                relation={rel}
-                                                fields={inline.fields[rel.name] ?? []}
-                                                rows={inlineRows[rel.name] ?? []}
-                                                onChange={onRowsChange}
-                                                errors={errors}
-                                                formError={inlineErrors[rel.name]}
-                                                onRowRemoved={onRowRemoved}
-                                                onCellEdited={onCellEdited}
-                                                disabled={saving}
-                                                renderField={(field, value, onChange, state) => (
-                                                    <EditField
-                                                        field={field as FieldDef}
-                                                        value={value}
-                                                        onChange={onChange}
-                                                        record={null}
-                                                        invalid={state.invalid}
-                                                        error={state.error}
-                                                    />
-                                                )}
-                                            />
-                                        )
-                                    })}
+                            {(isCreate || record) && extraRelations.length > 0 && (
+                                <div className="mt-4 grid grid-cols-1 gap-4" data-slot="more-relations">
+                                    <Suspense fallback={inlineFallback}>
+                                        {extraRelations.map(rel =>
+                                            placeOf(rel) === 'fold' ? (
+                                                <RelationFold
+                                                    key={rel.name}
+                                                    label={rel.label || rel.name}
+                                                    count={(inlineLoaded[rel.name] ? inlineRows[rel.name]?.length : relationCounts[rel.name]) ?? undefined}
+                                                    forceOpen={hasInlineError(rel)}
+                                                >
+                                                    {renderRelation(rel, true)}
+                                                </RelationFold>
+                                            ) : (
+                                                <div key={rel.name}>{renderRelation(rel, false)}</div>
+                                            ),
+                                        )}
                                     </Suspense>
                                 </div>
                             )}
@@ -2442,6 +2665,7 @@ function FieldRow({ field, record, value, mode, onChange, setValues, error, lock
 // edits. Booleans render as a disabled switch to match their editable
 // counterpart; everything else renders the formatted display value in a disabled
 // text input.
+const inlineFallback = <div role="status" aria-busy="true" className="h-24 animate-pulse rounded-md bg-muted" data-slot="inline-relations-loading" />
 const noopChange = () => {}
 /** Ver: el widget de relación recibe `onChange` por contrato, pero en solo lectura nunca lo llama. */
 const noopRows = () => {}

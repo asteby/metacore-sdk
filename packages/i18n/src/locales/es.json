@@ -374,6 +374,13 @@
       "percent": "por ciento"
     }
   },
+  "viewProfile": {
+    "moreFields": "Más campos ({{count}})",
+    "lessFields": "Menos campos",
+    "moreData_one": "Hay 1 dato más",
+    "moreData_other": "Hay {{count}} datos más",
+    "resetColumns": "Restablecer columnas"
+  },
   "datatable": {
     "search_placeholder": "Buscar...",
     "relation_summary_more": "y {{count}} más",

@@ -1,7 +1,8 @@
 import * as React from 'react'
 import { type Column } from '@tanstack/react-table'
-import { ArrowUpDown, ArrowUp, ArrowDown, EyeOff } from 'lucide-react'
+import { ArrowUpDown, ArrowUp, ArrowDown, EyeOff, RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import type { ColumnResetMeta } from './view-options'
 import { Button } from '@/primitives/button'
 import {
   DropdownMenu,
@@ -45,6 +46,7 @@ export function FilterableColumnHeader<TData, TValue>({
   const meta = (column.columnDef.meta || {}) as ColumnFilterMeta &
     Record<string, unknown>
   const canSort = column.getCanSort()
+  const reset = meta as ColumnResetMeta
 
   return (
     <div className={cn('flex items-center gap-0.5', className)}>
@@ -93,6 +95,12 @@ export function FilterableColumnHeader<TData, TValue>({
                   Ocultar
                 </DropdownMenuItem>
               </>
+            )}
+            {reset.onResetColumns && (
+              <DropdownMenuItem onSelect={reset.onResetColumns}>
+                <RotateCcw className='text-muted-foreground/70 size-3.5' />
+                {reset.resetColumnsLabel}
+              </DropdownMenuItem>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
